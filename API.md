@@ -1585,7 +1585,15 @@ fun rewriteArgs(args: Args) {
 
 ##### `call(vararg args: Any?): T`
 
-执行原始操作并返回原始操作结果。目标方法或构造器内部抛出异常时，反射调用可能把异常包装为 `java.lang.reflect.InvocationTargetException`。
+执行原始操作并返回原始操作结果。框架生成的方法操作使用目标类权限解析的方法句柄，保留 `super` / 接口默认方法分派，直接传播目标异常；`@WrapMethod` 同样直接传播原异常。
+动态调用保留目标类中的原 `invokedynamic` 指令，由 JVM 链接和管理 CallSite，跳过 `operation.call()` 不会执行原 bootstrap。
+兼容的反射构造入口及构造器操作仍可能把目标异常包装为 `java.lang.reflect.InvocationTargetException`。
+
+框架方法操作按调用点复用，不在全局缓存类加载器或目标实例。`@WrapMethod` 保留公开方法的参数、方法注解与类型注解。
+直接使用低层 `WrapOperationInjector` / `AsmInjectorFactory` 包裹动态调用时，必须使用带目标 `ClassNode` 的重载。
+框架为句柄调用自动将旧 class 文件提升到所需的最低版本（Java 7）；不影响 Java 11+ 的运行要求。
+低层不带 `ClassNode` 的兼容入口无法更新 class 头，调用方须保证 class 版本至少为 Java 7。
+`@WrapMethod` 及动态调用包裹会增加辅助方法，须在初次加载或离线转换时应用；JVM retransform/redefine 不允许首次添加这些方法。
 
 **参数：**
 

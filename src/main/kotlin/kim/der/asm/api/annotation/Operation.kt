@@ -5,6 +5,7 @@
 package kim.der.asm.api.annotation
 
 import java.lang.invoke.CallSite
+import java.lang.invoke.ConstantCallSite
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
@@ -28,8 +29,8 @@ import java.lang.reflect.Array as ReflectArray
  * 构造器调用只传入构造器参数，不传入未初始化 receiver。
  * [WrapMethod] 包裹实例目标方法时 receiver 已绑定到 [Operation]，此时 [call] 只传目标方法参数，不额外传 `this`。
  *
- * 该对象当前通过反射执行原始操作，适合普通可反射访问的方法、构造器和字段。若目标方法或构造器内部抛出异常，
- * 反射调用会把异常包装为 [java.lang.reflect.InvocationTargetException]。
+ * 框架生成的方法调用和动态调用通过 JVM 链接的句柄执行，保留原始分派、访问权限与异常。
+ * 兼容的反射构造入口及构造器操作仍会把目标异常包装为 [java.lang.reflect.InvocationTargetException]。
  *
  * @param ownerClass 原操作 owner 类
  * @param name 原操作方法名、字段名或动态调用点名称
@@ -52,7 +53,21 @@ class Operation<T> private constructor(
     private val bootstrapHandle: MethodHandle? = null,
     private val bootstrapArgs: Array<Any?> = emptyArray(),
     private val constantValue: Any? = null,
+    private val linkedHandle: MethodHandle? = null,
 ) {
+    // 每个调用点只适配一次；不使用全局缓存，避免强引用目标类加载器。
+    private val linkedInvoker = linkedHandle?.asFixedArity()?.asSpreader(Array<Any?>::class.java, linkedHandle.type().parameterCount())
+        ?.asType(MethodType.methodType(Any::class.java, Array<Any?>::class.java))
+
+    /** 用调用者已经解析的句柄创建操作；异常直接透传。 */
+    constructor(handle: MethodHandle) : this(
+        MethodHandle::class.java, "<linked>", handle.type().toMethodDescriptorString(), true,
+        emptyArray(), OperationKind.METHOD_CALL, linkedHandle = handle,
+    )
+
+    /** 绑定整方法操作的 receiver；绑定结果仅随本次调用存活。 */
+    fun bind(receiver: Any?): Operation<T> = Operation(requireNotNull(linkedHandle).bindTo(receiver))
+
     /**
      * 创建方法调用操作句柄。
      *
@@ -97,8 +112,8 @@ class Operation<T> private constructor(
     /**
      * 创建动态调用操作句柄。
      *
-     * 该构造器用于 [WrapOperation] 包裹 `invokedynamic` 调用点。handler 调用 [call] 时只传动态调用点描述符中的
-     * 参数，不传 receiver；[call] 会通过 [bootstrapHandle] 创建 [CallSite] 并执行其目标方法句柄。
+     * 兼容旧版手动构造入口，不能恢复原调用者的 Lookup 或 JVM 调用点身份。
+     * 新代码应使用已在调用者上下文解析的 [MethodHandle] 构造器；框架生成的动态操作已使用该路径。
      *
      * @param bootstrapHandle 原 `invokedynamic` 的 bootstrap 方法句柄
      * @param dynamicName 动态调用点名称
@@ -304,6 +319,13 @@ class Operation<T> private constructor(
      */
     @Suppress("UNCHECKED_CAST")
     fun call(vararg args: Any?): T {
+        if (linkedInvoker != null) {
+            require(args.size == linkedHandle!!.type().parameterCount()) {
+                "Operation $desc expects ${linkedHandle.type().parameterCount()} argument(s), actual ${args.size}"
+            }
+            val result: Any? = linkedInvoker.invokeExact(args)
+            return result as T
+        }
         if (kind == OperationKind.FIELD_READ) {
             return readField(args) as T
         }
@@ -747,7 +769,14 @@ class Operation<T> private constructor(
     /**
      * [Operation] 标记字符串到操作类别的映射。
      */
-    private companion object {
+    companion object {
+        /** JVM 在目标调用点链接时创建可复用操作，不在这里执行原始 bootstrap。 */
+        @JvmStatic
+        fun bootstrap(lookup: MethodHandles.Lookup, name: String, type: MethodType, handle: MethodHandle): CallSite {
+            require(type == MethodType.methodType(Operation::class.java)) { "Invalid Operation factory type: $type" }
+            return ConstantCallSite(MethodHandles.constant(Operation::class.java, Operation<Any?>(handle)))
+        }
+
         /**
          * 解析标记操作类别。
          *
@@ -755,7 +784,7 @@ class Operation<T> private constructor(
          * @return 标记对应的操作类别
          * @throws IllegalArgumentException 不支持的标记值传入时抛出
          */
-        fun markerOperationKind(marker: String): OperationKind =
+        private fun markerOperationKind(marker: String): OperationKind =
             when (marker) {
                 "<checkcast>" -> OperationKind.CAST
                 "<instanceof>" -> OperationKind.INSTANCEOF

@@ -80,13 +80,13 @@ class GradleResPackagingContractTest {
 
         val expectedImplementation =
             listOf(
-                "jar:org.jetbrains.kotlin:kotlin-stdlib:2.3.10:null",
+                "jar:org.jetbrains.kotlin:kotlin-stdlib:2.4.21:null",
                 "jar:org.jetbrains:annotations:13.0:null",
-                "jar:org.ow2.asm:asm-analysis:9.9:null",
-                "jar:org.ow2.asm:asm-commons:9.9:null",
-                "jar:org.ow2.asm:asm-tree:9.9:null",
-                "jar:org.ow2.asm:asm-util:9.9:null",
-                "jar:org.ow2.asm:asm:9.9:null",
+                "jar:org.ow2.asm:asm-analysis:9.11.1:null",
+                "jar:org.ow2.asm:asm-commons:9.11.1:null",
+                "jar:org.ow2.asm:asm-tree:9.11.1:null",
+                "jar:org.ow2.asm:asm-util:9.11.1:null",
+                "jar:org.ow2.asm:asm:9.11.1:null",
             )
         assertThat(generatedContents.getValue("implementation.txt"))
             .`as`("Then: implementation.txt 应以固定 LF 稳定记录完整 compileClasspath 传递闭包")

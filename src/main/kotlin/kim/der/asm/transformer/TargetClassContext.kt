@@ -10,6 +10,7 @@ import kim.der.asm.injector.AsmInjectorFactory
 import kim.der.asm.injector.impl.DefaultReturnValueProvider
 import kim.der.asm.injector.util.InlineCodeGenerator
 import kim.der.asm.injector.util.MixinMemberNames
+import kim.der.asm.injector.util.OperationLinker
 import kim.der.asm.injector.util.SliceBoundaryResolver
 import kim.der.asm.utils.transformer.BytecodeUtil
 import kim.der.asm.utils.transformer.InstructionUtil
@@ -2417,6 +2418,7 @@ class TargetClassContext(
             annotation.at,
             annotation.ordinal,
             annotation.slice,
+            classNode,
         )
         val injectionCount = injector.injectCount(targetMethod)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
@@ -2471,12 +2473,20 @@ class TargetClassContext(
         targetMethod: MethodNode,
     ): Boolean =
         runAutoTargetInferenceCandidateCheck {
+            // 候选推断会试注入，辅助方法必须写入隔离的容器，不能污染真实目标类。
+            val scratchClass = ClassNode().also {
+                it.name = classNode.name
+                it.version = classNode.version
+                it.access = classNode.access
+                it.methods.addAll(classNode.methods)
+            }
             val injector = AsmInjectorFactory.createWrapOperationInjector(
                 method,
                 asmInfo,
                 annotation.at,
                 annotation.ordinal,
                 annotation.slice,
+                scratchClass,
             )
             injector.injectCount(cloneTargetMethod(targetMethod)) > 0
         }
@@ -3307,8 +3317,32 @@ class TargetClassContext(
                 originalExceptions,
                 targetMethod.desc,
                 wrappedOriginalName,
-            ),
+            ).also { wrapper -> moveWrappedMethodMetadata(targetMethod, wrapper) },
         )
+    }
+
+    /** 公开契约留在原方法名上，私有实现只保留代码相关元数据。 */
+    private fun moveWrappedMethodMetadata(original: MethodNode, wrapper: MethodNode) {
+        wrapper.parameters = original.parameters
+        wrapper.annotationDefault = original.annotationDefault
+        wrapper.visibleAnnotations = original.visibleAnnotations
+        wrapper.invisibleAnnotations = original.invisibleAnnotations
+        wrapper.visibleTypeAnnotations = original.visibleTypeAnnotations
+        wrapper.invisibleTypeAnnotations = original.invisibleTypeAnnotations
+        wrapper.visibleAnnotableParameterCount = original.visibleAnnotableParameterCount
+        wrapper.invisibleAnnotableParameterCount = original.invisibleAnnotableParameterCount
+        wrapper.visibleParameterAnnotations = original.visibleParameterAnnotations
+        wrapper.invisibleParameterAnnotations = original.invisibleParameterAnnotations
+        original.parameters = null
+        original.annotationDefault = null
+        original.visibleAnnotations = null
+        original.invisibleAnnotations = null
+        original.visibleTypeAnnotations = null
+        original.invisibleTypeAnnotations = null
+        original.visibleAnnotableParameterCount = 0
+        original.invisibleAnnotableParameterCount = 0
+        original.visibleParameterAnnotations = null
+        original.invisibleParameterAnnotations = null
     }
 
     private fun buildWrapMethodWrapper(
@@ -3329,14 +3363,13 @@ class TargetClassContext(
                 originalExceptions,
             )
         val isStaticTarget = (originalAccess and Opcodes.ACC_STATIC) != 0
-        val targetParamTypes = Type.getArgumentTypes(targetDesc)
         val returnType = Type.getReturnType(targetDesc)
         val handlerReturnType = Type.getReturnType(handlerMethod)
         val il = InsnList()
 
         addWrapMethodHandlerOwner(il, handlerMethod)
         loadWrapMethodParameters(il, targetDesc, isStaticTarget)
-        createWrapMethodOperation(il, wrappedOriginalName, targetDesc, isStaticTarget, targetParamTypes)
+        createWrapMethodOperation(il, wrappedOriginalName, targetDesc, isStaticTarget)
         il.add(
             MethodInsnNode(
                 wrapMethodHandlerOpcode(handlerMethod),
@@ -3409,43 +3442,20 @@ class TargetClassContext(
         methodName: String,
         methodDesc: String,
         isStaticTarget: Boolean,
-        targetParamTypes: Array<Type>,
     ) {
         val operationType = Type.getType(Operation::class.java)
-        il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
-        il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(Type.getObjectType(className)))
-        il.add(LdcInsnNode(methodName))
-        il.add(LdcInsnNode(methodDesc))
-        if (isStaticTarget) {
-            il.add(InsnNode(Opcodes.ICONST_1))
-        }
-        il.add(LdcInsnNode(targetParamTypes.size))
-        il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Class"))
-        for (index in targetParamTypes.indices) {
-            il.add(InsnNode(Opcodes.DUP))
-            il.add(LdcInsnNode(index))
-            il.add(InstructionUtil.loadType(targetParamTypes[index]))
-            il.add(InsnNode(Opcodes.AASTORE))
-        }
-        if (isStaticTarget) {
-            il.add(
-                MethodInsnNode(
-                    Opcodes.INVOKESPECIAL,
-                    operationType.internalName,
-                    "<init>",
-                    "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/Class;)V",
-                    false,
-                ),
-            )
-        } else {
+        OperationLinker.append(il, Handle(
+            if (isStaticTarget) Opcodes.H_INVOKESTATIC else Opcodes.H_INVOKESPECIAL,
+            className, methodName, methodDesc, classNode.access and Opcodes.ACC_INTERFACE != 0,
+        ), classNode)
+        if (!isStaticTarget) {
             il.add(VarInsnNode(Opcodes.ALOAD, 0))
             il.add(
                 MethodInsnNode(
-                    Opcodes.INVOKESPECIAL,
+                    Opcodes.INVOKEVIRTUAL,
                     operationType.internalName,
-                    "<init>",
-                    "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Class;Ljava/lang/Object;)V",
+                    "bind",
+                    "(Ljava/lang/Object;)L${operationType.internalName};",
                     false,
                 ),
             )
