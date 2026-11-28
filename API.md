@@ -222,8 +222,8 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 
 发布产物 JAR Manifest 会声明：
 
-- `Premain-Class: kim.der.relay_cn.asm.agent.AsmBootstrap`
-- `Agent-Class: kim.der.relay_cn.asm.agent.AsmBootstrap`
+- `Premain-Class: kim.der.relaycn.asm.agent.AsmBootstrap`
+- `Agent-Class: kim.der.relaycn.asm.agent.AsmBootstrap`
 - `Can-Redefine-Classes: true`
 - `Can-Retransform-Classes: true`
 
@@ -1838,5 +1838,5 @@ priority 相同时保持注册顺序。
 
 ## 示例项目
 
-完整的示例代码请参考 `src/test/kotlin/kim/der/relay_cn/asm/` 目录下的测试用例。
+完整的示例代码请参考 `src/test/kotlin/kim/der/relaycn/asm/` 目录下的测试用例。
 

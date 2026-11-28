@@ -4,14 +4,14 @@
 
 测试简称：
 
-- **D**：[AnnotationUsageDifferencesTest](kotlin/kim/der/relay_cn/asm/AnnotationUsageDifferencesTest.kt)，对同一目标比较返回值、调用次数、槽位写回及结构差异；目标见 [Java 夹具](resources/test/java/kim/der/relay_cn/asm/fixture/AnnotationUsageFixtures.java) 与 [Kotlin 夹具](resources/test/kotlin/kim/der/relay_cn/asm/fixture/KotlinAnnotationUsageFixtures.kt)。13 种调用行为和 3 种 LOAD/Local 对照在两种语言编译的目标上各执行一次；每份成功产物都经 ASM 数据流校验和 JVM 加载验证。
-- **R**：[FrameworkReliabilityTest](kotlin/kim/der/relay_cn/asm/FrameworkReliabilityTest.kt)，包含定位、签名、命中数、边界及异常路径；下表方法名可在该文件中直接定位，部分位于嵌套测试类。
-- **M**：[MemberMappingContractTest](kotlin/kim/der/relay_cn/asm/MemberMappingContractTest.kt)，验证复制体的成员映射与普通 handler 的状态归属；私有成员在 Overwrite/Copy/inline 三条路径中同时检查 ASM owner、方法描述符、私有标志和实际结果，另覆盖 long/double/数组字段默认值与实例隔离。
-- **V**：[HandlerValueContractTest](kotlin/kim/der/relay_cn/asm/api/annotation/HandlerValueContractTest.kt)，独立单测覆盖 CallbackInfo 取消状态、null 返回、泛型擦除，以及 Args 的实时数组/迭代器和空参数组。
+- **D**：[AnnotationUsageDifferencesTest](kotlin/kim/der/relaycn/asm/AnnotationUsageDifferencesTest.kt)，对同一目标比较返回值、调用次数、槽位写回及结构差异；目标见 [Java 夹具](resources/test/java/kim/der/relaycn/asm/fixture/AnnotationUsageFixtures.java) 与 [Kotlin 夹具](resources/test/kotlin/kim/der/relaycn/asm/fixture/KotlinAnnotationUsageFixtures.kt)。13 种调用行为和 3 种 LOAD/Local 对照在两种语言编译的目标上各执行一次；每份成功产物都经 ASM 数据流校验和 JVM 加载验证。
+- **R**：[FrameworkReliabilityTest](kotlin/kim/der/relaycn/asm/FrameworkReliabilityTest.kt)，包含定位、签名、命中数、边界及异常路径；下表方法名可在该文件中直接定位，部分位于嵌套测试类。
+- **M**：[MemberMappingContractTest](kotlin/kim/der/relaycn/asm/MemberMappingContractTest.kt)，验证复制体的成员映射与普通 handler 的状态归属；私有成员在 Overwrite/Copy/inline 三条路径中同时检查 ASM owner、方法描述符、私有标志和实际结果，另覆盖 long/double/数组字段默认值与实例隔离。
+- **V**：[HandlerValueContractTest](kotlin/kim/der/relaycn/asm/api/annotation/HandlerValueContractTest.kt)，独立单测覆盖 CallbackInfo 取消状态、null 返回、泛型擦除，以及 Args 的实时数组/迭代器和空参数组。
 
 ## 类与成员结构
 
-下列注解的 KDoc 位于 [AsmMixin.kt](../main/kotlin/kim/der/relay_cn/asm/api/annotation/AsmMixin.kt)，`AsmDelete` 位于 [AsmDelete.kt](../main/kotlin/kim/der/relay_cn/asm/api/annotation/AsmDelete.kt)。
+下列注解的 KDoc 位于 [AsmMixin.kt](../main/kotlin/kim/der/relaycn/asm/api/annotation/AsmMixin.kt)，`AsmDelete` 位于 [AsmDelete.kt](../main/kotlin/kim/der/relaycn/asm/api/annotation/AsmDelete.kt)。
 
 | 注解 | 可执行用法入口 | 断言的关键差异 |
 | --- | --- | --- |
@@ -37,7 +37,7 @@
 
 ## 注入、值修改与定位
 
-KDoc 位于 [AsmMixin.kt](../main/kotlin/kim/der/relay_cn/asm/api/annotation/AsmMixin.kt)、[AsmInject.kt](../main/kotlin/kim/der/relay_cn/asm/api/annotation/AsmInject.kt) 和 [Local.kt](../main/kotlin/kim/der/relay_cn/asm/api/annotation/Local.kt)。
+KDoc 位于 [AsmMixin.kt](../main/kotlin/kim/der/relaycn/asm/api/annotation/AsmMixin.kt)、[AsmInject.kt](../main/kotlin/kim/der/relaycn/asm/api/annotation/AsmInject.kt) 和 [Local.kt](../main/kotlin/kim/der/relaycn/asm/api/annotation/Local.kt)。
 
 | 注解 | 可执行用法入口 | 断言的关键差异 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ KDoc 位于 [AsmMixin.kt](../main/kotlin/kim/der/relay_cn/asm/api/annotation/Asm
 
 新增和修改的成员映射示例通过 `@JvmField`、`@Shadow`、`@Copy`、`@Overwrite` 或内联 `@AsmInject` 产生真实字段与方法指令，不在 handler 中用反射绕过映射。测试驱动侧可以使用反射跨 ClassLoader 调用转换类或检查私有字段，但这不能替代 handler 本身的直接访问。
 
-- [AccessorShadowMixin](kotlin/kim/der/relay_cn/asm/mixin/AccessorShadowMixin.kt)：Accessor 写入目标私有字段，内联 HEAD 直接读写同一字段；另一内联入口真正调用 Shadow 方法，占位实现若被误调用就抛异常。`TestMixin.testAccessorShadowCombined` 精确断言字段变化、原业务返回值与实例隔离。
+- [AccessorShadowMixin](kotlin/kim/der/relaycn/asm/mixin/AccessorShadowMixin.kt)：Accessor 写入目标私有字段，内联 HEAD 直接读写同一字段；另一内联入口真正调用 Shadow 方法，占位实现若被误调用就抛异常。`TestMixin.testAccessorShadowCombined` 精确断言字段变化、原业务返回值与实例隔离。
 - `M.copiedBodiesBindPrivateMembersWithDirectInstructions`：三种复制路径必须调用目标私有方法并写入目标私有字段；检查转换后没有残留 Mixin 调用 owner 或反射调用。
 - `M.copiedBodiesPreserveWideAndArrayFieldDescriptors`：直接操作 J/D 宽类型和引用数组；初始化不迁移，重复调用累计，第二个实例保持默认值。
 - `R.modifyReceiverFieldSliceLimitsFieldReadReceiversBetweenFromAndTo` / `modifyReceiverFieldAssignSliceLimitsFieldWriteReceiversBetweenFromAndTo`：动态夹具实现 `ReceiverReplacement` 接口，以直接 GETFIELD 返回替代 receiver；handler 通过接口调用读取，保留切片外原 receiver 的对照。
@@ -79,14 +79,14 @@ KDoc 位于 [AsmMixin.kt](../main/kotlin/kim/der/relay_cn/asm/api/annotation/Asm
 
 差异测试读取上述原始资源，用 `CheckClassAdapter.verify` 校验转换字节，写出产物，再读取产物字节定义 JVM 类并断言。按 Mixin 实际注解分类；联合用途在各相关注解目录保存同一份产物，显式嵌套 `At`/`Slice` 也会分类。失败场景不导出成功产物。原有 `Test.java` 由相同流程自动编译；`TestMixin` 的产物仍保存到 `out/java/Test_<场景>.class`。生成的 class 无需手工维护或提交。
 
-例如 `out/java/Accessor/AcronymMembers__AnnotationUsageFixtures$Helpers.class` 直接位于注解目录下，不再包含 `AcronymMembers/kim/der/relay_cn/asm/fixture` 子目录。扁平化只改变浏览路径，class 内部 JVM 包名保持不变，不能把此目录直接作为常规 classpath 使用；可通过 IDE 反编译或 `javap -c -p <文件路径>` 查看。
+例如 `out/java/Accessor/AcronymMembers__AnnotationUsageFixtures$Helpers.class` 直接位于注解目录下，不再包含 `AcronymMembers/kim/der/relaycn/asm/fixture` 子目录。扁平化只改变浏览路径，class 内部 JVM 包名保持不变，不能把此目录直接作为常规 classpath 使用；可通过 IDE 反编译或 `javap -c -p <文件路径>` 查看。
 
 Kotlin LOAD 示例使用可空参数避免入口空值检查产生额外读取；STORE 对照保留 Java 参数写回场景。Kotlin 函数参数不可重新赋值，使用局部 `var` 会改变槽位，不能照搬 Java 的 index。本索引覆盖全部注解的核心用途，但不代表每个注入点、签名和参数组合都已穷举；细分边界继续见 R。
 
 集中运行差异对照：
 
 ```bash
-gradle test --tests kim.der.relay_cn.asm.AnnotationUsageDifferencesTest -PdisableGraalVmAgent=true --console=plain
+gradle test --tests kim.der.relaycn.asm.AnnotationUsageDifferencesTest -PdisableGraalVmAgent=true --console=plain
 ```
 
 验证本索引对应的全部既有行为与错误路径：

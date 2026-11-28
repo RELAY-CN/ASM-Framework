@@ -35,12 +35,12 @@ dependencies {
 
 `<version>` 使用已发布版本号；首个计划发布版本为 `0.0.1`。发布状态以 Maven Central 为准。
 
-Java/Kotlin 包名统一为 `kim.der.relay_cn.asm`。升级后请同步更新 import、反射类名及字节码中的类名引用，并重新编译使用方代码。
+Java/Kotlin 包名统一为 `kim.der.relaycn.asm`。升级后请同步更新 import、反射类名及字节码中的类名引用，并重新编译使用方代码。
 
 ### 2. 写第一个 Mixin
 
 ```kotlin
-import kim.der.relay_cn.asm.api.annotation.*
+import kim.der.relaycn.asm.api.annotation.*
 
 @AsmMixin("com/example/TargetClass")
 object DemoMixin {
@@ -63,9 +63,9 @@ object DemoMixin {
 ### 3. 注册并转换
 
 ```kotlin
-import kim.der.relay_cn.asm.AsmRegistry
-import kim.der.relay_cn.asm.AsmScanner
-import kim.der.relay_cn.asm.transformer.AsmProcessor
+import kim.der.relaycn.asm.AsmRegistry
+import kim.der.relaycn.asm.AsmScanner
+import kim.der.relaycn.asm.transformer.AsmProcessor
 
 // 手动注册，或扫描包
 AsmRegistry.register(DemoMixin::class.java)
