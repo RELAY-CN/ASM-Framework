@@ -28,7 +28,7 @@ dependencies {
 1. **创建 ASM 类**
 
 ```kotlin
-import kim.der.relay_cn.asm.api.annotation.*
+import kim.der.relaycn.asm.api.annotation.*
 
 @AsmMixin("com/example/TargetClass")
 object MyAsm {
@@ -66,8 +66,8 @@ object MyAsm {
 2. **注册 ASM 类**
 
 ```kotlin
-import kim.der.relay_cn.asm.AsmRegistry
-import kim.der.relay_cn.asm.AsmScanner
+import kim.der.relaycn.asm.AsmRegistry
+import kim.der.relaycn.asm.AsmScanner
 
 // 方式1: 手动注册
 AsmRegistry.register(MyAsm::class.java)
@@ -99,7 +99,7 @@ scanResult.failures.forEach { failure ->
 3. **应用转换**
 
 ```kotlin
-import kim.der.relay_cn.asm.transformer.AsmProcessor
+import kim.der.relaycn.asm.transformer.AsmProcessor
 
 val processor = AsmProcessor()
 val transformedBytes = processor.transform(
@@ -111,7 +111,7 @@ val transformedBytes = processor.transform(
 
 4. **可选：以 Java Agent 挂载**
 
-独立 `agent` classifier JAR 包含 Kotlin/ASM 运行依赖，并声明 `Premain-Class` / `Agent-Class = kim.der.relay_cn.asm.agent.AsmBootstrap`。
+独立 `agent` classifier JAR 包含 Kotlin/ASM 运行依赖，并声明 `Premain-Class` / `Agent-Class = kim.der.relaycn.asm.agent.AsmBootstrap`。
 
 ```bash
 java -javaagent:ASM-Framework-0.0.1-agent.jar -cp your-app.jar com.example.Main
@@ -1673,7 +1673,7 @@ private fun wrongOrder(
 - 不需要全部原方法参数时，只声明需要的前缀即可
 - `INVOKE` 的 `BEFORE` / `AFTER` 与 `INVOKE_ASSIGN` 会先接收匹配调用点的方法参数前缀，再追加目标方法参数前缀；实例调用的 receiver 不会作为普通 handler 参数传入
 
-更多真实示例见 `src/test/kotlin/kim/der/relay_cn/asm/mixin/ThisAccessMixin.kt`。
+更多真实示例见 `src/test/kotlin/kim/der/relaycn/asm/mixin/ThisAccessMixin.kt`。
 
 ## 最佳实践
 
@@ -1929,7 +1929,7 @@ fun testMixin() {
 推荐使用框架自带的 `AsmBytecodeDump`，它会自动创建父目录，并支持写出 `.class` 或 ASM Trace 文本：
 
 ```kotlin
-import kim.der.relay_cn.asm.utils.AsmBytecodeDump
+import kim.der.relaycn.asm.utils.AsmBytecodeDump
 import java.nio.file.Path
 
 val transformed = processor.transform(className, classBytes, classLoader)
@@ -2030,7 +2030,7 @@ Kotlin `object` 实例方法本身是支持的，不要把所有 handler 都改�
 
 ## 示例代码
 
-完整的示例代码请参考 `src/test/kotlin/kim/der/relay_cn/asm/` 目录下的测试用例：
+完整的示例代码请参考 `src/test/kotlin/kim/der/relaycn/asm/` 目录下的测试用例：
 
 - `TestMixin.kt` - 基础注入、覆盖、访问器、调用器和 Shadow 示例
 - `FrameworkReliabilityTest.kt` - `@ModifyVariable`、`@WrapOperation`、`@WrapMethod`、`@WrapWithCondition`、
@@ -2042,5 +2042,5 @@ Kotlin `object` 实例方法本身是支持的，不要把所有 handler 都改�
 - [README.md](README.md) - 项目概述
 - [API.md](API.md) - 完整的 API 参考
 - [REDIRECTION_MIGRATION.md](REDIRECTION_MIGRATION.md) - 旧 Redirection 方案迁移到注解式 Mixin API 的说明
-- [测试用例](../src/test/kotlin/kim/der/relay_cn/asm/) - 更多示例代码
+- [测试用例](../src/test/kotlin/kim/der/relaycn/asm/) - 更多示例代码
 
