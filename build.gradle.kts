@@ -12,15 +12,13 @@ import org.gradle.api.tasks.bundling.Jar
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 plugins {
-    id("org.jetbrains.kotlin.jvm") version "2.3.10"
+    id("org.jetbrains.kotlin.jvm") version "2.4.21"
     id("java-library")
     id("maven-publish")
     id("com.vanniktech.maven.publish.base") version "0.37.0"
-    id("org.jetbrains.dokka") version "2.1.0"
+    id("org.jetbrains.dokka") version "2.3.0"
 }
 
 group = "kim.der.relay-cn"
@@ -34,34 +32,25 @@ val buildGitCommit =
 version = providers.gradleProperty("releaseVersion").getOrElse("0.0.1")
 
 repositories {
-    maven(url = "https://mirrors.cloud.tencent.com/nexus/repository/maven-public")
-    maven(url = "https://repo.huaweicloud.com/repository/maven")
-    maven(url = "https://jitpack.io")
-    maven(url = "https://plugins.gradle.org/m2")
-    maven(url = "https://files.minecraftforge.net/maven")
     mavenCentral()
-    google()
-    gradlePluginPortal()
 }
 
 dependencies {
-    // Users should not operate Quartz
-    // Hence the RunTime
-    implementation("org.ow2.asm:asm-tree:9.9")
-    implementation("org.ow2.asm:asm-commons:9.9")
-    implementation("org.ow2.asm:asm-util:9.9")
+    // 公共 API 暴露 ClassNode 等 ASM 类型，下游编译时必须可见。
+    api("org.ow2.asm:asm-tree:9.11.1")
+    implementation("org.ow2.asm:asm-commons:9.11.1")
+    implementation("org.ow2.asm:asm-util:9.11.1")
 
     testImplementation(kotlin("test"))
-    testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
-    testImplementation("org.assertj:assertj-core:3.26.3")
-    testImplementation("org.mockito:mockito-core:5.18.0")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testImplementation("org.assertj:assertj-core:3.27.7")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_11)
+        freeCompilerArgs.add("-Xjdk-release=11")
     }
 }
 
@@ -115,10 +104,8 @@ tasks.named<JavaCompile>(mixinFixtures.compileJavaTaskName) { options.isDebug = 
 configureGradleRes()
 
 tasks.withType<JavaCompile> {
-    // 使用Java11做标准语法并编译
-    sourceCompatibility = JvmTarget.JVM_11.target
-    targetCompatibility = JvmTarget.JVM_11.target
-
+    // --release 同时限制可用 JDK API，避免在新 JDK 上误引入 Java 11 不存在的方法。
+    options.release.set(11)
     options.encoding = "UTF-8"
 }
 
@@ -137,16 +124,52 @@ tasks.jar {
 
 val mainJar = tasks.named<Jar>("jar")
 
-tasks.test {
-    useJUnitPlatform()
+// 普通库保持依赖声明；独立 agent 额外携带完整运行时，避免宿主提前提供 Kotlin/ASM。
+val agentJar = tasks.register<Jar>("agentJar") {
+    archiveClassifier.set("agent")
     dependsOn(mainJar)
+    manifest.from(mainJar.get().manifest)
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(mainJar.map { zipTree(it.archiveFile.get().asFile) })
+    from(configurations.runtimeClasspath.map { files -> files.map { zipTree(it) } })
+    exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA", "META-INF/INDEX.LIST")
+    exclude("module-info.class", "META-INF/versions/**/module-info.class")
+}
+tasks.assemble { dependsOn(agentJar) }
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    dependsOn(mainJar, agentJar)
     inputs.file(mainJar.flatMap { it.archiveFile }).withPropertyName("mainJar")
+    inputs.file(agentJar.flatMap { it.archiveFile }).withPropertyName("agentJar")
+    providers.gradleProperty("testJavaVersion").orNull?.let { version ->
+        javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(version)) })
+    }
     doFirst {
         systemProperty("asmFramework.mainJar", mainJar.get().archiveFile.get().asFile.absolutePath)
+        systemProperty("asmFramework.agentJar", agentJar.get().archiveFile.get().asFile.absolutePath)
     }
 }
 
-configureGraalVmAgent()
+// 采集是显式开发任务，输出只写 build；旧版采集留下的主资源也不能进入发布产物。
+tasks.named<ProcessResources>("processResources") { exclude("META-INF/native-image/**") }
+tasks.named<Jar>("sourcesJar") { exclude("META-INF/native-image/**") }
+tasks.register<Test>("collectNativeImageConfig") {
+    group = "verification"
+    description = "使用 GraalVM 运行测试并采集配置到 build/native-image-agent（不自动发布）"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    val agentOutput = layout.buildDirectory.dir("native-image-agent/collected")
+    outputs.dir(agentOutput)
+    outputs.upToDateWhen { false }
+    doFirst {
+        val output = agentOutput.get().asFile
+        // 每次采集重新生成，避免已删除的测试类残留在配置中。
+        delete(output)
+        output.mkdirs()
+        jvmArgs("-agentlib:native-image-agent=config-output-dir=${output.absolutePath}")
+    }
+}
 
 publishing {
     publications {
@@ -157,6 +180,7 @@ publishing {
 
             from(project.components.getByName("java"))
             artifact(dokkaJavadocJar)
+            artifact(agentJar)
 
             pom {
                 scm {
@@ -331,104 +355,4 @@ private fun Project.resolveGradleResDependencyLines(
 private fun ResolvedArtifact.gradleResKey(): List<String?> {
     val id = moduleVersion.id
     return listOf(id.group, id.name, id.version, type, classifier)
-}
-
-/*
- * GraalVM Native Image Support
- */
-fun Project.configureGraalVmAgent() {
-    val resourcesDir = File(projectDir, "src/main/resources")
-    val nativeImageDir = File(resourcesDir, "META-INF/native-image/${project.group}/${project.name}")
-    nativeImageDir.mkdirs()
-
-    tasks.withType<Test>().configureEach {
-        if (project.findProperty("disableGraalVmAgent") != "true") {
-            val agentOutputDir =
-                File(
-                    project.layout.buildDirectory
-                        .get()
-                        .asFile,
-                    "native-image-agent/$name",
-                )
-            agentOutputDir.mkdirs()
-
-            jvmArgs(
-                "-XX:+EnableDynamicAgentLoading",
-                "-Djdk.instrument.traceUsage=false",
-                "-agentlib:native-image-agent=" + "config-output-dir=${agentOutputDir.absolutePath}," +
-                    "access-filter-file=${
-                        createAccessFilterFile(project).absolutePath
-                    }",
-            )
-
-            doLast {
-                project.logger.lifecycle("复制 GraalVM Agent 配置: ${agentOutputDir.absolutePath}")
-                project.copyGraalConfigs(agentOutputDir, nativeImageDir)
-            }
-        }
-    }
-}
-
-private fun createAccessFilterFile(project: Project): File {
-    val buildDir =
-        project.layout.buildDirectory
-            .get()
-            .asFile
-    val filterDir = File(buildDir, "graalvm-filters")
-    filterDir.mkdirs()
-
-    val filterFile = File(filterDir, "access-filter.json")
-    if (!filterFile.exists()) {
-        filterFile.createNewFile()
-    }
-    filterFile.writeText(
-        """
-        {
-            "rules": [
-                {"excludeClasses": "gradle.**"},
-                {"excludeClasses": "org.gradle.**"},
-                {"excludeClasses": "junit.**"},
-                {"excludeClasses": "org.junit.**"},
-                {"excludeClasses": "org.mockito.**"},
-                {"excludeClasses": "net.bytebuddy.**"},
-                {"excludeClasses": "com.sun.tools.attach.**"},
-                {"excludeClasses": "org.opentest4j.**"},
-                {"excludeClasses": "org.apiguardian.**"}
-            ],
-            "regexRules": [
-                {"excludeClasses": ".*Test"},
-                {"excludeClasses": ".*Test\\$.*"},
-                {"excludeClasses": ".*Mock.*"},
-                {"excludeClasses": ".*\\'$'MockitoMock\\$.*"}
-            ]
-        }
-        """.trimIndent(),
-    )
-    return filterFile
-}
-
-private fun Project.copyGraalConfigs(
-    sourceDir: File,
-    targetDir: File,
-) {
-    targetDir.mkdirs()
-
-    val propertiesFile = File(targetDir, "native-image.properties")
-    if (!propertiesFile.exists()) {
-        propertiesFile.createNewFile()
-        propertiesFile.writeText(
-            """
-            Args = --no-fallback
-            """.trimIndent(),
-        )
-    }
-
-    sourceDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }?.forEach { sourceFile ->
-        val targetFile = File(targetDir, sourceFile.name)
-        Files.copy(
-            sourceFile.toPath(),
-            targetFile.toPath(),
-            StandardCopyOption.REPLACE_EXISTING,
-        )
-    }
 }

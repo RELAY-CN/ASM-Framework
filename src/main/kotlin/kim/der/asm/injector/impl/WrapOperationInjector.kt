@@ -8,15 +8,19 @@ import kim.der.asm.api.annotation.At
 import kim.der.asm.api.annotation.InjectionPoint
 import kim.der.asm.api.annotation.Operation
 import kim.der.asm.api.annotation.Slice
+import kim.der.asm.api.annotation.WrapOperation
 import kim.der.asm.data.AsmInfo
 import kim.der.asm.injector.AbstractAsmInjector
 import kim.der.asm.injector.util.DirectStringArgumentMatcher
+import kim.der.asm.injector.util.OperationLinker
 import kim.der.asm.injector.util.SliceBoundaryResolver
 import kim.der.asm.utils.transformer.BytecodeUtil
 import kim.der.asm.utils.transformer.InstructionUtil
+import org.objectweb.asm.Handle
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
+import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
@@ -86,6 +90,14 @@ class WrapOperationInjector(
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
 ) : AbstractAsmInjector(method, asmInfo) {
+    private var targetClass: ClassNode? = null
+
+    /** 动态调用必须在目标类内保留原指令，才能保持 caller Lookup 和 CallSite 生命周期。 */
+    constructor(method: Method, asmInfo: AsmInfo, at: At, ordinal: Int, slice: Slice, targetClass: ClassNode) :
+        this(method, asmInfo, at, ordinal, slice) {
+        this.targetClass = targetClass
+    }
+
     /**
      * 用 handler 替换匹配的原始操作。
      *
@@ -1069,7 +1081,7 @@ class WrapOperationInjector(
             il.add(VarInsnNode(Opcodes.ASTORE, receiverIndex))
         }
 
-        createMethodOperation(il, callInsn, callParamTypes)
+        createMethodOperation(il, callInsn)
         il.add(VarInsnNode(Opcodes.ASTORE, operationIndex))
 
         addHandlerOwner(il)
@@ -1847,48 +1859,28 @@ class WrapOperationInjector(
     /**
      * 构造普通方法调用对应的 [Operation] 句柄实例。
      *
-     * 句柄记录调用 owner、方法名、描述符、是否静态以及调用参数类型，
-     * 供 handler 通过 [Operation.call] 重新执行原方法调用。
+     * 句柄保留原 opcode，尤其不能把 invokespecial 转成反射的虚方法分派。
      *
      * @param il 待追加的指令列表
      * @param callInsn 原方法调用指令
-     * @param callParamTypes 原调用参数类型
      */
     private fun createMethodOperation(
         il: InsnList,
         callInsn: MethodInsnNode,
-        callParamTypes: Array<Type>,
     ) {
-        val operationType = Type.getType(Operation::class.java)
-        il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
-        il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(Type.getObjectType(callInsn.owner)))
-        il.add(LdcInsnNode(callInsn.name))
-        il.add(LdcInsnNode(callInsn.desc))
-        il.add(InsnNode(if (callInsn.opcode == Opcodes.INVOKESTATIC) Opcodes.ICONST_1 else Opcodes.ICONST_0))
-        il.add(LdcInsnNode(callParamTypes.size))
-        il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Class"))
-        for (index in callParamTypes.indices) {
-            il.add(InsnNode(Opcodes.DUP))
-            il.add(LdcInsnNode(index))
-            il.add(InstructionUtil.loadType(callParamTypes[index]))
-            il.add(InsnNode(Opcodes.AASTORE))
+        val tag = when (callInsn.opcode) {
+            Opcodes.INVOKESTATIC -> Opcodes.H_INVOKESTATIC
+            Opcodes.INVOKESPECIAL -> Opcodes.H_INVOKESPECIAL
+            Opcodes.INVOKEINTERFACE -> Opcodes.H_INVOKEINTERFACE
+            else -> Opcodes.H_INVOKEVIRTUAL
         }
-        il.add(
-            MethodInsnNode(
-                Opcodes.INVOKESPECIAL,
-                operationType.internalName,
-                "<init>",
-                "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/Class;)V",
-                false,
-            ),
-        )
+        OperationLinker.append(il, Handle(tag, callInsn.owner, callInsn.name, callInsn.desc, callInsn.itf), targetClass)
     }
 
     /**
      * 构造 `invokedynamic` 调用对应的 [Operation] 句柄实例。
      *
-     * 句柄记录 bootstrap handle、动态调用名、调用描述符、返回类型、调用参数类型与 bootstrap 参数。
+     * 每个原调用点使用独立辅助方法；原 bootstrap 仅在 handler 执行 original 时由 JVM 链接。
      *
      * @param il 待追加的指令列表
      * @param callInsn 原 `invokedynamic` 指令
@@ -1899,25 +1891,26 @@ class WrapOperationInjector(
         callInsn: InvokeDynamicInsnNode,
         callParamTypes: Array<Type>,
     ) {
-        val operationType = Type.getType(Operation::class.java)
-        il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
-        il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(callInsn.bsm))
-        il.add(LdcInsnNode(callInsn.name))
-        il.add(LdcInsnNode(callInsn.desc))
-        il.add(InstructionUtil.loadType(Type.getReturnType(callInsn.desc)))
-        pushClassArray(il, callParamTypes)
-        pushBootstrapArgumentArray(il, callInsn.bsmArgs)
-        il.add(
-            MethodInsnNode(
-                Opcodes.INVOKESPECIAL,
-                operationType.internalName,
-                "<init>",
-                "(Ljava/lang/invoke/MethodHandle;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;" +
-                    "[Ljava/lang/Class;[Ljava/lang/Object;)V",
-                false,
-            ),
-        )
+        val owner = requireNotNull(targetClass) {
+            "Wrapping invokedynamic requires the WrapOperationInjector overload with target ClassNode"
+        }
+        var index = 0
+        var helperName: String
+        do { helperName = "\$asm\$originalDynamic\$${index++}" } while (owner.methods.any { it.name == helperName })
+        val isInterface = owner.access and Opcodes.ACC_INTERFACE != 0
+        // Java 8 接口不允许 private 方法；public synthetic helper 仍由唯一名称隔离。
+        val visibility = if (isInterface && (owner.version and 0xffff) < Opcodes.V9) Opcodes.ACC_PUBLIC else Opcodes.ACC_PRIVATE
+        val helper = MethodNode(visibility or Opcodes.ACC_STATIC or Opcodes.ACC_SYNTHETIC, helperName, callInsn.desc, null, null)
+        var slot = 0
+        for (type in callParamTypes) {
+            helper.instructions.add(VarInsnNode(type.getOpcode(Opcodes.ILOAD), slot))
+            slot += type.size
+        }
+        helper.instructions.add(InvokeDynamicInsnNode(callInsn.name, callInsn.desc, callInsn.bsm, *callInsn.bsmArgs))
+        helper.instructions.add(InsnNode(Type.getReturnType(callInsn.desc).getOpcode(Opcodes.IRETURN)))
+        helper.maxLocals = slot
+        owner.methods.add(helper)
+        OperationLinker.append(il, Handle(Opcodes.H_INVOKESTATIC, owner.name, helperName, callInsn.desc, isInterface), owner)
     }
 
     /**
@@ -2275,70 +2268,6 @@ class WrapOperationInjector(
                 false,
             ),
         )
-    }
-
-    /**
-     * 将 ASM 类型数组转换为运行时 `Class[]` 并压入栈顶。
-     *
-     * @param il 待追加的指令列表
-     * @param types 需要转换为 `Class` 的 ASM 类型数组
-     */
-    private fun pushClassArray(
-        il: InsnList,
-        types: Array<Type>,
-    ) {
-        il.add(LdcInsnNode(types.size))
-        il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Class"))
-        for (index in types.indices) {
-            il.add(InsnNode(Opcodes.DUP))
-            il.add(LdcInsnNode(index))
-            il.add(InstructionUtil.loadType(types[index]))
-            il.add(InsnNode(Opcodes.AASTORE))
-        }
-    }
-
-    /**
-     * 将 bootstrap 参数数组转换为 `Object[]` 并压入栈顶。
-     *
-     * 基础数值参数会在写入数组前装箱，保证 `Object[]` 元素类型正确。
-     *
-     * @param il 待追加的指令列表
-     * @param bootstrapArgs `invokedynamic` bootstrap 参数数组
-     */
-    private fun pushBootstrapArgumentArray(
-        il: InsnList,
-        bootstrapArgs: Array<Any>,
-    ) {
-        il.add(LdcInsnNode(bootstrapArgs.size))
-        il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Object"))
-        for (index in bootstrapArgs.indices) {
-            il.add(InsnNode(Opcodes.DUP))
-            il.add(LdcInsnNode(index))
-            pushBootstrapArgument(il, bootstrapArgs[index])
-            il.add(InsnNode(Opcodes.AASTORE))
-        }
-    }
-
-    /**
-     * 将单个 bootstrap 参数压入栈顶并按需装箱。
-     *
-     * ASM 会把 `int`、`long`、`float`、`double` bootstrap 参数作为基础类型常量压栈，
-     * 写入 `Object[]` 前需要显式装箱。
-     *
-     * @param il 待追加的指令列表
-     * @param value bootstrap 参数值
-     */
-    private fun pushBootstrapArgument(
-        il: InsnList,
-        value: Any,
-    ) {
-        il.add(LdcInsnNode(value))
-        when (value) {
-            is Int -> InstructionUtil.box(Type.INT_TYPE)?.let { il.add(it) }
-            is Long -> InstructionUtil.box(Type.LONG_TYPE)?.let { il.add(it) }
-            is Float -> InstructionUtil.box(Type.FLOAT_TYPE)?.let { il.add(it) }
-            is Double -> InstructionUtil.box(Type.DOUBLE_TYPE)?.let { il.add(it) }
-        }
     }
 
     /**

@@ -99,7 +99,7 @@ class FrameworkReliabilityTest {
                     paths
                         .filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
                         .map { path -> path to Files.readString(path) }
-                        .toList()
+                        .collect(java.util.stream.Collectors.toList())
                 }
 
         val removedFiles =
@@ -33301,6 +33301,18 @@ class FrameworkReliabilityTest {
         val cw = ClassWriter(0)
         cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, "DynamicConstantTarget", null, "java/lang/Object", null)
         addDefaultConstructor(cw)
+        // 自带 bootstrap，避免夹具引用 Java 11 尚不存在的 ConstantBootstraps.explicitCast。
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "bootstrap",
+            "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;",
+            null, null,
+        ).apply {
+            visitCode()
+            visitVarInsn(Opcodes.ALOAD, 3)
+            visitInsn(Opcodes.ARETURN)
+            visitMaxs(1, 4)
+            visitEnd()
+        }
         cw.visitMethod(Opcodes.ACC_PUBLIC, "value", "()Ljava/lang/String;", null, null).apply {
             visitCode()
             visitLdcInsn(
@@ -33309,8 +33321,8 @@ class FrameworkReliabilityTest {
                     "Ljava/lang/String;",
                     org.objectweb.asm.Handle(
                         Opcodes.H_INVOKESTATIC,
-                        "java/lang/invoke/ConstantBootstraps",
-                        "explicitCast",
+                        "DynamicConstantTarget",
+                        "bootstrap",
                         "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/Class;" +
                             "Ljava/lang/Object;)Ljava/lang/Object;",
                         false,

@@ -6,8 +6,8 @@
 为 `IronCore` 提供 ASM 支持  
 同样的, 你也可以应用于自己的项目之中
 
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.10-blue.svg)](https://kotlinlang.org)
-[![ASM](https://img.shields.io/badge/ASM-9.9-green.svg)](https://asm.ow2.io)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-blue.svg)](https://kotlinlang.org)
+[![ASM](https://img.shields.io/badge/ASM-9.11.1-green.svg)](https://asm.ow2.io)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 </div>
@@ -82,10 +82,17 @@ val transformed = processor.transform(
 可选 Java Agent：
 
 ```bash
-java -javaagent:ASM-Framework.jar -cp your-app.jar com.example.Main
+java -javaagent:ASM-Framework-0.0.1-agent.jar -cp your-app.jar com.example.Main
 ```
 
+使用 `agent` classifier 的独立 JAR（版本号按实际发布替换），其中包含 Kotlin 和 ASM 运行依赖。
 JAR Manifest 已声明 `Premain-Class` / `Agent-Class`；Mixin 仍需在目标类加载前注册。
+普通无 classifier 的 JAR 用于 Gradle/Maven 依赖，由依赖管理器提供运行依赖。
+
+框架运行环境为 Java 11+；构建使用 JDK 17+ 和 Gradle Wrapper。`gradle build` 同时生成普通库和独立 agent。
+可用 `gradle test -PtestJavaVersion=11` 在已安装的 JDK 11 上验证运行兼容性。
+Native Image 配置仅在 GraalVM 下显式执行 `gradle collectNativeImageConfig` 时采集到
+`build/native-image-agent/collected`，不会写入源码或自动进入发布产物；应用需按实际入口采集自己的配置。
 
 ## 特性
 
@@ -111,7 +118,7 @@ JAR Manifest 已声明 `Premain-Class` / `Agent-Class`；Mixin 仍需在目标�
   并改写同一 Mixin 内 `@Overwrite`、`@Copy` 与 inline `@AsmInject` 方法体中的调用点
 - **内联注入能力** - `@AsmInject(inline = true)` 可直接复制 handler 字节码，普通 try/catch 异常表会随 handler 一起内联且只覆盖 handler 自身指令
 - **影子引用能力** - `@Shadow` 可校验并引用目标字段/方法，支持声明名、`shadow_` 前缀和显式目标名
-- **高性能** - 基于 ASM 9.9 的高效字节码转换，最小化运行时开销
+- **调用点复用** - 基于 ASM 9.11.1；方法操作按调用点链接并复用句柄，避免每次反射查找
 - **类型安全** - 完善的 Kotlin 类型系统支持，编译时类型检查
 - **灵活注册** - 支持手动注册、包扫描、JAR 扫描、类加载器扫描等多种注册方式，并可通过 `*WithResult` 入口获取扫描诊断
 - **路径匹配** - 支持使用路径匹配器动态匹配目标类，实现批量处理

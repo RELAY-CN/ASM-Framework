@@ -10,11 +10,44 @@ import org.junit.jupiter.api.Test
 import java.lang.instrument.Instrumentation
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.jar.JarFile
+import kim.der.asm.fixture.StandaloneAgentMain
+import org.junit.jupiter.api.io.TempDir
 
 /**
  * Agent 入口与文档契约测试。
  */
 class AsmBootstrapContractTest {
+    @Test
+    fun standaloneAgentTransformsWithoutRuntimeDependenciesOnApplicationClasspath(@TempDir temp: Path) {
+        val executable = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+        val java = Path.of(System.getProperty("java.home"), "bin", executable).toString()
+        val agent = System.getProperty("asmFramework.agentJar")
+        val classes = Path.of(StandaloneAgentMain::class.java.protectionDomain.codeSource.location.toURI()).toString()
+        val log = temp.resolve("agent.log")
+        val process = ProcessBuilder(java, "-javaagent:$agent", "-cp", classes, StandaloneAgentMain::class.java.name)
+            .redirectErrorStream(true).redirectOutput(log.toFile()).start()
+        try {
+            assertThat(process.waitFor(30, TimeUnit.SECONDS)).`as`("Agent 子 JVM 应及时结束").isTrue()
+            val output = Files.readString(log)
+            assertThat(process.exitValue()).`as`(output).isZero()
+            assertThat(output).contains("AGENT_TRANSFORM_OK")
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun libraryAndAgentDoNotPublishNativeImageTestCapture() {
+        for (property in listOf("asmFramework.mainJar", "asmFramework.agentJar")) {
+            JarFile(System.getProperty(property)).use { jar ->
+                assertThat(jar.entries().asSequence().map { it.name }.filter { it.startsWith("META-INF/native-image/") }.toList())
+                    .`as`("$property 不应携带测试采集配置").isEmpty()
+            }
+        }
+    }
+
     @Test
     @DisplayName("应暴露 JVM 标准 premain/agentmain 双参数入口")
     fun exposesStandardJvmAgentEntryPoints() {
@@ -50,7 +83,7 @@ class AsmBootstrapContractTest {
             .contains("\"Can-Retransform-Classes\" to \"true\"")
         assertThat(readme)
             .`as`("Then: README 快速开始应提到 -javaagent")
-            .contains("-javaagent:ASM-Framework.jar")
+            .contains("-javaagent:ASM-Framework-0.0.1-agent.jar")
             .contains("Premain-Class")
         assertThat(guide)
             .`as`("Then: GUIDE 应说明 Agent 挂载与注册时序")

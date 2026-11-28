@@ -20,7 +20,7 @@ import java.security.ProtectionDomain
  * 未注册任何目标时，[transform] 会直接返回原始字节码。
  *
  * JVM 标准入口：
- * - `-javaagent:ASM-Framework.jar` 走 [premain]
+ * - `-javaagent:ASM-Framework-<version>-agent.jar` 走 [premain]（包含运行依赖）
  * - 运行期 `VirtualMachine.attach` 走 [agentmain]
  *
  * JAR Manifest 应声明 `Premain-Class` / `Agent-Class` 为 `kim.der.asm.agent.AsmBootstrap`。

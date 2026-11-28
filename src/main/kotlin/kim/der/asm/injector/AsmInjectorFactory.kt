@@ -145,6 +145,16 @@ object AsmInjectorFactory {
         slice: Slice = Slice(),
     ): AsmInjector = WrapOperationInjector(method, asmInfo, at, ordinal, slice)
 
+    /** 带目标类上下文的入口，支持保留 invokedynamic 的 JVM 链接语义。 */
+    fun createWrapOperationInjector(
+        method: Method,
+        asmInfo: AsmInfo,
+        at: At,
+        ordinal: Int,
+        slice: Slice,
+        targetClass: org.objectweb.asm.tree.ClassNode,
+    ): AsmInjector = WrapOperationInjector(method, asmInfo, at, ordinal, slice, targetClass)
+
     /**
      * 创建 WrapWithCondition 注入器。
      *

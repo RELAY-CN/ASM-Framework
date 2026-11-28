@@ -111,18 +111,20 @@ val transformedBytes = processor.transform(
 
 4. **可选：以 Java Agent 挂载**
 
-发布产物 JAR 已声明 `Premain-Class` / `Agent-Class = kim.der.asm.agent.AsmBootstrap`。
+独立 `agent` classifier JAR 包含 Kotlin/ASM 运行依赖，并声明 `Premain-Class` / `Agent-Class = kim.der.asm.agent.AsmBootstrap`。
 
 ```bash
-java -javaagent:ASM-Framework.jar -cp your-app.jar com.example.Main
+java -javaagent:ASM-Framework-0.0.1-agent.jar -cp your-app.jar com.example.Main
 ```
 
 注意：
 
+- 版本号按实际发布替换；普通库 JAR 用于依赖管理，独立启动使用 `-agent.jar`
 - Mixin 仍需在目标类加载前通过 `AsmRegistry` / `AsmScanner` 注册
 - `premain(String?, Instrumentation)` 与 `agentmain(String?, Instrumentation)` 是 JVM 标准入口；旧的单参数 `agentmain(Instrumentation)` 仅兼容宿主直接调用，已标记废弃
 - Agent 安装时会设置 `canRetransform = true`，便于后续对已加载类做 retransform
 - `@AsmDelete` 会改变类结构，只能用于目标类初次定义前的加载转换或离线转换；JVM retransform/redefine 不允许删除已加载类的字段或方法
+- `@WrapMethod` 和包裹 `invokedynamic` 的 `@WrapOperation` 会增加辅助方法，同样需要初次加载或离线转换，不能在已加载类的 retransform/redefine 中首次应用
 
 ### 支持的注解
 
