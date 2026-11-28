@@ -113,8 +113,8 @@ tasks.jar {
     manifest {
         attributes(
             mapOf(
-                "Premain-Class" to "kim.der.asm.agent.AsmBootstrap",
-                "Agent-Class" to "kim.der.asm.agent.AsmBootstrap",
+                "Premain-Class" to "kim.der.relay_cn.asm.agent.AsmBootstrap",
+                "Agent-Class" to "kim.der.relay_cn.asm.agent.AsmBootstrap",
                 "Can-Redefine-Classes" to "true",
                 "Can-Retransform-Classes" to "true",
             ),
