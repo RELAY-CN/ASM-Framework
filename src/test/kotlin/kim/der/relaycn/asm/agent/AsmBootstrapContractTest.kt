@@ -83,7 +83,7 @@ class AsmBootstrapContractTest {
             .contains("\"Can-Retransform-Classes\" to \"true\"")
         assertThat(readme)
             .`as`("Then: README 快速开始应提到 -javaagent")
-            .contains("-javaagent:ASM-Framework-0.0.1-agent.jar")
+            .contains("-javaagent:ASM-Framework-0.0.2-agent.jar")
             .contains("Premain-Class")
         assertThat(guide)
             .`as`("Then: GUIDE 应说明 Agent 挂载与注册时序")

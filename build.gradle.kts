@@ -29,7 +29,7 @@ val buildGitCommit =
         }.standardOutput.asText
         .map(String::trim)
         .get()
-version = providers.gradleProperty("releaseVersion").getOrElse("0.0.1")
+version = providers.gradleProperty("releaseVersion").getOrElse("0.0.2")
 
 repositories {
     mavenCentral()
@@ -220,6 +220,13 @@ publishing {
 mavenPublishing {
     publishToMavenCentral(automaticRelease = false)
     signAllPublications()
+}
+
+// 显式指定本机密钥时交由 GPG agent 签名，私钥无需导出到 Gradle 配置。
+if (providers.gradleProperty("signing.gnupg.keyName").isPresent) {
+    extensions.configure<org.gradle.plugins.signing.SigningExtension> {
+        useGpgCmd()
+    }
 }
 
 /**
