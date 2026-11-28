@@ -114,7 +114,7 @@ val transformedBytes = processor.transform(
 独立 `agent` classifier JAR 包含 Kotlin/ASM 运行依赖，并声明 `Premain-Class` / `Agent-Class = kim.der.relaycn.asm.agent.AsmBootstrap`。
 
 ```bash
-java -javaagent:ASM-Framework-0.0.1-agent.jar -cp your-app.jar com.example.Main
+java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 ```
 
 注意：

@@ -33,7 +33,7 @@ dependencies {
 }
 ```
 
-`<version>` 使用已发布版本号；首个计划发布版本为 `0.0.1`。发布状态以 Maven Central 为准。
+`<version>` 使用已发布版本号；当前版本为 `0.0.2`。发布状态以 Maven Central 为准。
 
 Java/Kotlin 包名统一为 `kim.der.relaycn.asm`。升级后请同步更新 import、反射类名及字节码中的类名引用，并重新编译使用方代码。
 
@@ -84,7 +84,7 @@ val transformed = processor.transform(
 可选 Java Agent：
 
 ```bash
-java -javaagent:ASM-Framework-0.0.1-agent.jar -cp your-app.jar com.example.Main
+java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 ```
 
 使用 `agent` classifier 的独立 JAR（版本号按实际发布替换），其中包含 Kotlin 和 ASM 运行依赖。
@@ -166,6 +166,18 @@ Mixin，按路径匹配命中在前、精确目标命中在后的顺序应用转
 - **[REDIRECTION_MIGRATION.md](REDIRECTION_MIGRATION.md)** - 旧 Redirection manager/listener 方案迁移到注解式 Mixin API 的说明
 
 ## 贡献
+
+### Maven Central 发布
+
+使用 `gradle build dokkaJavadocJar signMavenPublication` 验证构建与签名，再运行
+`gradle publishAndReleaseToMavenCentral -PmavenCentralDeploymentValidation=PUBLISHED` 发布并等待 Central 确认。
+发布前需提交源码，再重新构建，使 JAR 中的 `GitCommitHash.txt` 对应发布提交。
+
+Central 凭据通过 `mavenCentralUsername` / `mavenCentralPassword` 配置在未纳入版本控制的
+`gradle.properties` 或对应的 `ORG_GRADLE_PROJECT_` 环境变量中。
+签名可使用 `signingInMemoryKey`，也可使用本机 GPG：配置 `signing.gnupg.keyName` 为签名密钥指纹，
+并按需设置 `signing.gnupg.executable`、`signing.gnupg.homeDir`，由 GPG agent 管理私钥和解锁。
+密钥、密码及本机路径不应提交到版本控制。
 
 欢迎提交 Issue 和 Pull Request！
 
