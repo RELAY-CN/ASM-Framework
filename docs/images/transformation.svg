@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="460" viewBox="0 0 1080 460" role="img" aria-labelledby="title desc">
+  <title id="title">ASM-Framework 转换路径 · 架构示意</title>
+  <desc id="desc">上方是注解经 AsmProcessor 转换 JVM class，下方是静态调用规则经 StaticCallRedirects 转换 class、JAR 和 DEX；DEX 不支持 JVM 注入注解。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#557789"/></marker>
+    <style>text{font-family:Segoe UI,Microsoft YaHei,Arial,sans-serif;fill:#163042}.title{font-size:28px;font-weight:700}.label{font-size:22px;font-weight:600}.small{font-size:18px;fill:#4e6574}.line{stroke:#557789;stroke-width:2;marker-end:url(#arrow)}</style>
+  </defs>
+  <rect width="1080" height="460" rx="20" fill="#f4f8fb"/>
+  <text x="40" y="52" class="title">ASM-Framework · 两种转换入口</text>
+  <text x="40" y="82" class="small">架构示意 / 非运行截图</text>
+  <rect x="40" y="114" width="278" height="114" rx="12" fill="#e1edf6"/>
+  <text x="60" y="153" class="label">JVM 注入注解</text>
+  <text x="60" y="186" class="small">Mixin · 注入 · 包装 · 修改</text>
+  <path d="M326 171H379" class="line" fill="none"/>
+  <rect x="393" y="114" width="278" height="114" rx="12" fill="#dcefe9"/>
+  <text x="413" y="153" class="label">AsmProcessor</text>
+  <text x="413" y="186" class="small">AsmRegistry 注册规则</text>
+  <path d="M679 171H732" class="line" fill="none"/>
+  <rect x="746" y="114" width="294" height="114" rx="12" fill="#e1edf6"/>
+  <text x="766" y="153" class="label">JVM class</text>
+  <text x="766" y="186" class="small">离线转换 / Java Agent</text>
+  <rect x="40" y="256" width="278" height="114" rx="12" fill="#e1edf6"/>
+  <text x="60" y="295" class="label">静态调用桥接规则</text>
+  <text x="60" y="328" class="small">@RedirectStaticOwner</text>
+  <path d="M326 313H379" class="line" fill="none"/>
+  <rect x="393" y="256" width="278" height="114" rx="12" fill="#dcefe9"/>
+  <text x="413" y="295" class="label">StaticCallRedirects</text>
+  <text x="413" y="328" class="small">匹配方法名与完整描述符</text>
+  <path d="M679 313H732" class="line" fill="none"/>
+  <rect x="746" y="256" width="294" height="114" rx="12" fill="#e1edf6"/>
+  <text x="766" y="295" class="label">class / JAR / DEX</text>
+  <text x="766" y="328" class="small">仅重定向匹配的静态调用</text>
+  <text x="40" y="419" class="small">DEX 路径不执行 JVM 注入注解；APK 重打包、对齐与签名由使用方负责。</text>
+</svg>

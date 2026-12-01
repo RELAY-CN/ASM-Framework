@@ -335,6 +335,37 @@ class FrameworkReliabilityTest {
     }
 
     @Test
+    @DisplayName("公开文档应固定 JitPack 依赖并保留 Maven Local 与 Central 发布说明")
+    fun documentationContractsKeepPinnedDependencyAndPublishingInstructions() {
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val dependencySections = mapOf(
+            "getting-started.md" to requiredSection(overview, "### 1. 添加依赖", "### 2. 写第一个 Mixin"),
+            "GUIDE.md" to requiredSection(guide, "### 添加依赖", "### 使用 ASM 注解"),
+        )
+
+        // 消费示例锁定同一提交；发布坐标另行校验，避免把 Central 占位版本当成可复制依赖。
+        dependencySections.forEach { (document, section) ->
+            assertThat(section)
+                .`as`("%s 应提供固定提交的 JitPack 仓库与依赖", document)
+                .contains("mavenCentral()", "maven(\"https://jitpack.io\")")
+                .contains("implementation(\"com.github.RELAY-CN:ASM-Framework:fd45fcc0d3\")")
+                .doesNotContain("implementation(\"kim.der.relay-cn:ASM-Framework:<version>\")")
+        }
+        assertThat(requiredSection(overview, "## 使用开发版", "## Maven Central 发布"))
+            .`as`("本地联调应说明无签名发布命令、仓库和消费坐标")
+            .contains("gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal")
+            .contains("mavenLocal()", "kim.der.relay-cn:ASM-Framework:local")
+        assertThat(overview)
+            .`as`("Central 发布坐标应与固定 JitPack 消费示例并存")
+            .contains("Maven Central 发布坐标为 `kim.der.relay-cn:ASM-Framework:<version>`")
+        assertThat(overview.substringAfter("## Maven Central 发布"))
+            .`as`("Central 发布说明应保留构建签名和等待发布确认的命令")
+            .contains("gradle build dokkaJavadocJar signMavenPublication")
+            .contains("gradle publishAndReleaseToMavenCentral -PmavenCentralDeploymentValidation=PUBLISHED")
+    }
+
+    @Test
     @DisplayName("公开文档应锁定普通 AsmInject handler 参数顺序")
     fun documentationContractsKeepAsmInjectHandlerParameterOrderAligned() {
         // Given
@@ -350,7 +381,6 @@ class FrameworkReliabilityTest {
         assertThat(overview)
             .`as`("Then: 入门文档应提供可复制的快速开始，并指向 LICENSE")
             .contains("## 快速开始")
-            .contains("implementation(\"kim.der.relay-cn:ASM-Framework:<version>\")")
             .contains("参数顺序：CallbackInfo → 目标 this（可选）→ 原方法参数前缀")
             .contains("[LICENSE](../LICENSE)")
         assertThat(guide)

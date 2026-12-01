@@ -1,4 +1,4 @@
-# ASM-F 入门指南
+# ASM-Framework 入门指南
 
 项目使用 Apache License 2.0，详见 [LICENSE](../LICENSE)。
 
@@ -9,15 +9,15 @@
 ```kotlin
 repositories {
     mavenCentral()
-    // 若使用项目私有仓库，按实际坐标配置
+    maven("https://jitpack.io")
 }
 
 dependencies {
-    implementation("kim.der.relay-cn:ASM-Framework:<version>")
+    implementation("com.github.RELAY-CN:ASM-Framework:fd45fcc0d3")
 }
 ```
 
-`<version>` 使用已发布版本号；当前版本为 `0.0.2`。发布状态以 Maven Central 为准。
+示例固定到包含 JAR/DEX 静态调用重定向的提交。Maven Central 发布坐标为 `kim.der.relay-cn:ASM-Framework:<version>`，使用前请确认所需版本已发布。
 
 Java/Kotlin 包名统一为 `kim.der.relaycn.asm`。升级后请同步更新 import、反射类名及字节码中的类名引用，并重新编译使用方代码。
 
@@ -75,7 +75,7 @@ java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 JAR Manifest 已声明 `Premain-Class` / `Agent-Class`；Mixin 仍需在目标类加载前注册。
 普通无 classifier 的 JAR 用于 Gradle/Maven 依赖，由依赖管理器提供运行依赖。
 
-框架运行环境为 Java 11+；构建使用 JDK 17+ 和 Gradle Wrapper。`gradle build` 同时生成普通库和独立 agent。
+框架运行环境为 Java 11+；构建使用 JDK 17+ 和本地 Gradle。`gradle build` 同时生成普通库和独立 agent。
 可用 `gradle test -PtestJavaVersion=11` 在已安装的 JDK 11 上验证运行兼容性。
 Native Image 配置仅在 GraalVM 下显式执行 `gradle collectNativeImageConfig` 时采集到
 `build/native-image-agent/collected`，不会写入源码或自动进入发布产物；应用需按实际入口采集自己的配置。
@@ -109,7 +109,7 @@ val result = redirect.transform(inputBytes)
 
 ## 使用开发版
 
-在本仓库执行 `gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal`，消费项目从 `mavenLocal()` 引用 `kim.der.relay-cn:ASM-Framework:local`。需要团队复现同一构建时，添加仓库 `https://jitpack.io`，使用 `com.github.RELAY-CN:ASM-Framework:<提交号>`。
+在本仓库执行 `gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal`，消费项目从 `mavenLocal()` 引用 `kim.der.relay-cn:ASM-Framework:local`。团队构建可使用上方固定提交的 JitPack 坐标；升级时一起更新提交号。
 
 ## Maven Central 发布
 
