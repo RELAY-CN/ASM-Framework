@@ -1,6 +1,6 @@
 # 注解使用与差异测试索引
 
-本索引覆盖 `api/annotation` 中全部 34 个公开注解。每个注解的 KDoc 提供 Kotlin 用法、相近注解的差异及行为测试入口；测试中的 Mixin 声明是可执行示例。以下入口均验证实际注册、字节码转换或运行结果，不以只读取注解元数据作为用法覆盖。
+下表按用途列出 `api/annotation` 的公开注解。测试中的 Mixin 和重定向规则可以直接作为 Kotlin 示例。
 
 测试简称：
 
@@ -21,6 +21,8 @@
 | `RemoveInterface` | `D.interfaceDeclarationsDoNotCreateOrDeleteImplementation` | 删除类型关系后，原实现方法仍能调用 |
 | `ReplaceAllMethods` | `D.replaceAllWritesStructuralChangesWithoutOrdinaryMethods`；`R.overwriteCanReplaceMethodAfterReplaceAllMethodsInSameMixin` | 批量替换普通方法，构造器保留；仅类/字段标志变化也需写回，后续 Overwrite 可恢复局部实现 |
 | `RedirectAllMethods` | `D.redirectAllAppliesRuleWithoutMethodSelector`；`R.redirectAllMethodsDoesNotRequireExplicitMethodTarget` | 在全部普通方法中寻找 Redirect 操作点，保留外围方法体 |
+| `RedirectStaticOwner` | [StaticCallRedirectsTest](kotlin/kim/der/relaycn/asm/StaticCallRedirectsTest.kt) | JAR 和 DEX 共用桥接方法签名，保留未匹配的重载 |
+| `VolatileField` | `M.volatileFieldPreservesVisibilityAndRejectsFinal` | 给目标类的已有字段加 volatile，检测与 final 的冲突 |
 | `Overwrite` | `D.copyUniqueAndOverwriteHandleConflictsDifferently` | 覆盖目标已有方法实现 |
 | `Copy` | `D.copyUniqueAndOverwriteHandleConflictsDifferently` | 同签名冲突时保留已有方法，复制体调用已有实现 |
 | `Unique` | `D.copyUniqueAndOverwriteHandleConflictsDifferently`；`D.uniqueWithoutConflictKeepsPublicCopy` | 与 Copy 组合时仅冲突方法改名并变为 private synthetic；无冲突仍 public |
@@ -66,7 +68,7 @@ KDoc 位于 [AsmMixin.kt](../main/kotlin/kim/der/relaycn/asm/api/annotation/AsmM
 - `M.copiedBodiesPreserveWideAndArrayFieldDescriptors`：直接操作 J/D 宽类型和引用数组；初始化不迁移，重复调用累计，第二个实例保持默认值。
 - `R.modifyReceiverFieldSliceLimitsFieldReadReceiversBetweenFromAndTo` / `modifyReceiverFieldAssignSliceLimitsFieldWriteReceiversBetweenFromAndTo`：动态夹具实现 `ReceiverReplacement` 接口，以直接 GETFIELD 返回替代 receiver；handler 通过接口调用读取，保留切片外原 receiver 的对照。
 
-以上是本轮补强范围，不表示所有历史 handler 已移除反射；依赖动态类构造与独立 ClassLoader 的旧 NEW 重定向用例仍需单独设计类型边界。
+NEW 重定向测试涉及独立 ClassLoader 时，通过反射构造夹具实例。
 
 ## 运行
 
