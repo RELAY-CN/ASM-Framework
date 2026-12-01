@@ -163,7 +163,7 @@ class FrameworkReliabilityTest {
         @DisplayName("使用指南应从资源入口指向 Redirection 迁移说明")
         fun guideResourcesExposeRedirectionMigrationEntryWithoutLegacyRuntimeApis() {
             // Given
-            val guide = Files.readString(Path.of("GUIDE.md"))
+            val guide = Files.readString(Path.of("docs", "GUIDE.md"))
             val guideResourcesSection =
                 guide
                     .substringAfter("## 更多资源")
@@ -186,7 +186,7 @@ class FrameworkReliabilityTest {
         @DisplayName("迁移说明应把旧替换意图映射到注解式 API")
         fun redirectionMigrationGuideMapsLegacyIntentsToAnnotationApis() {
             // Given
-            val migration = Files.readString(Path.of("REDIRECTION_MIGRATION.md"))
+            val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
             val migrationTable =
                 migration
                     .substringAfter("## 迁移对照")
@@ -321,15 +321,15 @@ class FrameworkReliabilityTest {
     @DisplayName("README 应把 Mixin 注册描述为运行期注册或扫描")
     fun readmeDocumentsRuntimeMixinRegistrationInsteadOfAnnotationProcessor() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val architectureSection =
-            readme
+            overview
                 .substringAfter("## 架构设计")
                 .substringBefore("## 工作原理")
 
         // Then
         assertThat(architectureSection)
-            .`as`("Then: README 架构说明不应把运行期注册误写成编译期注解处理器")
+            .`as`("Then: 入门文档架构说明不应把运行期注册误写成编译期注解处理器")
             .contains("通过 `AsmRegistry` 手动注册，或通过 `AsmScanner` 在运行期扫描")
             .doesNotContain("注解处理器")
     }
@@ -338,21 +338,21 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应锁定普通 AsmInject handler 参数顺序")
     fun documentationContractsKeepAsmInjectHandlerParameterOrderAligned() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val api = Files.readString(Path.of("API.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
         val asmInjectKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
         val parameterMapperKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "injector", "util", "ParameterMapper.kt"))
 
         // Then
-        assertThat(readme)
-            .`as`("Then: README 应提供可复制的快速开始，并指向 LICENSE")
+        assertThat(overview)
+            .`as`("Then: 入门文档应提供可复制的快速开始，并指向 LICENSE")
             .contains("## 快速开始")
             .contains("implementation(\"kim.der.relay-cn:ASM-Framework:<version>\")")
             .contains("参数顺序：CallbackInfo → 目标 this（可选）→ 原方法参数前缀")
-            .contains("[LICENSE](LICENSE)")
+            .contains("[LICENSE](../LICENSE)")
         assertThat(guide)
             .`as`("Then: GUIDE 应有独立的 Handler 参数顺序章节，并修正 this FAQ")
             .contains("## Handler 参数顺序")
@@ -379,14 +379,14 @@ class FrameworkReliabilityTest {
     @DisplayName("公开许可证应声明 Apache 2.0 并保留版权归属")
     fun publicLicenseDeclaresApache2AndPreservesCopyrightAttribution() {
         val license = Files.readString(Path.of("LICENSE"))
-        val readme = Files.readString(Path.of("README.md"))
+        val overview = Files.readString(Path.of("README.md"))
 
         // 版权年份属于文档维护信息，契约不绑定具体年份或系统时钟。
         assertThat(license)
             .`as`("LICENSE 应包含 Apache 2.0 条款与项目版权归属")
             .contains("Apache License", "Version 2.0, January 2004", "http://www.apache.org/licenses/LICENSE-2.0")
             .containsPattern("""Copyright \d{4}(?:-\d{4})? Dr \(dr@der\.kim\) and contributors\.""")
-        assertThat(readme)
+        assertThat(overview)
             .`as`("README 应与 LICENSE 声明相同的许可证")
             .contains("License-Apache%202.0", "本项目采用 Apache License 2.0", "[LICENSE](LICENSE)")
     }
@@ -399,8 +399,8 @@ class FrameworkReliabilityTest {
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "Args.kt"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
 
         // Then
         assertThat(argsKDoc)
@@ -439,13 +439,13 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持 @Group 配置失败契约一致")
     fun documentationContractsKeepGroupValidationContractAligned() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val apiGroupSection =
-            Files.readString(Path.of("API.md"))
+            Files.readString(Path.of("docs", "API.md"))
                 .substringAfter("### @Group")
                 .substringBefore("### @AsmDelete")
         val guideGroupSection =
-            Files.readString(Path.of("GUIDE.md"))
+            Files.readString(Path.of("docs", "GUIDE.md"))
                 .substringAfter("多版本目标字节码适配时，可以用 `@Group`")
                 .substringBefore("当需要把同一组重定向规则应用到目标类的所有普通方法时")
         val groupKDoc =
@@ -454,8 +454,8 @@ class FrameworkReliabilityTest {
                 .substringBefore("annotation class Group")
 
         // Then
-        assertThat(readme)
-            .`as`("Then: README 特性摘要应提示组级配置错误会快速失败")
+        assertThat(overview)
+            .`as`("Then: 入门文档特性摘要应提示组级配置错误会快速失败")
             .contains(
                 "同组 `min`、`max` 与 `expect` 必须一致",
                 "空白名称或非法范围会在转换阶段失败",
@@ -487,8 +487,8 @@ class FrameworkReliabilityTest {
     @DisplayName("公开指南应保持 AsmDelete 执行边界与 Slice 失败契约一致")
     fun guideKeepsDeleteIntentAndSliceBoundaryFailureContractsAligned() {
         // Given
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val api = Files.readString(Path.of("API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
         val asmDeleteKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmDelete.kt"))
         val asmMixinKDoc =
@@ -586,11 +586,11 @@ class FrameworkReliabilityTest {
     fun documentationContractsKeepReplaceAllMethodsOrdinaryMethodBoundaryAligned() {
         // Given
         val apiReplaceAllSection =
-            Files.readString(Path.of("API.md"))
+            Files.readString(Path.of("docs", "API.md"))
                 .substringAfter("### @ReplaceAllMethods")
                 .substringBefore("### @Mutable")
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val migration = Files.readString(Path.of("REDIRECTION_MIGRATION.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val replaceAllKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
                 .substringAfter("全方法替换注解。")
@@ -628,13 +628,13 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持 RedirectAllMethods 全类重定向边界一致")
     fun documentationContractsKeepRedirectAllMethodsClassWideBoundaryAligned() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val apiRedirectAllSection =
-            Files.readString(Path.of("API.md"))
+            Files.readString(Path.of("docs", "API.md"))
                 .substringAfter("### @RedirectAllMethods")
                 .substringBefore("### @Shadow")
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val migration = Files.readString(Path.of("REDIRECTION_MIGRATION.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val redirectAllKDoc =
@@ -651,7 +651,7 @@ class FrameworkReliabilityTest {
                 .substringBefore("val method: String")
 
         // Then
-        assertThat(readme)
+        assertThat(overview)
             .`as`("Then: README 应把 RedirectAllMethods 描述为普通方法级全类重定向能力")
             .contains(
                 "`@RedirectAllMethods` 可把同一组重定向规则应用到目标类所有普通方法",
@@ -704,16 +704,16 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持数组定位与条件包裹注入点契约一致")
     fun documentationContractsKeepAnnotationPointMappingsAligned() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val migration = Files.readString(Path.of("REDIRECTION_MIGRATION.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val asmInjectKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
         val readmeArrayLengthSummary =
-            readme
+            overview
                 .substringAfter("- **强大的注入点支持**")
                 .substringBefore("- **注入命中数契约**")
         val redirectArraySection =
@@ -765,7 +765,7 @@ class FrameworkReliabilityTest {
 
         // Then
         assertThat(readmeArrayLengthSummary)
-            .`as`("Then: README 能力摘要应提示裸 ARRAY_LENGTH 与字段来源数组长度是两个不同定位契约")
+            .`as`("Then: 入门文档能力摘要应提示裸 ARRAY_LENGTH 与字段来源数组长度是两个不同定位契约")
             .contains(
                 "裸数组长度使用的 ARRAY_LENGTH",
                 "普通 `@AsmInject(ARRAY_LENGTH)` 可观察裸 `ARRAYLENGTH` 指令",
@@ -858,9 +858,9 @@ class FrameworkReliabilityTest {
     @DisplayName("公开 API 应保持 selector target 格式总表一致")
     fun documentationContractsKeepSelectorTargetFormatsAligned() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val migration = Files.readString(Path.of("REDIRECTION_MIGRATION.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val asmInjectKDoc =
@@ -2476,8 +2476,8 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持 ModifyReceiver 省略 method 与 target 的推断契约一致")
     fun documentationContractsKeepModifyReceiverInferenceAligned() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val asmInjectKDoc =
@@ -2548,9 +2548,9 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持 ModifyExpressionValue 常量表达式契约一致")
     fun documentationContractsKeepModifyExpressionValueConstantSupportAligned() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val annotationKDoc =
             Files.readString(
                 Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"),
@@ -2617,7 +2617,7 @@ class FrameworkReliabilityTest {
                 .substringBefore("* 也可通过 `At.by`")
 
         // Then
-        assertThat(readme)
+        assertThat(overview)
             .`as`("Then: README 不应继续把字段和常量边界描述成 ModifyConstant 专属能力")
             .doesNotContain("仅 `@ModifyConstant` 额外支持字段读写或常量文本作为切片边界")
             .contains("支持 `INVOKE`、`FIELD`、`FIELD_ASSIGN` 与 `CONSTANT` 边界")
@@ -2680,8 +2680,8 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应把表达式注入不处理的参数组与 receiver 场景引导到专用注解")
     fun documentationContractsRouteExpressionGapsToDedicatedAnnotations() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val apiModifyExpressionValueSection =
             api
                 .substringAfter("### @ModifyExpressionValue")
@@ -2711,8 +2711,8 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应区分普通指令点替换范围与 STORE 写入时序")
     fun documentationContractsSeparateInstructionReplaceScopeAndStoreTiming() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val asmInjectKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
         val apiAsmInjectSection =
@@ -2776,9 +2776,9 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应说明 @AsmInject 的 @Local 只读捕获契约")
     fun documentationContractsDescribeAsmInjectLocalCapture() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val asmInjectKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
         val localKDoc =
@@ -2797,8 +2797,8 @@ class FrameworkReliabilityTest {
                 .substringBefore("## 工具类")
 
         // Then
-        assertThat(readme)
-            .`as`("Then: README 特性列表应把 @Local 作为普通 @AsmInject 的可用性提升暴露给使用者")
+        assertThat(overview)
+            .`as`("Then: 入门文档特性列表应把 @Local 作为普通 @AsmInject 的可用性提升暴露给使用者")
             .contains("`@AsmInject(TAIL/RETURN)` 与普通指令点注入可通过 `@Local` 只读捕获当前作用域内的局部变量")
         assertThat(apiAsmInjectSection)
             .`as`("Then: API 的 @AsmInject 段落应说明 @Local 的范围、只读语义和失败方式")
@@ -2837,8 +2837,8 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应把 @JvmStatic 要求限定在真实静态入口场景")
     fun documentationContractsKeepJvmStaticGuidanceScopedToStaticEntryPoints() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val apiNotesSection =
             api
                 .substringAfter("## 注意事项")
@@ -2887,9 +2887,9 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持 Copy 访问标志契约一致")
     fun documentationContractsKeepCopyAccessFlagsAligned() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val readme = Files.readString(Path.of("README.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val apiCopySection =
@@ -2905,7 +2905,7 @@ class FrameworkReliabilityTest {
                 .substringAfter("* 复制方法注解。")
                 .substringBefore("@Target(AnnotationTarget.FUNCTION)")
         val readmeUniqueFeature =
-            readme
+            overview
                 .substringAfter("- **唯一辅助方法能力**")
                 .substringBefore("- **影子引用能力**")
 
@@ -2920,7 +2920,7 @@ class FrameworkReliabilityTest {
             .`as`("Then: @Copy KDoc 应同步 IDE 用户能看到的访问标志契约")
             .contains("public", "static", "synchronized", "varargs")
         assertThat(readmeUniqueFeature)
-            .`as`("Then: README 能力摘要应提示 Copy 会保留常用 JVM helper 契约")
+            .`as`("Then: 入门文档能力摘要应提示 Copy 会保留常用 JVM helper 契约")
             .contains("static", "synchronized", "varargs")
     }
 
@@ -2928,9 +2928,9 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持 WrapMethod 访问标志契约一致")
     fun documentationContractsKeepWrapMethodAccessFlagsAligned() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val readme = Files.readString(Path.of("README.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val apiWrapMethodSection =
@@ -2946,7 +2946,7 @@ class FrameworkReliabilityTest {
                 .substringAfter("* 用于把整个目标方法体替换为 handler 调用")
                 .substringBefore("annotation class WrapMethod")
         val readmeWrapMethodFeature =
-            readme
+            overview
                 .substringAfter("- **整方法包裹能力**")
                 .substringBefore("- **条件包裹能力**")
 
@@ -2961,7 +2961,7 @@ class FrameworkReliabilityTest {
             .`as`("Then: @WrapMethod KDoc 应同步 IDE 用户能看到的访问标志契约")
             .contains("private synthetic", "static", "synchronized", "strictfp", "varargs")
         assertThat(readmeWrapMethodFeature)
-            .`as`("Then: README 能力摘要应提示 WrapMethod 会保留常用 JVM 方法契约")
+            .`as`("Then: 入门文档能力摘要应提示 WrapMethod 会保留常用 JVM 方法契约")
             .contains("synchronized", "varargs")
     }
 
@@ -2969,8 +2969,8 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持 ModifyVariable 变量名过滤配置错误契约一致")
     fun documentationContractsKeepModifyVariableNameValidationAligned() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val asmMixinKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val apiModifyVariableSection =
@@ -12152,8 +12152,8 @@ class FrameworkReliabilityTest {
     @DisplayName("公开文档应保持接口声明名称规范化与空白失败契约一致")
     fun documentationContractsKeepInterfaceDeclarationNameValidationAligned() {
         // Given
-        val api = Files.readString(Path.of("API.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val kdoc = Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
         val apiAddInterfaceSection = api
             .substringAfter("### @AddInterface")

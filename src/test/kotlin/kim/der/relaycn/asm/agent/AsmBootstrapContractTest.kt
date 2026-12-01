@@ -67,9 +67,9 @@ class AsmBootstrapContractTest {
     @Test
     @DisplayName("公开文档与构建应声明 Agent Manifest 与标准入口")
     fun documentationAndBuildKeepAgentUsabilityAligned() {
-        val readme = Files.readString(Path.of("README.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val api = Files.readString(Path.of("API.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
         val build = Files.readString(Path.of("build.gradle.kts"))
         val bootstrap =
             Files.readString(
@@ -81,8 +81,8 @@ class AsmBootstrapContractTest {
             .contains("\"Premain-Class\" to \"kim.der.relaycn.asm.agent.AsmBootstrap\"")
             .contains("\"Agent-Class\" to \"kim.der.relaycn.asm.agent.AsmBootstrap\"")
             .contains("\"Can-Retransform-Classes\" to \"true\"")
-        assertThat(readme)
-            .`as`("Then: README 快速开始应提到 -javaagent")
+        assertThat(overview)
+            .`as`("Then: 入门文档快速开始应提到 -javaagent")
             .contains("-javaagent:ASM-Framework-0.0.2-agent.jar")
             .contains("Premain-Class")
         assertThat(guide)
