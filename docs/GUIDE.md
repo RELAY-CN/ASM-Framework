@@ -18,10 +18,17 @@
 在 `build.gradle.kts` 中添加：
 
 ```kotlin
+repositories {
+    mavenCentral()
+    maven("https://jitpack.io")
+}
+
 dependencies {
-    implementation("kim.der:ASM-Framework:<version>")
+    implementation("com.github.RELAY-CN:ASM-Framework:fd45fcc0d3")
 }
 ```
+
+本地联调和 Maven Central 发布方式见[入门指南](getting-started.md)。
 
 ### 使用 ASM 注解
 
