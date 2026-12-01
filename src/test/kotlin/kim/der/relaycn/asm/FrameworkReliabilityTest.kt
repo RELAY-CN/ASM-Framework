@@ -301,7 +301,7 @@ class FrameworkReliabilityTest {
         fun redirectDocumentationNamesEarlyAnnotationCompatibilityWithoutLegacyManagerWording() {
             // Given
             val asmMixin =
-                Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+                annotationSource("injection/Redirect.kt")
             val redirectInjector =
                 Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "injector", "impl", "RedirectInjector.kt"))
 
@@ -428,7 +428,7 @@ class FrameworkReliabilityTest {
         val argsKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "Args.kt"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("injection/ModifyArgs.kt")
         val api = Files.readString(Path.of("docs", "API.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
 
@@ -479,7 +479,7 @@ class FrameworkReliabilityTest {
                 .substringAfter("多版本目标字节码适配时，可以用 `@Group`")
                 .substringBefore("当需要把同一组重定向规则应用到目标类的所有普通方法时")
         val groupKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("structure/Group.kt")
                 .substringAfter("注入处理器分组注解。")
                 .substringBefore("annotation class Group")
 
@@ -522,7 +522,7 @@ class FrameworkReliabilityTest {
         val asmDeleteKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmDelete.kt"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("structure/RemoveMethod.kt", "structure/RemoveSynchronized.kt")
         val guideAnnotationList =
             guide
                 .substringAfter("### 支持的注解")
@@ -622,7 +622,7 @@ class FrameworkReliabilityTest {
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val replaceAllKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("structure/ReplaceAllMethods.kt")
                 .substringAfter("全方法替换注解。")
                 .substringBefore("annotation class ReplaceAllMethods")
 
@@ -666,7 +666,7 @@ class FrameworkReliabilityTest {
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("structure/RedirectAllMethods.kt", "injection/Redirect.kt")
         val redirectAllKDoc =
             asmMixinKDoc
                 .substringAfter("全方法重定向注解。")
@@ -739,9 +739,9 @@ class FrameworkReliabilityTest {
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("injection/Redirect.kt", "injection/WrapOperation.kt")
         val asmInjectKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
+            annotationSource("injection/At.kt")
         val readmeArrayLengthSummary =
             overview
                 .substringAfter("- **强大的注入点支持**")
@@ -892,9 +892,9 @@ class FrameworkReliabilityTest {
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val migration = Files.readString(Path.of("docs", "REDIRECTION_MIGRATION.md"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("injection/ModifyArg.kt", "injection/ModifyArgs.kt", "injection/ModifyReceiver.kt", "injection/Redirect.kt", "injection/WrapOperation.kt", "injection/WrapWithCondition.kt", "injection/ModifyExpressionValue.kt")
         val asmInjectKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
+            annotationSource("injection/At.kt", "injection/Slice.kt")
         val instructionPointInjectorSource =
             Files.readString(
                 Path.of(
@@ -1132,7 +1132,7 @@ class FrameworkReliabilityTest {
     fun publicKDocKeepsArrayLengthAndJumpTargetContractsAligned() {
         // Given
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("injection/Redirect.kt", "injection/WrapWithCondition.kt", "injection/ModifyExpressionValue.kt")
         val injectorFactoryKDoc =
             Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "injector", "AsmInjectorFactory.kt"))
         val redirectKDocSection =
@@ -2509,9 +2509,9 @@ class FrameworkReliabilityTest {
         val api = Files.readString(Path.of("docs", "API.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("injection/ModifyReceiver.kt")
         val asmInjectKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
+            annotationSource("injection/At.kt")
         val apiModifyReceiverSection =
             api
                 .substringAfter("### @ModifyReceiver")
@@ -2582,13 +2582,9 @@ class FrameworkReliabilityTest {
         val api = Files.readString(Path.of("docs", "API.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val annotationKDoc =
-            Files.readString(
-                Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"),
-            )
+            annotationSource("injection/ModifyExpressionValue.kt")
         val asmInjectKDoc =
-            Files.readString(
-                Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"),
-            )
+            annotationSource("AsmInject.kt", "injection/At.kt")
         val factoryKDoc =
             Files.readString(
                 Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "injector", "AsmInjectorFactory.kt"),
@@ -2744,7 +2740,7 @@ class FrameworkReliabilityTest {
         val api = Files.readString(Path.of("docs", "API.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val asmInjectKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmInject.kt"))
+            annotationSource("injection/InjectionPoint.kt")
         val apiAsmInjectSection =
             api
                 .substringAfter("### @AsmInject")
@@ -2921,7 +2917,7 @@ class FrameworkReliabilityTest {
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("member/Copy.kt")
         val apiCopySection =
             api
                 .substringAfter("### @Copy")
@@ -2962,7 +2958,7 @@ class FrameworkReliabilityTest {
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("injection/WrapMethod.kt")
         val apiWrapMethodSection =
             api
                 .substringAfter("### @WrapMethod")
@@ -3002,7 +2998,7 @@ class FrameworkReliabilityTest {
         val api = Files.readString(Path.of("docs", "API.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val asmMixinKDoc =
-            Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+            annotationSource("injection/ModifyVariable.kt")
         val apiModifyVariableSection =
             api
                 .substringAfter("### @ModifyVariable")
@@ -12184,7 +12180,7 @@ class FrameworkReliabilityTest {
         // Given
         val api = Files.readString(Path.of("docs", "API.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
-        val kdoc = Files.readString(Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "api", "annotation", "AsmMixin.kt"))
+        val kdoc = annotationSource("structure/AddInterface.kt", "structure/RemoveInterface.kt")
         val apiAddInterfaceSection = api
             .substringAfter("### @AddInterface")
             .substringBefore("### @RemoveInterface")
@@ -33628,6 +33624,11 @@ class FrameworkReliabilityTest {
                 }
             }
         return loader.loadClass(primaryClassName)
+    }
+
+    private fun annotationSource(vararg files: String): String {
+        val root = Path.of("src/main/kotlin/kim/der/relaycn/asm/api/annotation")
+        return files.joinToString("\n") { Files.readString(root.resolve(it)) }
     }
 
     private fun requiredSection(
