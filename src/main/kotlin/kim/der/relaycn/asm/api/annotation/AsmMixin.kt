@@ -21,7 +21,7 @@ package kim.der.relaycn.asm.api.annotation
  * Kotlin 属性标记要落在 JVM 实际消费的位置：字段注解可用 `@field:Shadow` / `@field:AddField`，
  * 复制体需要直接访问字段时用 `@JvmField`；访问器桥接则在普通函数上使用 [Accessor]。
  * `object` handler 可供运行期调用，但其字段通常是静态状态；目标实例新增状态应放在普通 Mixin class 中。
- * 完整的注解用途、运行命令与可浏览 class 产物见项目 `src/test/ANNOTATION_USAGE.md`。
+ * 完整的注解用途、运行命令与可浏览 class 产物见项目 `docs/ANNOTATION_USAGE.md`。
  *
  * @param value 单目标类 internal name；为空时可使用 [targets]
  * @param remap 是否启用重映射（当前实现未启用，字段仅作为元数据保留）

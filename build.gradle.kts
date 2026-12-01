@@ -22,6 +22,9 @@ plugins {
 }
 
 group = "kim.der.relay-cn"
+dokka.dokkaPublications.named("html") {
+    outputDirectory.set(layout.projectDirectory.dir("Java-Doc/pages/snapshot"))
+}
 val gitExecutable = providers.gradleProperty("gitExecutable").getOrElse("git")
 val buildGitCommit =
     providers

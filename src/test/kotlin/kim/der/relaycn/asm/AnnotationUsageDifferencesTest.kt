@@ -27,7 +27,7 @@ import java.nio.file.Path
 /**
  * 可执行的注解用法对照：对相同目标使用不同注解，比较返回值、原调用次数和局部变量状态。
  *
- * 全部注解的测试入口见 src/test/ANNOTATION_USAGE.md；这里补相近注解之间的差异，
+ * 全部注解的测试入口见 docs/ANNOTATION_USAGE.md；这里补相近注解之间的差异，
  * 已有的命中数、定位、成员别名与错误路径契约继续由 FrameworkReliabilityTest 等测试维护。
  * 每次转换后立即定义并调用真实 JVM 类，避免仅检查生成节点而遗漏非法 classfile。
  */

@@ -75,17 +75,17 @@ class AsmBytecodeDumpTest {
     @DisplayName("公开文档应暴露 AsmBytecodeDump 调试入口")
     fun documentationContractsKeepAsmBytecodeDumpAligned() {
         // Given
-        val readme = Files.readString(Path.of("README.md"))
-        val guide = Files.readString(Path.of("GUIDE.md"))
-        val api = Files.readString(Path.of("API.md"))
+        val overview = Files.readString(Path.of("docs", "getting-started.md"))
+        val guide = Files.readString(Path.of("docs", "GUIDE.md"))
+        val api = Files.readString(Path.of("docs", "API.md"))
         val kdoc =
             Files.readString(
                 Path.of("src", "main", "kotlin", "kim", "der", "relaycn", "asm", "utils", "AsmBytecodeDump.kt"),
             )
 
         // Then
-        assertThat(readme)
-            .`as`("Then: README 特性应提到调试导出")
+        assertThat(overview)
+            .`as`("Then: 入门文档特性应提到调试导出")
             .contains("AsmBytecodeDump")
             .contains("ASM Trace")
         assertThat(guide)
