@@ -1198,6 +1198,8 @@ object MyMixin
 
 ### @Mutable
 
+相关字段操作还包括 `@VolatileField`。例如 `@JvmField @Shadow("isClosed") @VolatileField var closed = false`，会给目标类自己的 `isClosed:Z` 添加 JVM volatile 标记。字段的可见性和初始值保留。目标字段缺失、类型或 static 不一致、接口字段、最终同时具有 final 和 volatile 时，转换报错。
+
 标记字段或 `@Accessor` setter 为可变，用于移除目标类自身字段的 `final` 修饰符。
 
 该注解可用于 `@AddField`、`@Shadow` 字段，也可用于写入 final 字段的 `@Accessor` setter。它只会改写目标类自身字段；

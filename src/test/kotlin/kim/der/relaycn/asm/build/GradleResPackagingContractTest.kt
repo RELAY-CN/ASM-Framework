@@ -92,8 +92,8 @@ class GradleResPackagingContractTest {
             .`as`("Then: implementation.txt 应以固定 LF 稳定记录完整 compileClasspath 传递闭包")
             .isEqualTo(expectedImplementation.joinToString("\n"))
         assertThat(generatedContents.getValue("compileOnly.txt"))
-            .`as`("Then: 当前没有 compileOnly 依赖时仍应打包空清单")
-            .isEmpty()
+            .`as`("Then: dexlib2 应仅出现在可选的编译依赖清单中")
+            .isEqualTo("jar:com.android.tools.smali:smali-dexlib2:3.0.9:null")
 
         URLClassLoader(arrayOf(jar.toUri().toURL()), null).use { loader ->
             val stream = loader.getResourceAsStream("$RESOURCE_ROOT/FileList.txt")
@@ -108,7 +108,7 @@ class GradleResPackagingContractTest {
 
     private fun currentGitHash(): String {
         val process =
-            ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+            ProcessBuilder(System.getProperty("asmFramework.gitExecutable", "git"), "rev-parse", "--short", "HEAD")
                 .directory(Path.of("").toAbsolutePath().toFile())
                 .redirectErrorStream(true)
                 .start()

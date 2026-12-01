@@ -203,6 +203,27 @@ class MemberMappingContractTest {
         }
     }
 
+    @Test
+    fun volatileFieldPreservesVisibilityAndRejectsFinal() {
+        val field = transform(SharedFlag::class.java, fieldAccess = Opcodes.ACC_PRIVATE).getDeclaredField("actual")
+        assertTrue(Modifier.isPrivate(field.modifiers))
+        assertTrue(Modifier.isVolatile(field.modifiers))
+        assertTransformFailure("both final and volatile") {
+            transform(SharedFlag::class.java, fieldAccess = Opcodes.ACC_FINAL)
+        }
+    }
+
+    @Test
+    fun inlineHandlerDoesNotAddMixinInstanceField() {
+        val type = transform(ShadowInline::class.java)
+        assertFalse(type.declaredFields.any { it.name.startsWith("\$asmInstance\$") })
+    }
+
+    @AsmMixin("MemberTarget")
+    class SharedFlag {
+        @JvmField @VolatileField @Shadow("actual") var flag = 0
+    }
+
     /** 新增 volatile 字段也必须遵守与已有字段相同的 Final 约束。 */
     @Test
     fun finalRejectsVolatileAddedFieldDuringTransform() {

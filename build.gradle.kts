@@ -22,10 +22,11 @@ plugins {
 }
 
 group = "kim.der.relay-cn"
+val gitExecutable = providers.gradleProperty("gitExecutable").getOrElse("git")
 val buildGitCommit =
     providers
         .exec {
-            commandLine("git", "rev-parse", "--short", "HEAD")
+            commandLine(gitExecutable, "rev-parse", "--short", "HEAD")
         }.standardOutput.asText
         .map(String::trim)
         .get()
@@ -33,6 +34,7 @@ version = providers.gradleProperty("releaseVersion").getOrElse("0.0.2")
 
 repositories {
     mavenCentral()
+    google { content { includeGroup("com.android.tools.smali") } }
 }
 
 dependencies {
@@ -40,6 +42,9 @@ dependencies {
     api("org.ow2.asm:asm-tree:9.11.1")
     implementation("org.ow2.asm:asm-commons:9.11.1")
     implementation("org.ow2.asm:asm-util:9.11.1")
+    val dexlib = "com.android.tools.smali:smali-dexlib2:3.0.9"
+    compileOnly(dexlib)
+    testImplementation(dexlib)
 
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
@@ -146,6 +151,7 @@ tasks.withType<Test>().configureEach {
         javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(version)) })
     }
     doFirst {
+        systemProperty("asmFramework.gitExecutable", gitExecutable)
         systemProperty("asmFramework.mainJar", mainJar.get().archiveFile.get().asFile.absolutePath)
         systemProperty("asmFramework.agentJar", agentJar.get().archiveFile.get().asFile.absolutePath)
     }
@@ -219,7 +225,7 @@ publishing {
 // Central Portal 使用专用部署 API，不能把旧 Nexus base URL 拼接成上传地址。
 mavenPublishing {
     publishToMavenCentral(automaticRelease = false)
-    signAllPublications()
+    if (!providers.gradleProperty("unsignedLocal").isPresent) signAllPublications()
 }
 
 // 显式指定本机密钥时交由 GPG agent 签名，私钥无需导出到 Gradle 配置。
