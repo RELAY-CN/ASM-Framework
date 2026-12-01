@@ -549,7 +549,8 @@ class TargetClassContext(
             asmInfo.asmClass.declaredMethods.any { method ->
                 val isStatic = (method.modifiers and java.lang.reflect.Modifier.STATIC) != 0
                 val hasAnnotation =
-                        method.getAnnotation(AsmInject::class.java) != null ||
+                        // 内联代码在目标对象上执行，不需要运行时持有 Mixin 实例。
+                        method.getAnnotation(AsmInject::class.java)?.inline == false ||
                         method.getAnnotation(ModifyArg::class.java) != null ||
                         method.getAnnotation(ModifyArgs::class.java) != null ||
                         method.getAnnotation(ModifyReceiver::class.java) != null ||
@@ -602,6 +603,7 @@ class TargetClassContext(
             val shadowAnnotation = field.getAnnotation(Shadow::class.java)
             val mutableAnnotation = field.getAnnotation(Mutable::class.java)
             val finalAnnotation = field.getAnnotation(Final::class.java)
+            val makeVolatile = field.isAnnotationPresent(VolatileField::class.java)
             val asmDeleteAnnotation = field.getAnnotation(AsmDelete::class.java)
             val addFieldAnnotation = field.getAnnotation(AddField::class.java)
             val removeFieldAnnotation = field.getAnnotation(RemoveField::class.java)
@@ -623,8 +625,8 @@ class TargetClassContext(
                 applyShadowField(field, shadowAnnotation)
             }
 
-            if (mutableAnnotation != null || finalAnnotation != null) {
-                if (applyFieldModifiers(field, mutableAnnotation != null, finalAnnotation != null)) {
+            if (mutableAnnotation != null || finalAnnotation != null || makeVolatile) {
+                if (applyFieldModifiers(field, mutableAnnotation != null, finalAnnotation != null, makeVolatile)) {
                     transformed = true
                 }
             }
@@ -788,15 +790,27 @@ class TargetClassContext(
         field: java.lang.reflect.Field,
         mutable: Boolean,
         final: Boolean,
+        makeVolatile: Boolean,
     ): Boolean {
         val targetFieldName = MixinMemberNames.fieldTargetName(field)
-        val targetField = classNode.fields.find { it.name == targetFieldName } ?: return false
+        val targetField = if (makeVolatile) {
+            // JVM 字段由名字和描述符共同标识，拒绝把 volatile 加到同名的另一字段。
+            classNode.fields.singleOrNull { it.name == targetFieldName && it.desc == Type.getDescriptor(field.type) }
+                ?: error("VolatileField requires a declared field $className.$targetFieldName:${Type.getDescriptor(field.type)}")
+        } else {
+            classNode.fields.find { it.name == targetFieldName } ?: return false
+        }
+        if (makeVolatile) {
+            validateFieldContract(field, targetField, "VolatileField")
+            check(classNode.access and Opcodes.ACC_INTERFACE == 0) { "Interface field $className.$targetFieldName cannot be volatile" }
+        }
         // 接口字段必须保持 public static final；与继承字段一致，Mutable 不改写接口声明。
         if (classNode.access and Opcodes.ACC_INTERFACE != 0) return false
         val originalAccess = targetField.access
         var access = originalAccess
         if (mutable) access = access and Opcodes.ACC_FINAL.inv()
         if (final) access = access or Opcodes.ACC_FINAL
+        if (makeVolatile) access = access or Opcodes.ACC_VOLATILE
         // JVM 禁止 final 与 volatile 共存；保留明确的转换错误，不输出无法加载的 class。
         if (access and Opcodes.ACC_FINAL != 0 && access and Opcodes.ACC_VOLATILE != 0) {
             throw IllegalStateException("Field $targetFieldName in $className cannot be both final and volatile")
