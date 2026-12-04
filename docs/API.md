@@ -501,7 +501,10 @@ object FailureTrace {
 
 当前不支持构造方法、inline、cancellable、非默认 `At` / `Slice` / `ordinal`，也不支持 `@Local`。
 不支持的组合会在转换阶段失败。抽象/native 方法没有可包裹的方法体，按未命中处理。
-每个 Mixin 在 HEAD 等改写后添加自己的异常出口；后续 Mixin 仍按注册顺序应用。
+每个 Mixin 在 HEAD 等改写后添加自己的异常出口；后续 Mixin 按注册表的应用顺序处理：
+路径匹配在前、精确匹配在后，同一来源内 priority 从高到低，同优先级再按注册顺序。
+后应用的 HEAD 位于先前出口的快照与保护区之前，其异常不会被先前出口观察，入口参数改写也会先于采样。
+需要观察某个 HEAD 的失败时，应让异常出口所属 Mixin 在该 HEAD 所属 Mixin 之后应用。
 后续插入的 inline handler 自身 catch 保持高于外围异常出口的优先级，已由该 catch 恢复的异常不通知出口。
 
 ### @Overwrite
@@ -1277,10 +1280,15 @@ private val aliasField: String? = null
 
 ### 显式参数绑定
 
+这些绑定与 `EXCEPTION_EXIT` 需要当前开发版；固定依赖 `fd45fcc0d3` 尚未包含它们，
+接入步骤见[使用开发版](getting-started.md#使用开发版)。
+
 以下注解均位于 `kim.der.relaycn.asm.api.annotation`，仅用于非内联 `@AsmInject`。
 支持 HEAD / TAIL / RETURN / EXCEPTION_EXIT、普通指令点和 INVOKE 的 BEFORE / AFTER、INVOKE_ASSIGN；
 不适用于 INVOKE REPLACE 或 `Modify*`、`Redirect`、`Wrap*` 等具有独立签名协议的 handler。
 同一个参数只能选择一种绑定，不能同时标记 `@Local` 和其他绑定。
+绑定冲突、负序号、错误的 `@AllArguments` 类型及非法 `@Thrown` 声明会在匹配前报错，
+即使命中数约束允许零命中也不会忽略这些错误。
 
 | 注解 | 读取内容 | 约束 |
 | --- | --- | --- |
@@ -1297,6 +1305,8 @@ INVOKE 中先取调用参数前缀，再取目标方法参数前缀。出现 `@T
 绑定校验使用 handler 的类加载器解析引用类型，因此参与类型校验的类应对它可见；校验不会初始化这些类。
 基础类型精确匹配，引用和数组允许安全的向上转型；不自动将 `@Argument` 的基础类型装箱成 `Any`。
 框架 `CallbackInfo` 仍放首位；首参显式标记 `@Argument` 时，它表示业务形参，即使类型也是 `CallbackInfo`。
+省略 `@AsmInject.method` 时，同名候选必须同时满足签名和实际读取槽位的绑定要求；
+只有一个兼容候选才会被选中，多个兼容重载仍需显式指定描述符。
 
 ```kotlin
 @AsmInject(method = "send(JLjava/lang/String;D)V")

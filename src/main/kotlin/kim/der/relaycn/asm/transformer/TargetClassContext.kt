@@ -11,6 +11,7 @@ import kim.der.relaycn.asm.injector.impl.DefaultReturnValueProvider
 import kim.der.relaycn.asm.injector.util.InlineCodeGenerator
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
 import kim.der.relaycn.asm.injector.util.OperationLinker
+import kim.der.relaycn.asm.injector.util.ParameterBindingException
 import kim.der.relaycn.asm.injector.util.ParameterBindingValidator
 import kim.der.relaycn.asm.injector.util.ParameterMapper
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
@@ -317,7 +318,7 @@ class TargetClassContext(
      * 在修改类结构前拒绝不能消费显式绑定的 handler 路径。
      *
      * @param methods 当前 Mixin 声明的方法
-     * @throws IllegalStateException 显式绑定用于 inline、专用 handler 或 INVOKE REPLACE
+     * @throws IllegalStateException 绑定声明无效，或用于 inline、专用 handler、INVOKE REPLACE
      */
     private fun validateParameterBindings(methods: List<Method>) {
         for (method in methods) {
@@ -325,7 +326,8 @@ class TargetClassContext(
             check(inject?.target != InjectionPoint.EXCEPTION_EXIT || !inject.inline) {
                 "EXCEPTION_EXIT does not support inline handlers: ${method.name}"
             }
-            if (method.parameterAnnotations.none { values -> values.any(ParameterMapper::isBinding) }) {
+            val bindings = ParameterMapper.parameterBindings(method)
+            if (bindings.none { it != null && ParameterMapper.isBinding(it) }) {
                 continue
             }
             check(inject != null && !inject.inline) {
@@ -1753,12 +1755,14 @@ class TargetClassContext(
     ): Boolean =
         runAutoTargetInferenceCandidateCheck {
             val clone = cloneTargetMethod(targetMethod)
-            if (annotation.inline) {
-                injectInlineCode(clone, method, annotation, copyMethodNames) > 0
+            val count = if (annotation.inline) {
+                injectInlineCode(clone, method, annotation, copyMethodNames)
             } else {
                 val injector = AsmInjectorFactory.createInjector(annotation.target, method, asmInfo)
-                injector.injectCount(clone) > 0
+                injector.injectCount(clone)
             }
+            ParameterBindingValidator.validate(clone, classNode, method.declaringClass.classLoader)
+            count > 0
         }
 
     /**
@@ -2366,11 +2370,13 @@ class TargetClassContext(
         }
 
     /**
-     * 自动目标推断会把普通签名不兼容视为候选不匹配，但 Slice 边界错误是用户配置错误，必须原样冒泡。
+     * 自动推断跳过签名或绑定槽不兼容的候选；绑定声明和 Slice 边界等配置错误必须原样冒泡。
      */
     private inline fun runAutoTargetInferenceCandidateCheck(block: () -> Boolean): Boolean =
         try {
             block()
+        } catch (_: ParameterBindingException) {
+            false
         } catch (error: IllegalArgumentException) {
             if (error.message?.contains("slice boundary") == true) {
                 throw error

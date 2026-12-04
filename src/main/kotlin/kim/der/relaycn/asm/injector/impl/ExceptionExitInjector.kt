@@ -22,6 +22,7 @@ import java.lang.reflect.Method
  * 入口复制参数到独立槽位，避免异常合流后参数槽被复用成其他类型或 TOP。
  * 回调和重抛位于自身保护区外，不会递归捕获回调失败；多个注入器按应用顺序嵌套。
  * 原有内部 catch/finally 先处理，未逸出的异常和正常返回均不通知。
+ * 后续 Mixin 的 HEAD 插在本次快照和保护区之前，不在本次观察范围内。
  *
  * @param method 声明非内联 EXCEPTION_EXIT 的 handler
  * @param asmInfo 当前 Mixin 注册信息

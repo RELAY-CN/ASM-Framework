@@ -60,6 +60,7 @@ package kim.der.relaycn.asm.api.annotation
  * - [expect] 设置为非默认值时作为期望命中数；不一致时输出警告，但不阻断转换。
  *
  * [method] 为空时，框架会按 handler 名称、注入点和 handler 签名兼容规则匹配唯一同名目标方法。
+ * 显式绑定同时校验候选的实际读取槽位；不兼容候选被跳过，绑定声明本身的错误仍会报出。
  * 多个兼容重载需要显式指定 [method]。
  *
  * ## 异常出口
@@ -69,6 +70,8 @@ package kim.der.relaycn.asm.api.annotation
  * 参数和 this 读取方法入口保存的值，避免异常合流读取被复用的局部槽。每个目标方法计作一次命中。
  * 不支持构造方法、inline、cancellable、非默认 at/slice/ordinal 或 [Local]，错误配置在转换时失败。
  * 回调失败正常传播；多个出口按应用顺序嵌套，后应用的出口也能观察之前回调的失败。
+ * 每个异常出口包裹该 Mixin 应用至此的当前方法体。后应用的 HEAD 位于先前出口的快照和保护区之前，
+ * 其中抛出的异常不由先前出口观察，入口参数改写也先于该出口采样。
  *
  * @param method 目标方法签名，格式：`方法名(参数类型)返回类型`，例如 `"methodName(Ljava/lang/String;)V"`；为空时按 handler 名称和注入点兼容性推断唯一同名目标方法
  * @param target 注入点类型；支持 HEAD/TAIL/RETURN/EXCEPTION_EXIT，以及 INVOKE/INVOKE_ASSIGN/INVOKE_STRING、
