@@ -13,7 +13,7 @@
 
 ## 类与成员结构
 
-下列注解的 KDoc 位于 [AsmMixin.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/AsmMixin.kt)，`AsmDelete` 位于 [AsmDelete.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/AsmDelete.kt)。
+`AsmMixin` 的 KDoc 位于 [AsmMixin.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/AsmMixin.kt)，`AsmDelete` 位于 [AsmDelete.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/AsmDelete.kt)。其他声明分布在 [structure](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/structure)、[member](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/member)、[injection](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/injection) 和注解根目录的同名文件；源码目录拆分没有改变 `kim.der.relaycn.asm.api.annotation` 包名。
 
 | 注解 | 可执行用法入口 | 断言的关键差异 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@
 
 ## 注入、值修改与定位
 
-KDoc 位于 [AsmMixin.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/AsmMixin.kt)、[AsmInject.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/AsmInject.kt) 和 [Local.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/Local.kt)。
+KDoc 位于 [injection 目录](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/injection)的同名文件，以及 [AsmInject.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/AsmInject.kt)、[Local.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/Local.kt) 等注解根目录文件。
 
 | 注解 | 可执行用法入口 | 断言的关键差异 |
 | --- | --- | --- |
@@ -94,13 +94,15 @@ Kotlin LOAD 示例使用可空参数避免入口空值检查产生额外读取�
 集中运行差异对照：
 
 ```bash
-gradle test --tests kim.der.relaycn.asm.AnnotationUsageDifferencesTest -PdisableGraalVmAgent=true --console=plain
+gradle test --tests kim.der.relaycn.asm.AnnotationUsageDifferencesTest --console=plain
 ```
 
 验证本索引对应的全部既有行为与错误路径：
 
 ```bash
-gradle test -PdisableGraalVmAgent=true --console=plain
+gradle test --console=plain
 ```
+
+普通 `test` 不采集 Native Image 配置；如需采集，在 GraalVM 中显式执行 `gradle collectNativeImageConfig`。
 
 新增注解或改变行为时，同时更新实际行为测试、注解 KDoc 和本索引。`remap`、`ModifyReturnValue.at` 等明确标为预留的参数仍以 KDoc 声明的实现范围为准。

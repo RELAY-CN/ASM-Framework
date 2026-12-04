@@ -124,7 +124,7 @@ JAR 扫描按规范文件路径与父加载器身份复用加载器，重复扫�
 
 ```kotlin
 AsmScanner.scanPackage("com.example.asms")
-AsmScanner.scanDirectory(File("build/classes"), "com.example.asms")
+AsmScanner.scanDirectory(File("build/classes/kotlin/main/com/example/asms"), "com.example.asms")
 AsmScanner.scanJar(File("asms.jar"), "com.example.asms")
 
 val result = AsmScanner.scanPackageWithResult("com.example.asms")
@@ -135,9 +135,11 @@ if (result.failures.isNotEmpty()) {
 }
 ```
 
+非空包名的目录扫描应传入该包实际所在的目录，而非 classpath 根目录；示例中的 `build/classes/kotlin/main` 还须对当前线程上下文类加载器可见。扫描器不会仅凭目录参数把输出根加入类路径。
+
 `AsmScanResult` 是不可变扫描快照，包含：
 
-- `registeredClasses: List<String>` - 成功注册到 `AsmRegistry` 的类名，使用 Java binary name
+- `registeredClasses: List<String>` - 本轮扫描成功处理注册的 Mixin 类名，使用 Java binary name；重复注册是幂等的，因此列表长度不等于注册表新增数量
 - `skippedClasses: List<String>` - 成功加载但未标注 `@AsmMixin` 的类名
 - `failures: List<AsmScanFailure>` - 扫描或类加载失败的条目
 
@@ -227,13 +229,13 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 - `Can-Redefine-Classes: true`
 - `Can-Retransform-Classes: true`
 
-启动前请先通过 `AsmRegistry` / `AsmScanner` 注册 Mixin；未注册任何目标时，`transform` 会直接返回原始字节码。
+Agent 安装后、目标类加载前，通过 `AsmRegistry` / `AsmScanner` 注册 Mixin；安装本身不会自动扫描业务 Mixin。未注册任何匹配目标时，`transform` 返回原始字节码。
 
 #### 方法
 
 **方法：**
 
-- `transform(loader: ClassLoader?, className: String, classBeingRedefined: Class<*>?, protectionDomain: ProtectionDomain?, classfileBuffer: ByteArray): ByteArray` - 当 `AsmProcessor.shouldTransform(className)` 为 `true` 时读取并改写目标类字节码；没有改写生效时返回原始字节码
+- `transform(loader: ClassLoader?, className: String, classBeingRedefined: Class<*>?, protectionDomain: ProtectionDomain?, classfileBuffer: ByteArray): ByteArray` - 直接委托 `AsmProcessor.transform`，由处理器查询匹配规则；入口不另行调用 `shouldTransform`，没有改写生效时返回原始字节码
 - `premain(agentArgs: String?, instrumentation: Instrumentation)` - `-javaagent` 启动入口；当前忽略 `agentArgs`，并通过 `addTransformer(..., canRetransform = true)` 安装 transformer
 - `agentmain(agentArgs: String?, instrumentation: Instrumentation)` - 运行期 attach 入口；当前忽略 `agentArgs`，安装行为与 `premain` 相同
 - `agentmain(instrumentation: Instrumentation)` - 旧的单参数安装入口，已标记 `@Deprecated`，请改用标准双参数入口

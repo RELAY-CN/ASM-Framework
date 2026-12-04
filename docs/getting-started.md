@@ -93,7 +93,7 @@ Native Image 配置仅在 GraalVM 下显式执行 `gradle collectNativeImageConf
 
 ## 同一份规则处理 JAR 和 DEX
 
-例如两个平台都调用 `clear(int)`，一个调用 `desktop/GL`，另一个调用 `mobile/GL`。把这两个 owner 列在规则上，桥接类提供同签名的静态方法。
+例如两个平台都调用 `clear(int)`，一个调用 `desktop/GL`，另一个调用 `mobile/GL`。把这两个 owner 列在规则上，桥接类提供同签名的 `public static` 方法；Kotlin `object` 的方法需添加 `@JvmStatic`。桥接类及其依赖必须在转换后程序的运行时可见。
 
 ```kotlin
 @RedirectStaticOwner("desktop/GL", "mobile/GL", bridge = RenderBridge::class)
@@ -103,7 +103,7 @@ val redirect = StaticCallRedirects(RenderCalls::class.java)
 val result = redirect.transform(inputBytes)
 ```
 
-`transform` 接受 class、普通 JAR 和单个 DEX。它只改静态调用，按方法名、参数和返回值匹配，保留其他重载。处理 APK 时先取出各个 `classes*.dex`，将结果交给自己的打包、对齐和签名步骤。带签名的 JAR 如有命中会报错。
+`transform` 接受 class、普通 JAR 和单个 DEX。它只改静态调用，按源 owner、方法名、参数和返回值匹配，保留其他重载。处理 APK 时先取出各个 `classes*.dex`，将结果交给自己的打包、对齐和签名步骤。带签名的 JAR 如有命中会报错。
 
 只有处理 DEX 的工具需要在 Gradle 中配置 `google()`，并添加 `runtimeOnly("com.android.tools.smali:smali-dexlib2:3.0.9")`。JVM 的注入点、栈帧和局部变量注解继续使用 `AsmProcessor`。
 
