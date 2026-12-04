@@ -10,6 +10,12 @@
 - **V**：[HandlerValueContractTest](../src/test/kotlin/kim/der/relaycn/asm/api/annotation/HandlerValueContractTest.kt)，独立单测覆盖 CallbackInfo 取消状态、null 返回、泛型擦除，以及 Args 的实时数组/迭代器和空参数组。
 - **B**：[ExplicitBindingTest](../src/test/kotlin/kim/der/relaycn/asm/ExplicitBindingTest.kt)，覆盖无调试信息取参、Java handler、宽类型、全类型装箱、调用点混排、槽位复用及 STORE 前后读取。
 - **E**：[ExceptionExitTest](../src/test/kotlin/kim/der/relaycn/asm/ExceptionExitTest.kt)，验证真实异常传播、catch/finally 顺序、隐式异常、入口快照、多回调失败及后置 inline/string 匹配组合。
+- **I**：[ExplicitBindingInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/ExplicitBindingInferenceTest.kt)，验证省略 method 时的重载筛选、真实槽位兼容性及配置错误保留。
+
+绑定边界回归：`B.permitsCastingAndRestoringTheOriginalReceiver` 验证 receiver 类型转换不改变身份；
+`B.rejectsInterfaceParameterSlotsReusedForUnrelatedReferences` 拒绝接口及接口数组槽的非法复用；
+`B.rejectsInvalidBindingsEvenWhenNoInstructionMatches` 验证零命中仍拒绝非法声明；
+`E.observesHeadFailuresOnlyWhenTheObserverIsAppliedAfterTheHead` 验证跨 Mixin 的异常保护范围。
 
 ## 类与成员结构
 

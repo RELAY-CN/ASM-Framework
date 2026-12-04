@@ -66,7 +66,7 @@ internal object ParameterBindingValidator {
         val frames = try {
             Analyzer(verifier).analyzeAndComputeMaxs(owner.name, method)
         } catch (failure: AnalyzerException) {
-            throw IllegalStateException(
+            throw ParameterBindingException(
                 "Invalid explicit parameter slot in ${owner.name}.${method.name}${method.desc}: ${failure.message}",
                 failure,
             )
@@ -81,14 +81,16 @@ internal object ParameterBindingValidator {
             val index = method.instructions.indexOf(load)
             // 不可达指令不执行绑定；COMPUTE_FRAMES 会按 ASM 规则重写不可达块。
             val frame = frames[index] ?: continue
-            check(verifier.accepts(frame.getLocal(load.`var`), load.expectedType)) {
-                "Invalid explicit parameter slot ${load.`var`} in ${method.name}${method.desc}: " +
-                    "expected ${load.expectedType}, found ${frame.getLocal(load.`var`)}"
+            if (!verifier.accepts(frame.getLocal(load.`var`), load.expectedType)) {
+                throw ParameterBindingException(
+                    "Invalid explicit parameter slot ${load.`var`} in ${method.name}${method.desc}: " +
+                        "expected ${load.expectedType}, found ${frame.getLocal(load.`var`)}",
+                )
             }
-            if (load.receiver) {
-                check(isOriginalReceiver(sources?.get(index), load.`var`, receiverOrigin)) {
-                    "@This parameter slot no longer holds the original receiver in ${method.name}${method.desc}"
-                }
+            if (load.receiver && !isOriginalReceiver(sources?.get(index), load.`var`, receiverOrigin)) {
+                throw ParameterBindingException(
+                    "@This parameter slot no longer holds the original receiver in ${method.name}${method.desc}",
+                )
             }
         }
     }
@@ -106,7 +108,78 @@ internal object ParameterBindingValidator {
         owner.interfaces.map(Type::getObjectType),
         owner.access and Opcodes.ACC_INTERFACE != 0,
     ) {
-        fun accepts(value: BasicValue, expected: Type): Boolean = isSubTypeOf(value, newValue(expected))
+        private val currentInterface = Type.getObjectType(owner.name).takeIf {
+            owner.access and Opcodes.ACC_INTERFACE != 0
+        }
+
+        override fun newValue(type: Type?): BasicValue? {
+            val value = super.newValue(type) ?: return null
+            return if (value.isReference) ReferenceValue(value.type, setOf(value.type)) else value
+        }
+
+        override fun merge(first: BasicValue, second: BasicValue): BasicValue {
+            if (first == second) {
+                return first
+            }
+            val merged = super.merge(first, second)
+            // ASM 会把不同接口实现合流为 Object；绑定校验仍需逐一检查各分支的类型。
+            return if (first is ReferenceValue && second is ReferenceValue && merged.isReference) {
+                ReferenceValue(merged.type, first.types + second.types)
+            } else {
+                merged
+            }
+        }
+
+        override fun getElementValue(value: BasicValue): BasicValue {
+            val element = super.getElementValue(value)
+            if (value !is ReferenceValue || !element.isReference) {
+                return element
+            }
+            // AALOAD 后继续保留数组各分支的元素类型，避免第二次丢失接口信息。
+            val types = value.types.mapTo(linkedSetOf()) {
+                if (it == NULL_TYPE) it else Type.getType(it.descriptor.substring(1))
+            }
+            return ReferenceValue(element.type, types)
+        }
+
+        fun accepts(value: BasicValue, expected: Type): Boolean {
+            if (expected.sort != Type.OBJECT && expected.sort != Type.ARRAY) {
+                return isSubTypeOf(value, newValue(expected))
+            }
+            return value is ReferenceValue && value.types.all {
+                it == NULL_TYPE || acceptsReference(expected, it)
+            }
+        }
+
+        private fun acceptsReference(expected: Type, actual: Type): Boolean {
+            if (expected == actual) {
+                return true
+            }
+            if ((expected.sort != Type.OBJECT && expected.sort != Type.ARRAY) ||
+                (actual.sort != Type.OBJECT && actual.sort != Type.ARRAY)
+            ) {
+                return false
+            }
+            if (expected.sort == Type.ARRAY) {
+                return actual.sort == Type.ARRAY && acceptsReference(
+                    Type.getType(expected.descriptor.substring(1)), Type.getType(actual.descriptor.substring(1)),
+                )
+            }
+            // JVM 验证允许宽松的接口引用；显式绑定必须满足实际可赋值关系，包括接口数组元素。
+            return if (expected == currentInterface) {
+                getClass(expected).isAssignableFrom(getClass(actual))
+            } else {
+                isAssignableFrom(expected, actual)
+            }
+        }
+    }
+
+    /** 将分支类型纳入相等比较，使 Analyzer 在类型集合增长时继续传播，直到合流收敛。 */
+    private class ReferenceValue(type: Type, val types: Set<Type>) : BasicValue(type) {
+        override fun equals(other: Any?): Boolean =
+            other is ReferenceValue && type == other.type && types == other.types
+
+        override fun hashCode(): Int = 31 * type.hashCode() + types.hashCode()
     }
 
     private class ReceiverInterpreter(private val origin: AbstractInsnNode) : SourceInterpreter(Opcodes.ASM9) {
@@ -118,5 +191,9 @@ internal object ParameterBindingValidator {
 
         // load/store/dup 仅转移引用；保留其来源，才能区分 this 与后来写入槽 0 的其他对象。
         override fun copyOperation(insn: AbstractInsnNode, value: SourceValue): SourceValue = value
+
+        // CHECKCAST 只验证类型，不创建或替换原引用。
+        override fun unaryOperation(insn: AbstractInsnNode, value: SourceValue): SourceValue? =
+            if (insn.opcode == Opcodes.CHECKCAST) value else super.unaryOperation(insn, value)
     }
 }

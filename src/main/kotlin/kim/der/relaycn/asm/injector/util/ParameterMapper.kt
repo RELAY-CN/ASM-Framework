@@ -6,7 +6,9 @@ package kim.der.relaycn.asm.injector.util
 
 import kim.der.relaycn.asm.api.annotation.AllArguments
 import kim.der.relaycn.asm.api.annotation.Argument
+import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
+import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Local
 import kim.der.relaycn.asm.api.annotation.This
 import kim.der.relaycn.asm.api.annotation.Thrown
@@ -91,13 +93,8 @@ object ParameterMapper {
     ) {
         val isStatic = (targetMethod.access and Opcodes.ACC_STATIC) != 0
         val paramTypes = asmMethod.parameterTypes
-        val paramAnnotations = asmMethod.parameterAnnotations
         val targetParamTypes = Type.getArgumentTypes(targetMethod.desc)
-        val annotations = paramAnnotations.mapIndexed { index, values ->
-            values.filter { isBinding(it) || it is Local }.also {
-                check(it.size <= 1) { "Handler ${asmMethod.name} parameter #$index has multiple parameter bindings" }
-            }.singleOrNull()
-        }
+        val annotations = parameterBindings(asmMethod)
         var nextSlot = if (isStatic) 0 else 1
         val targetSlots = bindings.argumentSlots ?: IntArray(targetParamTypes.size) { index ->
             nextSlot.also { nextSlot += targetParamTypes[index].size }
@@ -117,9 +114,11 @@ object ParameterMapper {
         if (bindings.callSite) {
             val requestedCount = annotations.drop(asmParamIndex).count { it == null }
             val targetCount = (requestedCount - bindings.callArgumentTypes.size).coerceAtLeast(0)
-            check(targetCount <= targetParamTypes.size) {
-                "Invoke handler ${asmMethod.name} requests $targetCount target parameter(s), " +
-                    "but target method ${targetMethod.name}${targetMethod.desc} has only ${targetParamTypes.size}"
+            if (targetCount > targetParamTypes.size) {
+                throw ParameterBindingException(
+                    "Invoke handler ${asmMethod.name} requests $targetCount target parameter(s), " +
+                        "but target method ${targetMethod.name}${targetMethod.desc} has only ${targetParamTypes.size}",
+                )
             }
         }
 
@@ -158,32 +157,42 @@ object ParameterMapper {
             if (binding != null) {
                 when (binding) {
                     is Argument -> {
-                        check(binding.index in targetParamTypes.indices) {
-                            "@Argument(index=${binding.index}) in ${asmMethod.name}: " +
-                                "target ${targetMethod.name}${targetMethod.desc} has ${targetParamTypes.size} parameter(s)"
+                        if (binding.index !in targetParamTypes.indices) {
+                            throw ParameterBindingException(
+                                "@Argument(index=${binding.index}) in ${asmMethod.name}: " +
+                                    "target ${targetMethod.name}${targetMethod.desc} has " +
+                                    "${targetParamTypes.size} parameter(s)",
+                            )
                         }
                         val type = targetParamTypes[binding.index]
-                        check(canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
-                            "@Argument(index=${binding.index}) cannot assign $type to ${Type.getType(asmParamType)}"
+                        if (!canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
+                            throw ParameterBindingException(
+                                "@Argument(index=${binding.index}) cannot assign $type " +
+                                    "to ${Type.getType(asmParamType)}",
+                            )
                         }
                         il.add(ParameterBindingValidator.Load(type, targetSlots[binding.index]))
                     }
                     is This -> {
-                        check(!isStatic && targetMethod.name != "<init>" && targetClassName != null) {
-                            "@This requires an initialized instance method: ${targetMethod.name}${targetMethod.desc}"
+                        if (isStatic || targetMethod.name == "<init>" || targetClassName == null) {
+                            throw ParameterBindingException(
+                                "@This requires an initialized instance method: " +
+                                    "${targetMethod.name}${targetMethod.desc}",
+                            )
                         }
-                        check(canAssign(
+                        if (!canAssign(
                             asmParamType, Type.getObjectType(targetClassName.replace('.', '/')),
                             asmMethod.declaringClass.classLoader,
                         )) {
-                            "@This cannot assign $targetClassName to ${asmParamType.name}"
+                            throw ParameterBindingException(
+                                "@This cannot assign $targetClassName to ${asmParamType.name}",
+                            )
                         }
                         il.add(ParameterBindingValidator.Load(
                             Type.getObjectType(targetClassName.replace('.', '/')), bindings.receiverSlot, receiver = true,
                         ))
                     }
                     is AllArguments -> {
-                        check(asmParamType == Array<Any>::class.java) { "@AllArguments requires Object[] / Array<Any?>" }
                         il.add(LdcInsnNode(targetParamTypes.size))
                         il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Object"))
                         for (index in targetParamTypes.indices) {
@@ -196,9 +205,6 @@ object ParameterMapper {
                     }
                     is Thrown -> {
                         val slot = checkNotNull(bindings.throwableSlot) { "@Thrown requires EXCEPTION_EXIT" }
-                        check(asmParamType.isAssignableFrom(Throwable::class.java)) {
-                            "@Thrown parameter must accept java.lang.Throwable"
-                        }
                         il.add(VarInsnNode(Opcodes.ALOAD, slot))
                     }
                 }
@@ -208,8 +214,11 @@ object ParameterMapper {
 
             if (callParamIndex < bindings.callArgumentTypes.size) {
                 val type = bindings.callArgumentTypes[callParamIndex]
-                check(canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
-                    "Invoke handler ${asmMethod.name} parameter #$asmParamIndex mismatch: expected call argument $type"
+                if (!canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
+                    throw ParameterBindingException(
+                        "Invoke handler ${asmMethod.name} parameter #$asmParamIndex mismatch: " +
+                            "expected call argument $type",
+                    )
                 }
                 loadParameter(il, type, bindings.callArgumentSlots[callParamIndex++])
                 asmParamIndex++
@@ -225,14 +234,14 @@ object ParameterMapper {
                     targetParamIndex++
                     asmParamIndex++
                 } else {
-                    throw IllegalStateException(
+                    throw ParameterBindingException(
                         "Cannot map ASM method parameter #$asmParamIndex " +
                             "(${Type.getType(asmParamType)}) to target method ${targetMethod.name}${targetMethod.desc}: " +
                             "target parameter type is $targetParamType",
                     )
                 }
             } else {
-                throw IllegalStateException(
+                throw ParameterBindingException(
                     "Cannot map ASM method parameter #$asmParamIndex " +
                         "(${Type.getType(asmParamType)}) to target method ${targetMethod.name}${targetMethod.desc}: " +
                         "target method has only ${targetParamTypes.size} parameter(s)",
@@ -372,6 +381,37 @@ object ParameterMapper {
      */
     internal fun isBinding(annotation: Annotation): Boolean =
         annotation is Argument || annotation is This || annotation is AllArguments || annotation is Thrown
+
+    /**
+     * 解析并校验与目标候选无关的绑定声明，零命中与自动推断也必须先执行此检查。
+     *
+     * @param method handler 反射方法
+     * @return 按 handler 参数顺序排列的绑定；未声明绑定的位置为 null
+     * @throws IllegalStateException 绑定冲突、负参数序号、错误聚合类型或非法 Thrown 声明
+     * @author Codex
+     * @date 2026-12-04
+     */
+    internal fun parameterBindings(method: Method): List<Annotation?> =
+        method.parameterAnnotations.mapIndexed { index, values ->
+            val bindings = values.filter { isBinding(it) || it is Local }
+            check(bindings.size <= 1) { "Handler ${method.name} parameter #$index has multiple parameter bindings" }
+            val binding = bindings.singleOrNull()
+            when (binding) {
+                is Argument -> check(binding.index >= 0) { "@Argument(index=${binding.index}) must be non-negative" }
+                is AllArguments -> check(method.parameterTypes[index] == Array<Any>::class.java) {
+                    "@AllArguments requires Object[] / Array<Any?>"
+                }
+                is Thrown -> {
+                    check(method.getAnnotation(AsmInject::class.java)?.target == InjectionPoint.EXCEPTION_EXIT) {
+                        "@Thrown requires EXCEPTION_EXIT"
+                    }
+                    check(method.parameterTypes[index].isAssignableFrom(Throwable::class.java)) {
+                        "@Thrown parameter must accept java.lang.Throwable"
+                    }
+                }
+            }
+            binding
+        }
 
     /**
      * 注入器提供的参数来源；保存槽位避免异常合流读取被复用的形参槽。

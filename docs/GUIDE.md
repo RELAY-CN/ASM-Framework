@@ -243,6 +243,9 @@ handler 可用 `callback.isCancellable()` 判断当前回调是否允许取消�
 
 #### 选取参数并记录方法失败
 
+本节使用的新绑定和 `EXCEPTION_EXIT` 不包含在前文固定的 `fd45fcc0d3` 依赖中。
+请先按[使用开发版](getting-started.md#使用开发版)从当前源码发布到 `mavenLocal()`，再运行以下示例。
+
 为实例方法 `Service.send(long id, String route, double ratio)` 记录第二个参数与失败信息时，可以这样声明：
 
 ```kotlin
@@ -270,7 +273,7 @@ object SendTrace {
 回调正常结束后继续抛出同一个异常；回调自身失败会正常传播。
 
 这些绑定用于非 inline `@AsmInject`；静态方法不能使用 `@This`，异常出口不支持构造方法或取消返回。
-参数槽被复用为不兼容类型会在转换时失败。完整边界和调用点参数区别见
+普通注入位置的参数槽被复用为不兼容类型会在转换时失败。完整边界和调用点参数区别见
 [显式参数绑定](API.md#显式参数绑定)与 [EXCEPTION_EXIT](API.md#exception_exit)，可执行用例见
 [注解测试索引](ANNOTATION_USAGE.md)。
 

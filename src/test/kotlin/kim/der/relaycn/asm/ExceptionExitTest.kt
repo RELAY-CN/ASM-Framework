@@ -88,6 +88,18 @@ class ExceptionExitTest {
         assertEquals(listOf(original, Events.handlerFailure), Events.failures)
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun observesHeadFailuresOnlyWhenTheObserverIsAppliedAfterTheHead(observerFirst: Boolean) {
+        AsmRegistry.register(if (observerFirst) EmptyObserverMixin::class.java else FailingHeadMixin::class.java)
+        val target = transform(if (observerFirst) FailingHeadMixin::class.java else EmptyObserverMixin::class.java)
+        val failure = assertThrows(InvocationTargetException::class.java) {
+            target.getMethod("empty").invoke(null)
+        }.cause
+        assertSame(Events.handlerFailure, failure)
+        assertEquals(if (observerFirst) emptyList<Throwable>() else listOf(Events.handlerFailure), Events.failures)
+    }
+
     @Test
     fun preservesCatchBlocksFromLaterInlineMixins() {
         AsmRegistry.register(EmptyObserverMixin::class.java)
@@ -241,6 +253,13 @@ class ExceptionExitTest {
         @JvmStatic
         @AsmInject(method = "empty()V", target = InjectionPoint.EXCEPTION_EXIT)
         fun observe(@Thrown failure: Throwable) { Events.failures.add(failure) }
+    }
+
+    @AsmMixin(TARGET)
+    object FailingHeadMixin {
+        @JvmStatic
+        @AsmInject(method = "empty()V")
+        fun observe() { throw Events.handlerFailure }
     }
 
     @AsmMixin(TARGET)

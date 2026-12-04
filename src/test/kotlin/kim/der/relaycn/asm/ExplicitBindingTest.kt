@@ -186,6 +186,86 @@ class ExplicitBindingTest {
     }
 
     @Test
+    fun permitsCastingAndRestoringTheOriginalReceiver() {
+        val target = transform(CurrentReceiverMixin::class.java, false, "castReceiver")
+        val receiver = target.getDeclaredConstructor().newInstance()
+        assertEquals("payload", invoke(target, false, receiver))
+        assertSame(receiver, ReceiverMixin.receiver)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun rejectsInterfaceParameterSlotsReusedForUnrelatedReferences(array: Boolean) {
+        val overwrite = if (array) "interfaceArray" else "interface"
+        val selected = if (array) InterfaceArrayMixin::class.java else InterfaceArgumentMixin::class.java
+        for (mixin in listOf(selected, InterfaceArgumentsMixin::class.java)) {
+            AsmRegistry.clear()
+            val failure = assertThrows(AsmTransformException::class.java) {
+                transform(mixin, true, overwrite)
+            }
+            assertTrue(failure.cause?.message.orEmpty().contains("parameter slot"), failure.toString())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["interfaceIdentity", "interfaceNull", "interfaceCompatible"])
+    fun acceptsInterfaceArgumentsAndNullReassignments(overwrite: String) {
+        val target = transform(InterfaceArgumentsMixin::class.java, true, overwrite)
+        target.getMethod("interfaces", Runnable::class.java, Array<Runnable>::class.java)
+            .invoke(null, Runnable { }, arrayOf(Runnable { }))
+        assertEquals(listOf(if (overwrite == "interfaceNull") "null" else "interfaces"), Calls.values)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["interfaceMerged", "interfaceArrayMerged", "interfaceElementMerged"])
+    fun acceptsDifferentInterfaceImplementationsAfterControlFlowMerges(overwrite: String) {
+        val selected = if (overwrite == "interfaceArrayMerged") {
+            InterfaceArrayMixin::class.java
+        } else {
+            InterfaceArgumentMixin::class.java
+        }
+        AsmRegistry.register(selected)
+        val target = transform(InterfaceArgumentsMixin::class.java, true, overwrite)
+        val method = target.getMethod("interfaces", Runnable::class.java, Array<Runnable>::class.java)
+        method.invoke(null, Runnable { }, emptyArray<Runnable>())
+        method.invoke(null, null, emptyArray<Runnable>())
+        assertEquals(listOf("interfaces", "interfaces"), Calls.values)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "interfaceMixed", "interfaceArrayMixed", "interfaceElementMixed", "interfaceThreeWayMixed",
+    ])
+    fun rejectsIncompatibleReferencesOnAnyMergedBranch(overwrite: String) {
+        val selected = if (overwrite == "interfaceArrayMixed") {
+            InterfaceArrayMixin::class.java
+        } else {
+            InterfaceArgumentMixin::class.java
+        }
+        for (mixin in listOf(selected, InterfaceArgumentsMixin::class.java)) {
+            AsmRegistry.clear()
+            val failure = assertThrows(AsmTransformException::class.java) {
+                transform(mixin, true, overwrite)
+            }
+            assertTrue(failure.cause?.message.orEmpty().contains("parameter slot"), failure.toString())
+        }
+    }
+
+    @Test
+    fun rejectsInvalidBindingsEvenWhenNoInstructionMatches() {
+        val invalid = listOf(
+            NoMatchThrownMixin::class.java to "EXCEPTION_EXIT",
+            NoMatchNegativeMixin::class.java to "index=-1",
+            NoMatchArrayMixin::class.java to "Object[]",
+            NoMatchConflictingMixin::class.java to "multiple",
+        )
+        for ((mixin, message) in invalid) {
+            AsmRegistry.clear()
+            assertFailure(mixin, message)
+        }
+    }
+
+    @Test
     fun rejectsAReceiverMergedWithAnotherArgumentOnOneBranch() {
         val failure = assertThrows(AsmTransformException::class.java) {
             transform(MergedReceiverMixin::class.java, false)
@@ -250,6 +330,11 @@ class ExplicitBindingTest {
                     visitVarInsn(Opcodes.ALOAD, 7)
                     visitVarInsn(Opcodes.ASTORE, 0)
                 }
+                "castReceiver" -> {
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitTypeInsn(Opcodes.CHECKCAST, TARGET)
+                    visitVarInsn(Opcodes.ASTORE, 0)
+                }
             }
             visitVarInsn(Opcodes.ALOAD, if (isStatic) 5 else 6)
             visitInsn(Opcodes.ICONST_0)
@@ -277,6 +362,91 @@ class ExplicitBindingTest {
             visitMaxs(0, 0)
             visitEnd()
         }
+        writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "interfaces", INTERFACES, null, null).apply {
+            visitCode()
+            when (overwrite) {
+                "interface" -> {
+                    visitLdcInsn("unrelated")
+                    visitVarInsn(Opcodes.ASTORE, 0)
+                }
+                "interfaceArray" -> {
+                    visitInsn(Opcodes.ICONST_0)
+                    visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/String")
+                    visitVarInsn(Opcodes.ASTORE, 1)
+                }
+                "interfaceNull" -> {
+                    visitInsn(Opcodes.ACONST_NULL)
+                    visitVarInsn(Opcodes.ASTORE, 0)
+                    visitInsn(Opcodes.ACONST_NULL)
+                    visitVarInsn(Opcodes.ASTORE, 1)
+                }
+                "interfaceCompatible" -> {
+                    visitTypeInsn(Opcodes.NEW, "java/lang/Thread")
+                    visitInsn(Opcodes.DUP)
+                    visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Thread", "<init>", "()V", false)
+                    visitVarInsn(Opcodes.ASTORE, 0)
+                    visitInsn(Opcodes.ICONST_0)
+                    visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Thread")
+                    visitVarInsn(Opcodes.ASTORE, 1)
+                }
+                "interfaceMerged", "interfaceArrayMerged", "interfaceElementMerged",
+                "interfaceMixed", "interfaceArrayMixed", "interfaceElementMixed", "interfaceThreeWayMixed" -> {
+                    val other = Label()
+                    val merge = Label()
+                    val third = Label()
+                    val element = overwrite.contains("Element")
+                    val array = element || overwrite.contains("Array")
+                    fun writeValue(type: String) {
+                        if (array) {
+                            visitInsn(Opcodes.ICONST_1)
+                            visitTypeInsn(Opcodes.ANEWARRAY, type)
+                            visitInsn(Opcodes.DUP)
+                            visitInsn(Opcodes.ICONST_0)
+                        }
+                        visitTypeInsn(Opcodes.NEW, type)
+                        visitInsn(Opcodes.DUP)
+                        visitMethodInsn(Opcodes.INVOKESPECIAL, type, "<init>", "()V", false)
+                        if (array) {
+                            visitInsn(Opcodes.AASTORE)
+                        }
+                    }
+                    if (overwrite == "interfaceThreeWayMixed") {
+                        val first = Label()
+                        visitVarInsn(Opcodes.ALOAD, 1)
+                        visitInsn(Opcodes.ARRAYLENGTH)
+                        // Analyzer 后进先出：先合流两个合法实现，再传播基类型不变的非法第三分支。
+                        visitTableSwitchInsn(0, 2, third, third, other, first)
+                        visitLabel(first)
+                    } else {
+                        visitVarInsn(Opcodes.ALOAD, 0)
+                        visitJumpInsn(Opcodes.IFNULL, other)
+                    }
+                    writeValue("java/lang/Thread")
+                    visitJumpInsn(Opcodes.GOTO, merge)
+                    visitLabel(other)
+                    val implementation = if (overwrite.endsWith("Mixed") && overwrite != "interfaceThreeWayMixed") {
+                        "java/lang/String"
+                    } else {
+                        OtherTask::class.java.name.replace('.', '/')
+                    }
+                    writeValue(implementation)
+                    if (overwrite == "interfaceThreeWayMixed") {
+                        visitJumpInsn(Opcodes.GOTO, merge)
+                        visitLabel(third)
+                        writeValue("java/lang/String")
+                    }
+                    visitLabel(merge)
+                    if (element) {
+                        visitInsn(Opcodes.ICONST_0)
+                        visitInsn(Opcodes.AALOAD)
+                    }
+                    visitVarInsn(Opcodes.ASTORE, if (array && !element) 1 else 0)
+                }
+            }
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(0, 0)
+            visitEnd()
+        }
         writer.visitEnd()
         return writer.toByteArray()
     }
@@ -284,6 +454,7 @@ class ExplicitBindingTest {
     companion object {
         private const val TARGET = "ExplicitBindingTarget"
         private const val DESCRIPTOR = "(JID[Ljava/lang/String;)Ljava/lang/String;"
+        private const val INTERFACES = "(Ljava/lang/Runnable;[Ljava/lang/Runnable;)V"
     }
 
     @AsmMixin(TARGET)
@@ -332,6 +503,10 @@ class ExplicitBindingTest {
         val values = mutableListOf<String>()
     }
 
+    class OtherTask : Runnable {
+        override fun run() { }
+    }
+
     @AsmMixin(TARGET)
     object CurrentArgumentMixin {
         @JvmStatic
@@ -351,6 +526,31 @@ class ExplicitBindingTest {
         @JvmStatic
         @AsmInject(method = "run$DESCRIPTOR", target = InjectionPoint.RETURN)
         fun observe(@This receiver: Any) { ReceiverMixin.receiver = receiver }
+    }
+
+    @AsmMixin(TARGET)
+    object InterfaceArgumentMixin {
+        @JvmStatic
+        @AsmInject(method = "interfaces$INTERFACES", target = InjectionPoint.RETURN)
+        fun observe(@Argument(0) task: Runnable?) { task?.run() }
+    }
+
+    @AsmMixin(TARGET)
+    object InterfaceArrayMixin {
+        @JvmStatic
+        @AsmInject(method = "interfaces$INTERFACES", target = InjectionPoint.RETURN)
+        fun observe(@Argument(1) tasks: Array<Runnable>?) { tasks?.forEach(Runnable::run) }
+    }
+
+    @AsmMixin(TARGET)
+    object InterfaceArgumentsMixin {
+        @JvmStatic
+        @AsmInject(method = "interfaces$INTERFACES", target = InjectionPoint.RETURN)
+        fun observe(@AllArguments values: Array<Any?>) {
+            (values[0] as Runnable?)?.run()
+            (values[1] as Array<*>?)?.forEach { (it as Runnable).run() }
+            Calls.values.add(if (values.all { it == null }) "null" else "interfaces")
+        }
     }
 
     @AsmMixin(TARGET)
@@ -435,6 +635,38 @@ class ExplicitBindingTest {
     object ThrownMixin {
         @JvmStatic @AsmInject(method = "run$DESCRIPTOR")
         fun observe(@Thrown value: Throwable) = value
+    }
+
+    @AsmMixin(TARGET)
+    object NoMatchThrownMixin {
+        @JvmStatic
+        @Group(name = "optional", min = 0)
+        @AsmInject(method = "run$DESCRIPTOR", target = InjectionPoint.THROW)
+        fun observe(@Thrown value: Throwable) = value
+    }
+
+    @AsmMixin(TARGET)
+    object NoMatchNegativeMixin {
+        @JvmStatic
+        @Group(name = "optional", min = 0)
+        @AsmInject(method = "run$DESCRIPTOR", target = InjectionPoint.THROW)
+        fun observe(@Argument(-1) value: Long) = value
+    }
+
+    @AsmMixin(TARGET)
+    object NoMatchArrayMixin {
+        @JvmStatic
+        @Group(name = "optional", min = 0)
+        @AsmInject(method = "run$DESCRIPTOR", target = InjectionPoint.THROW)
+        fun observe(@AllArguments value: Array<String>) = value
+    }
+
+    @AsmMixin(TARGET)
+    object NoMatchConflictingMixin {
+        @JvmStatic
+        @Group(name = "optional", min = 0)
+        @AsmInject(method = "run$DESCRIPTOR", target = InjectionPoint.THROW)
+        fun observe(@Argument(0) @AllArguments value: Array<Any?>) = value
     }
 
     @AsmMixin(TARGET)
