@@ -7,7 +7,7 @@ package kim.der.relaycn.asm.api.annotation
 /**
  * 注入点枚举。
  *
- * 用于描述代码注入的位置。普通注入支持 [HEAD]、[TAIL]、[RETURN]、[INVOKE]、[INVOKE_ASSIGN]、[FIELD]、
+ * 用于描述代码注入的位置。普通注入支持 [HEAD]、[TAIL]、[RETURN]、[EXCEPTION_EXIT]、[INVOKE]、[INVOKE_ASSIGN]、[FIELD]、
  * [INVOKE_STRING]、[FIELD_ASSIGN]、[LOAD]、[STORE]、[NEW]、[CAST]、[INSTANCEOF]、[JUMP]、[SWITCH]、[CONSTANT]、[THROW] 与 [ARRAY_LENGTH]。
  * [kim.der.relaycn.asm.api.annotation.ModifyExpressionValue] 可通过 [FIELD_ASSIGN] 改写字段待写入值，也可配合数组字段目标改写数组读取、数组写入或数组长度表达式，通过 [LOAD] 改写局部变量读取表达式值，通过 [STORE] 改写局部变量待写入表达式值，通过 [INSTANCEOF] 改写类型判断结果，通过 [JUMP] 改写条件跳转分支结果，通过 [SWITCH] 改写 `tableswitch` / `lookupswitch` selector，
  * 通过 [CONSTANT] 改写常量表达式，通过 [ARRAY_LENGTH] 直接改写任意 `ARRAYLENGTH` 产生的 `Int` 长度结果；
@@ -24,6 +24,8 @@ package kim.der.relaycn.asm.api.annotation
  * 普通 [AsmInject] 的 [STORE] 只表示 `xSTORE` 指令位置；
  * [kim.der.relaycn.asm.api.annotation.ModifyExpressionValue]、[Redirect]、[WrapOperation] 与 [WrapWithCondition] 的 [STORE] 表示 `xSTORE` 消费前的待写入值；
  * [ModifyVariable] 的 [STORE] 表示 `xSTORE` 已写入槽位后，再读取同一槽位、调用 handler 并写回。
+ * [EXCEPTION_EXIT] 用于观察经原 catch/finally 后仍然逸出方法的异常，包含调用抛错和 JVM 隐式异常；
+ * 可用 [Thrown] 读取异常对象。它与匹配单条 ATHROW 的 [THROW] 具有不同的观察范围。
  *
  * @author Dr (dr@der.kim)
  * @date 2025-11-24
@@ -82,4 +84,7 @@ enum class InjectionPoint {
 
     /** 数组长度结果 */
     ARRAY_LENGTH,
+
+    /** 未被目标方法自身 catch/finally 处理的异常逸出前，仅用于非内联 AsmInject。 */
+    EXCEPTION_EXIT,
 }

@@ -432,10 +432,12 @@ handler 首参可以是 `CallbackInfo`，非 `void` 目标方法也可以使用 
 指令点注入，可在回调参数后按顺序接收目标方法参数前缀；需要访问目标实例时，把兼容目标类类型放在 `CallbackInfo` 之后、原方法参数之前。
 `INVOKE` 的 `Shift.BEFORE` / `Shift.AFTER` 注入和 `INVOKE_ASSIGN` 注入会先接收匹配调用的方法参数前缀，再继续接收目标方法参数前缀；
 引用或数组调用参数、目标方法参数可用原值类型的父类、接口、`Any` 或 `Object` 接收，基础类型仍需精确匹配。
+非内联 handler 还可用 [`@Argument`、`@This`、`@AllArguments`](#显式参数绑定) 任意排列目标方法的参数绑定；
+这些参数不消耗未标注参数的顺序位置。调用点的 `@Argument` 始终选择外围目标方法形参。
 实例调用 receiver 会被框架保存和恢复，但不会作为普通 handler 参数传入；`invokedynamic` 调用没有 receiver，handler 参数来自动态调用点描述符。
 `@AsmInject(TAIL/RETURN)` handler 参数可显式标记 `@Local(name = "localName")`，用于只读观察局部变量。
 普通指令点注入也可在 handler 参数上使用 `@Local`，按最终插入锚点判断局部变量作用域；`INVOKE` /
-`INVOKE_ASSIGN` 仍优先使用调用点参数协议，不属于本地变量捕获入口。
+`INVOKE_ASSIGN` 使用调用点参数协议，不属于本地变量捕获入口；在这些 handler 上声明 `@Local` 会在转换时失败。
 `@Local` 只读捕获当前注入锚点可见的 LocalVariableTable 局部变量，不会写回局部变量槽位；
 缺少匹配局部变量、类型不兼容或名称不唯一时会在转换阶段失败。名称捕获依赖目标 class 保留调试变量表；
 变量名不稳定但 LocalVariableTable 仍保留时，可改用 `@Local(index = N)` 按槽位过滤。完全缺少
@@ -469,6 +471,36 @@ handler 参数对应原调用参数，返回值需要与原调用返回类型兼
 普通 `CAST` 只观察类型转换位置；只需要按条件决定是否保留 `CHECKCAST` 转换结果时使用 `@WrapWithCondition(at = At(value = InjectionPoint.CAST, target = "..."))`。
 
 **示例：** 见 [GUIDE.md](GUIDE.md#常见场景)
+
+#### EXCEPTION_EXIT
+
+`@AsmInject(target = InjectionPoint.EXCEPTION_EXIT)` 在异常真正逸出方法之前执行，覆盖显式 `throw`、
+被调用方法抛出的异常和 JVM 隐式异常。原 catch/finally 先执行，已在方法内处理的异常和正常返回不触发回调。
+`THROW` 只匹配 `ATHROW` 指令，两者的观察范围不同。
+
+```kotlin
+@AsmMixin("com/example/Service")
+object FailureTrace {
+    @JvmStatic
+    @AsmInject(method = "run(JLjava/lang/String;)V", target = InjectionPoint.EXCEPTION_EXIT)
+    fun failed(@Thrown failure: Throwable, @Argument(1) request: String, @AllArguments inputs: Array<Any?>) {
+        println("request=$request inputs=${inputs.contentToString()} failure=$failure")
+    }
+}
+```
+
+回调结束后继续抛出同一个异常对象，handler 返回值被丢弃。`@Thrown` 参数必须能接收任意 `Throwable`，
+不能声明为特定异常子类；可在 handler 内用 `is` 过滤。回调自身抛出的异常正常传播，不被自身再次捕获。
+多个异常出口按 Mixin 应用顺序嵌套；后应用的出口也会观察到前一个回调抛出的异常，不保证同一 Mixin 内反射方法的顺序。
+
+此注入点读取方法入口保存的形参和 `this`，不读取异常位置已经被覆盖或复用的参数槽。
+保存只复制槽位值，引用指向的对象仍然共享。每个 handler 在每个目标方法上计作 1 次匹配，
+`require` / `allow` / `expect` 仍然生效；这不是运行时抛出次数。
+
+当前不支持构造方法、inline、cancellable、非默认 `At` / `Slice` / `ordinal`，也不支持 `@Local`。
+不支持的组合会在转换阶段失败。抽象/native 方法没有可包裹的方法体，按未命中处理。
+每个 Mixin 在 HEAD 等改写后添加自己的异常出口；后续 Mixin 仍按注册顺序应用。
+后续插入的 inline handler 自身 catch 保持高于外围异常出口的优先级，已由该 catch 恢复的异常不通知出口。
 
 ### @Overwrite
 
@@ -1241,12 +1273,50 @@ private val field: String? = null
 private val aliasField: String? = null
 ```
 
+### 显式参数绑定
+
+以下注解均位于 `kim.der.relaycn.asm.api.annotation`，仅用于非内联 `@AsmInject`。
+支持 HEAD / TAIL / RETURN / EXCEPTION_EXIT、普通指令点和 INVOKE 的 BEFORE / AFTER、INVOKE_ASSIGN；
+不适用于 INVOKE REPLACE 或 `Modify*`、`Redirect`、`Wrap*` 等具有独立签名协议的 handler。
+同一个参数只能选择一种绑定，不能同时标记 `@Local` 和其他绑定。
+
+| 注解 | 读取内容 | 约束 |
+| --- | --- | --- |
+| `@Argument(index)` | 外围目标方法第 index 个形参 | 从 0 起，不包含 this；long/double 各算一个形参；不依赖 LVT |
+| `@This` | 目标实例 | 允许任意参数位置；静态方法和构造方法拒绝；与 Mixin 自身的 this 无关 |
+| `@AllArguments` | 全部形参的新 `Object[]` | Kotlin 用 `Array<Any?>`；基本类型装箱，无参时为空数组；修改元素不写回形参 |
+| `@Thrown` | 逸出方法的异常对象 | 仅 EXCEPTION_EXIT；接收类型必须兼容 Throwable |
+
+显式绑定不消耗未标注参数的顺序位置，允许重复读取同一形参。未标注参数继续沿用原来的前缀规则；
+INVOKE 中先取调用参数前缀，再取目标方法参数前缀。出现 `@This` 后不再另外猜测隐式 receiver。
+普通注入读取注入位置的当前参数值，EXCEPTION_EXIT 读取方法入口快照。
+同类型重新赋值会读到新值；普通注入位置的参数槽已失效或被复用成不兼容类型时，转换会失败，
+不会写出导致 `VerifyError` 的参数读取。`@This` 还要求读取值保持入口 receiver 的身份。
+绑定校验使用 handler 的类加载器解析引用类型，因此参与类型校验的类应对它可见；校验不会初始化这些类。
+基础类型精确匹配，引用和数组允许安全的向上转型；不自动将 `@Argument` 的基础类型装箱成 `Any`。
+框架 `CallbackInfo` 仍放首位；首参显式标记 `@Argument` 时，它表示业务形参，即使类型也是 `CallbackInfo`。
+
+```kotlin
+@AsmInject(method = "send(JLjava/lang/String;D)V")
+fun beforeSend(@Argument(2) ratio: Double, @This service: Any, @Argument(1) text: String) {
+    println("service=$service text=$text ratio=$ratio")
+}
+```
+
+本设计参考 [ByteKit 0.1.7 的 Binding](https://github.com/alibaba/bytekit/blob/15618d8e69934be673f06720a3294e6469b36c8e/bytekit-core/src/main/java/com/alibaba/bytekit/asm/binding/Binding.java)
+和 [AtExceptionExit](https://github.com/alibaba/bytekit/blob/15618d8e69934be673f06720a3294e6469b36c8e/bytekit-core/src/main/java/com/alibaba/bytekit/asm/interceptor/annotation/AtExceptionExit.java)，
+复用本框架的匹配、命中数和调用生成流程，无需引入 ByteKit 依赖。
+ByteKit 的 `Binding.Args` 对应这里的 `@AllArguments`；既有 `Args` 类继续用于 `@ModifyArgs`。
+`@Argument` 是在显式绑定模型上补充的按形参序号选择能力。
+行号、monitor 和调用点异常尚未适配，不声明与 ByteKit 注解兼容。
+
 ### @Local
 
 显式捕获普通 `@AsmInject` handler 参数对应的目标方法局部变量。
 
 当前实现支持在 `TAIL` / `RETURN` 与普通指令点注入的 handler 参数上使用，用于只读捕获当前注入锚点可见的
-LocalVariableTable 局部变量。它不会写回局部变量槽位；`INVOKE` / `INVOKE_ASSIGN` 注入仍按调用点参数协议传参。
+LocalVariableTable 局部变量。它不会写回局部变量槽位；`INVOKE` / `INVOKE_ASSIGN` 注入按调用点参数协议传参，
+不接受 `@Local` 声明。
 需要修改局部变量时应使用
 `@ModifyVariable`、`@ModifyExpressionValue`、`@Redirect`、`@WrapOperation` 或 `@WrapWithCondition`。
 
@@ -1642,6 +1712,7 @@ fun wrapLoad(operation: Operation<String>): String {
 - `SWITCH` - switch 选择值
 - `CONSTANT` - 常量表达式
 - `THROW` - 抛出异常前
+- `EXCEPTION_EXIT` - 异常经原 catch/finally 后逸出方法前，仅用于非内联 `@AsmInject`
 - `ARRAY_LENGTH` - 裸数组长度结果
 
 普通 `@AsmInject(INVOKE_ASSIGN)` 复用调用点注入器，可匹配普通方法调用、构造器调用或 `invokedynamic` 调用，但默认在匹配调用完成后插入 handler；如果需要调用前注入，应使用普通 `@AsmInject(INVOKE)`。

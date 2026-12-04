@@ -141,6 +141,8 @@ java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 - **@AddInterface** - 为目标类追加接口声明；接口名会去除首尾空白，空白接口名会在转换阶段失败
 - **@RemoveInterface** - 从目标类移除接口声明；接口名会去除首尾空白，空白接口名会在转换阶段失败
 - **@AsmInject** - 在指定位置注入代码
+- **@Argument / @This / @AllArguments** - 显式读取目标方法的指定形参、receiver 或全部形参
+- **@Thrown** - 在 `EXCEPTION_EXIT` 读取真正逸出方法的异常
 - **@Overwrite** - 完全覆盖方法
 - **@ModifyArg** - 修改方法参数
 - **@ModifyArgs** - 修改方法调用、构造器调用或 `invokedynamic` 调用参数组
@@ -238,6 +240,39 @@ handler 可用 `callback.isCancellable()` 判断当前回调是否允许取消�
 `CallbackInfoReturnable<T>` 继承自 `CallbackInfo`，可直接使用同一组 `cancel()`、`isCancellable()`、`isCancelled()`、`getReturnValue()` 与 `setReturnValue(...)`
 方法，也可使用 `value` 属性、`setTypedReturnValue(value)`、`getTypedReturnValue()` 以及 `getReturnValueI()` 等 primitive getter，
 适合让 handler 签名直接表达目标返回值类型并迁移 Mixin 风格代码。
+
+#### 选取参数并记录方法失败
+
+为实例方法 `Service.send(long id, String route, double ratio)` 记录第二个参数与失败信息时，可以这样声明：
+
+```kotlin
+import kim.der.relaycn.asm.api.annotation.*
+
+@AsmMixin("com/example/Service")
+object SendTrace {
+    @JvmStatic
+    @AsmInject(method = "send(JLjava/lang/String;D)V")
+    fun before(@Argument(1) route: String, @This service: Any, @Argument(2) ratio: Double) {
+        println("service=$service route=$route ratio=$ratio")
+    }
+
+    @JvmStatic
+    @AsmInject(method = "send(JLjava/lang/String;D)V", target = InjectionPoint.EXCEPTION_EXIT)
+    fun failed(@Thrown failure: Throwable, @AllArguments inputs: Array<Any?>) {
+        println("send failed: $failure, inputs=${inputs.contentToString()}")
+    }
+}
+```
+
+`@Argument` 按形参序号选取，`long` 和 `double` 各算一个参数，无需保留调试变量表。
+`@AllArguments` 提供新数组并装箱基础类型；修改数组元素不会写回方法参数。
+普通注入读取当前位置的值；异常出口保存入口参数，原方法的 catch/finally 先执行，只通知仍然逸出的异常。
+回调正常结束后继续抛出同一个异常；回调自身失败会正常传播。
+
+这些绑定用于非 inline `@AsmInject`；静态方法不能使用 `@This`，异常出口不支持构造方法或取消返回。
+参数槽被复用为不兼容类型会在转换时失败。完整边界和调用点参数区别见
+[显式参数绑定](API.md#显式参数绑定)与 [EXCEPTION_EXIT](API.md#exception_exit)，可执行用例见
+[注解测试索引](ANNOTATION_USAGE.md)。
 
 需要在普通 `@AsmInject` 中只读观察局部变量时，可以在 `TAIL` / `RETURN` 或普通指令点 handler 参数上显式标记 `@Local`：
 

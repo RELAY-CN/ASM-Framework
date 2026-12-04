@@ -49,6 +49,35 @@ object AsmMethodCallGenerator {
         callbackVarIndex: Int? = null,
         targetClassName: String? = null,
         localCaptureAnchor: AbstractInsnNode? = null,
+    ) = generateMethodCall(
+        il, asmMethod, asmInfo, targetMethod, callbackVarIndex, targetClassName, localCaptureAnchor,
+        ParameterMapper.BindingContext(),
+    )
+
+    /**
+     * 生成携带显式绑定上下文的 handler 调用，保留既有公开重载的 ABI。
+     *
+     * @param il 待追加调用指令的列表
+     * @param asmMethod handler 反射方法
+     * @param asmInfo Mixin 注册信息
+     * @param targetMethod 目标方法
+     * @param callbackVarIndex 已保存的框架回调槽位；没有回调时为 null
+     * @param targetClassName 目标类名；缺省时从注册信息读取
+     * @param localCaptureAnchor LocalVariableTable 捕获锚点；不支持捕获的路径传 null
+     * @param bindings 参数快照、异常对象或调用点实参的来源
+     * @throws IllegalStateException handler 参数绑定无法映射
+     * @author Codex
+     * @date 2026-12-03
+     */
+    internal fun generateMethodCall(
+        il: InsnList,
+        asmMethod: Method,
+        asmInfo: AsmInfo,
+        targetMethod: MethodNode,
+        callbackVarIndex: Int?,
+        targetClassName: String?,
+        localCaptureAnchor: AbstractInsnNode?,
+        bindings: ParameterMapper.BindingContext,
     ) {
         val instanceType = Type.getType(asmInfo.asmClass)
         val isKotlinObject = isKotlinObject(asmInfo)
@@ -154,6 +183,7 @@ object AsmMethodCallGenerator {
             skipCallbackInfo = needsCallbackInfo,
             targetClassName = targetClassInternalName,
             localCaptureContext = localCaptureContext,
+            bindings = bindings,
         )
 
         // 调用方法
@@ -171,15 +201,18 @@ object AsmMethodCallGenerator {
     /**
      * 检查方法是否需要 CallbackInfo 参数。
      *
+     * 显式绑定的首参视为业务数据，即使类型也是 [CallbackInfo]，也不创建框架回调。
+     *
      * @param asmMethod ASM 方法
-     * @return 首个参数是 [CallbackInfo] 或其子类时返回 `true`
+     * @return 首参是 [CallbackInfo] 或其子类且没有显式绑定时返回 true
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     fun needsCallbackInfo(asmMethod: Method): Boolean =
         asmMethod.parameterTypes.isNotEmpty() &&
-            isCallbackInfoType(asmMethod.parameterTypes[0])
+            isCallbackInfoType(asmMethod.parameterTypes[0]) &&
+            asmMethod.parameterAnnotations[0].none(ParameterMapper::isBinding)
 
     /**
      * 生成创建 CallbackInfo 实例的指令。

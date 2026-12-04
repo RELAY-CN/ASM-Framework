@@ -12,6 +12,7 @@ import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
+import kim.der.relaycn.asm.injector.util.ParameterMapper
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
@@ -684,6 +685,8 @@ class InvokeInjector(
      * 按 handler 签名加载调用点参数与目标方法参数。
      *
      * 参数顺序为可选 [CallbackInfo] 后接原调用参数前缀，再接目标方法开头的参数前缀。
+     * 显式绑定由 [ParameterMapper] 处理，读取外围目标方法且不推进这两个顺序游标。
+     * 此路径没有局部变量捕获锚点，声明 Local 时转换失败。
      *
      * @param il 正在构造的注入指令列表
      * @param targetMethod 目标方法
@@ -699,106 +702,14 @@ class InvokeInjector(
         savedParamIndexes: List<Int>,
         skipCallbackInfo: Boolean,
     ) {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
-        val handlerParamStart = if (skipCallbackInfo) 1 else 0
-        val requestedHandlerParamCount = asmParamTypes.size - handlerParamStart
-        val requestedCallParamCount = minOf(requestedHandlerParamCount, callParamTypes.size)
-
-        val targetParamTypes = Type.getArgumentTypes(targetMethod.desc)
-        val requestedTargetParamCount = requestedHandlerParamCount - requestedCallParamCount
-        if (requestedTargetParamCount > targetParamTypes.size) {
-            throw IllegalStateException(
-                "Invoke handler ${asmMethod.name} requests $requestedTargetParamCount target parameter(s), " +
-                    "but target method ${targetMethod.name}${targetMethod.desc} has only ${targetParamTypes.size}",
-            )
-        }
-
-        for (index in 0 until requestedCallParamCount) {
-            val expected = callParamTypes[index]
-            val actual = asmParamTypes[handlerParamStart + index]
-            if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
-                    "Invoke handler ${asmMethod.name} parameter #${handlerParamStart + index} mismatch: " +
-                        "expected call argument $expected, actual $actual",
-                )
-            }
-
-            InstructionUtil.loadParam(expected, savedParamIndexes[index]).let { il.add(it) }
-        }
-
-        var targetVarIndex = if ((targetMethod.access and Opcodes.ACC_STATIC) != 0) 0 else 1
-        for (index in 0 until requestedTargetParamCount) {
-            val expected = targetParamTypes[index]
-            val actual = asmParamTypes[handlerParamStart + requestedCallParamCount + index]
-            if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
-                    "Invoke handler ${asmMethod.name} target parameter #$index mismatch: " +
-                        "expected $expected, actual $actual",
-                )
-            }
-
-            InstructionUtil.loadParam(expected, targetVarIndex).let { il.add(it) }
-            targetVarIndex += expected.size
-        }
-    }
-
-    /**
-     * 判断 handler 参数类型是否能接收原栈值类型。
-     *
-     * 基本类型要求完全一致；引用类型允许 handler 声明为更宽的父类型，
-     * 其中 `java.lang.Object` 与 `kotlin.Any` 作为通用引用参数特殊放行。
-     *
-     * @param expected 原栈值类型
-     * @param actual handler 声明的参数类型
-     * @return handler 参数可安全接收原值时返回 `true`
-     */
-    private fun isHandlerParameterCompatible(
-        expected: Type,
-        actual: Type,
-    ): Boolean {
-        if (expected == actual) {
-            return true
-        }
-        if (!expected.isReferenceType() || !actual.isReferenceType()) {
-            return false
-        }
-        if (actual.sort == Type.OBJECT &&
-            (actual.internalName == "java/lang/Object" || actual.internalName == "kotlin/Any")
-        ) {
-            return true
-        }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
-    }
-
-    /**
-     * 判断 ASM 类型是否为 JVM 引用类型。
-     *
-     * @return 当前类型是对象或数组类型时返回 `true`
-     */
-    private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
-
-    /**
-     * 按 ASM 引用类型加载对应的运行时 [Class]。
-     *
-     * 数组类型使用 descriptor 转 Java 类名，对象类型使用 [Type.getClassName]；
-     * 类加载器优先取当前 Mixin 类加载器。
-     *
-     * @param type 待加载的对象或数组类型
-     * @return 对应的运行时类
-     * @throws ClassNotFoundException 类型无法由当前类加载器解析时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
+        ParameterMapper.loadParameters(
+            il, targetMethod, asmMethod, skipCallbackInfo, asmInfo.targetClassName, null,
+            ParameterMapper.BindingContext(
+                callSite = true,
+                callArgumentTypes = callParamTypes,
+                callArgumentSlots = savedParamIndexes.toIntArray(),
+            ),
+        )
     }
 
     /**

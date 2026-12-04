@@ -40,6 +40,7 @@ object AsmInjectorFactory {
             InjectionPoint.HEAD -> HeadInjector(method, asmInfo)
             InjectionPoint.TAIL -> TailInjector(method, asmInfo)
             InjectionPoint.RETURN -> ReturnInjector(method, asmInfo)
+            InjectionPoint.EXCEPTION_EXIT -> ExceptionExitInjector(method, asmInfo)
             InjectionPoint.INVOKE -> InvokeInjector(method, asmInfo, injectionPoint)
             InjectionPoint.INVOKE_ASSIGN -> InvokeInjector(method, asmInfo, injectionPoint)
             InjectionPoint.INVOKE_STRING,
