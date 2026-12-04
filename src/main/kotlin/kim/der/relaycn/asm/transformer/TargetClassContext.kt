@@ -11,6 +11,8 @@ import kim.der.relaycn.asm.injector.impl.DefaultReturnValueProvider
 import kim.der.relaycn.asm.injector.util.InlineCodeGenerator
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
 import kim.der.relaycn.asm.injector.util.OperationLinker
+import kim.der.relaycn.asm.injector.util.ParameterBindingValidator
+import kim.der.relaycn.asm.injector.util.ParameterMapper
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
@@ -36,7 +38,8 @@ import java.lang.reflect.Modifier
  * 1. RETURN 与 TAIL 注入
  * 2. 其他非 HEAD 注入（如 INVOKE）
  * 3. HEAD 注入
- * 4. 最后执行 [AsmDelete] 成员删除
+ * 4. EXCEPTION_EXIT 包裹当前方法
+ * 5. 最后执行 [AsmDelete] 成员删除
  *
  * 以上顺序用于避免 HEAD 注入创建的 RETURN 指令被 RETURN 注入二次处理，导致“取消分支仍触发 RETURN 注入”这类行为偏差。
  *
@@ -67,6 +70,7 @@ class TargetClassContext(
         var transformed = false
         val methodsToProcess = asmInfo.asmClass.declaredMethods.toList()
         val fieldsToProcess = asmInfo.asmClass.declaredFields.toList()
+        validateParameterBindings(methodsToProcess)
         validateAtOffsets(methodsToProcess)
         val asmDeletePlan = buildAsmDeletePlan(methodsToProcess, fieldsToProcess)
 
@@ -167,7 +171,8 @@ class TargetClassContext(
                     // RETURN 和 TAIL 注入已在第一轮处理完成
                     if (injectAnnotation.target != InjectionPoint.HEAD &&
                         injectAnnotation.target != InjectionPoint.RETURN &&
-                        injectAnnotation.target != InjectionPoint.TAIL
+                        injectAnnotation.target != InjectionPoint.TAIL &&
+                        injectAnnotation.target != InjectionPoint.EXCEPTION_EXIT
                     ) {
                         if (applyInject(method, injectAnnotation, copyMethodNames)) {
                             transformed = true
@@ -291,11 +296,45 @@ class TargetClassContext(
             }
         }
 
+        // 异常出口最后包住当前方法，包括已插入的 HEAD；原 catch/finally 保持更高优先级。
+        for (method in methodsToProcess) {
+            val annotation = method.getAnnotation(AsmInject::class.java)
+            if (annotation?.target == InjectionPoint.EXCEPTION_EXIT &&
+                applyInject(method, annotation, copyMethodNames)
+            ) {
+                transformed = true
+            }
+        }
+
         verifyGroupCounts()
         if (applyAsmDeletePlan(asmDeletePlan)) {
             transformed = true
         }
         return transformed
+    }
+
+    /**
+     * 在修改类结构前拒绝不能消费显式绑定的 handler 路径。
+     *
+     * @param methods 当前 Mixin 声明的方法
+     * @throws IllegalStateException 显式绑定用于 inline、专用 handler 或 INVOKE REPLACE
+     */
+    private fun validateParameterBindings(methods: List<Method>) {
+        for (method in methods) {
+            val inject = method.getAnnotation(AsmInject::class.java)
+            check(inject?.target != InjectionPoint.EXCEPTION_EXIT || !inject.inline) {
+                "EXCEPTION_EXIT does not support inline handlers: ${method.name}"
+            }
+            if (method.parameterAnnotations.none { values -> values.any(ParameterMapper::isBinding) }) {
+                continue
+            }
+            check(inject != null && !inject.inline) {
+                "Explicit parameter bindings on ${method.name} require non-inline @AsmInject"
+            }
+            check(inject.target !in setOf(InjectionPoint.INVOKE, InjectionPoint.INVOKE_ASSIGN) ||
+                inject.at.shift != Shift.REPLACE
+            ) { "Explicit parameter bindings do not support INVOKE REPLACE on ${method.name}" }
+        }
     }
 
     /** 只有普通指令点注入消费 by；在任何类级改写前拒绝其他路径静默丢弃偏移。 */
@@ -307,7 +346,7 @@ class TargetClassContext(
                         // 指令点路径自身负责 NEW、CONSTANT REPLACE 和偏移越界等更细的限制。
                         if (!annotation.inline && annotation.target !in setOf(
                                 InjectionPoint.HEAD, InjectionPoint.TAIL, InjectionPoint.RETURN,
-                                InjectionPoint.INVOKE, InjectionPoint.INVOKE_ASSIGN,
+                                InjectionPoint.INVOKE, InjectionPoint.INVOKE_ASSIGN, InjectionPoint.EXCEPTION_EXIT,
                             )
                         ) continue
                         annotation.at
@@ -1633,14 +1672,21 @@ class TargetClassContext(
     }
 
     /**
-     * 应用 @AsmInject 注入
+     * 应用 @AsmInject 注入并验证实际生成的显式参数读取。
      *
      * 注意：此方法由 applyAsm() 按照特定顺序调用：
      * 1. 第一轮：RETURN 和 TAIL 注入
      * 2. 第二轮：其他注入（如 INVOKE）
-     * 3. 第三轮：HEAD 注入（最后处理）
+     * 3. 第三轮：HEAD 注入
+     * 4. 第四轮：EXCEPTION_EXIT 包裹当前方法
      *
      * 这个顺序确保了当 HEAD 注入取消方法时，RETURN 注入不会被执行。
+     *
+     * @param method handler 反射方法
+     * @param annotation 注入与命中数配置
+     * @param copyMethodNames 当前 Mixin 中 Copy 方法的目标名称映射
+     * @return 至少命中一次且满足命中数约束时返回 true
+     * @throws IllegalStateException 目标无法唯一确定、绑定不兼容或命中数违反约束
      */
     private fun applyInject(
         method: Method,
@@ -1659,6 +1705,7 @@ class TargetClassContext(
                 injector.injectCount(targetMethod)
             }
 
+        ParameterBindingValidator.validate(targetMethod, classNode, method.declaringClass.classLoader)
         return requireAsmInjectCount(
             injectionCount,
             annotation,
@@ -1815,8 +1862,9 @@ class TargetClassContext(
         target: MethodNode,
         inlineCode: InlineCodeGenerator.InlineCode,
     ) {
-        // try/catch block 的 label 必须引用已经插入到目标方法中的同一批 LabelNode。
-        target.tryCatchBlocks.addAll(inlineCode.tryCatchBlocks)
+        // 内联体的局部 catch 必须先于包围它的目标 catch 和 EXCEPTION_EXIT，避免异常被外层抢先捕获。
+        // label 引用已插入的同一批节点；两组异常表内部的原有优先级保持不变。
+        target.tryCatchBlocks.addAll(0, inlineCode.tryCatchBlocks)
     }
 
     companion object {

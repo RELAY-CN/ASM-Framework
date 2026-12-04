@@ -84,6 +84,7 @@ internal object DirectStringArgumentMatcher {
      * 使用 ASM 数据流分析获取每条指令执行前的来源集合。
      *
      * SourceInterpreter 只记录直接来源指令集合，足够判断调用参数是否由目标 `LDC String` 直接压栈。
+     * 分析会按当前指令重新计算并更新 maxStack/maxLocals，支持前置 Mixin 已增加栈或临时槽的情况。
      *
      * @param asmInfo 当前 ASM 注册信息
      * @param method 目标方法
@@ -97,7 +98,8 @@ internal object DirectStringArgumentMatcher {
         annotationName: String,
     ): Array<Frame<SourceValue>?> =
         try {
-            Analyzer(SourceInterpreter()).analyze(analysisOwner(asmInfo), method)
+            // 前置 Mixin 可能已增加操作数栈与局部槽，旧 maxs 不能作为当前分析的容量上限。
+            Analyzer(SourceInterpreter()).analyzeAndComputeMaxs(analysisOwner(asmInfo), method)
         } catch (e: AnalyzerException) {
             throw IllegalStateException(
                 "$annotationName cannot analyze target method ${method.name}${method.desc}",

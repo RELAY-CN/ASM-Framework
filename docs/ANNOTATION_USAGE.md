@@ -8,6 +8,8 @@
 - **R**：[FrameworkReliabilityTest](../src/test/kotlin/kim/der/relaycn/asm/FrameworkReliabilityTest.kt)，包含定位、签名、命中数、边界及异常路径；下表方法名可在该文件中直接定位，部分位于嵌套测试类。
 - **M**：[MemberMappingContractTest](../src/test/kotlin/kim/der/relaycn/asm/MemberMappingContractTest.kt)，验证复制体的成员映射与普通 handler 的状态归属；私有成员在 Overwrite/Copy/inline 三条路径中同时检查 ASM owner、方法描述符、私有标志和实际结果，另覆盖 long/double/数组字段默认值与实例隔离。
 - **V**：[HandlerValueContractTest](../src/test/kotlin/kim/der/relaycn/asm/api/annotation/HandlerValueContractTest.kt)，独立单测覆盖 CallbackInfo 取消状态、null 返回、泛型擦除，以及 Args 的实时数组/迭代器和空参数组。
+- **B**：[ExplicitBindingTest](../src/test/kotlin/kim/der/relaycn/asm/ExplicitBindingTest.kt)，覆盖无调试信息取参、Java handler、宽类型、全类型装箱、调用点混排、槽位复用及 STORE 前后读取。
+- **E**：[ExceptionExitTest](../src/test/kotlin/kim/der/relaycn/asm/ExceptionExitTest.kt)，验证真实异常传播、catch/finally 顺序、隐式异常、入口快照、多回调失败及后置 inline/string 匹配组合。
 
 ## 类与成员结构
 
@@ -58,6 +60,10 @@ KDoc 位于 [AsmMixin.kt](../src/main/kotlin/kim/der/relaycn/asm/api/annotation/
 | `At` | `R.modifyArgAtInvokeArgsLdcFiltersDirectStringCallArgument`；`R.fieldInjectByMovesHandlerForwardFromMatchedFieldRead`；`D.unsupportedAtOffsetsFailDuringTransform` | 筛选候选操作；by 只在支持的普通指令点注入中移动，其他实际定位路径拒绝非零偏移 |
 | `Slice` | `D.constantSlicePreservesOutsideValuesAndBoundaryCalls` | 限定候选搜索区间，区间外相同常量与边界调用保持原样 |
 | `Local` | `D.localAnnotationsDifferInSlotWriteback`；`R.asmInjectReturnCanCaptureLocalByNameInTestClassWithoutModifyingReturn` | 只读捕获当前作用域槽位，不写回，可与目标参数混排 |
+| `Argument` | `B.selectsAndRepeatsWideArgumentsWithoutConsumingThePrefix` | 按形参序号跳参、重排和重复读取，不依赖 LVT |
+| `This` | `B.bindsReceiverAtAnExplicitPositionWithoutGuessingTheFirstArgument` | 显式读取目标实例，不消耗形参位置，静态目标拒绝 |
+| `AllArguments` | `B.supportsJavaHandlersAllPrimitiveTypesNullArraysAndEmptyArguments` | 基础类型装箱，保留 null/数组引用，数组元素改动不写回形参 |
+| `Thrown` | `E.observesExplicitCalledAndFinallyExceptionsAfterOriginalCleanup` | EXCEPTION_EXIT 观察逸出异常，原 finally 先执行，继续抛出同一个异常 |
 
 ## Mixin 内部直接访问规则
 

@@ -35,6 +35,9 @@ package kim.der.relaycn.asm.api.annotation
  *   `CallbackInfo` 必须位于第一位；把它放在末尾会导致参数映射失败或拿到错误值。
  *   支持局部捕获的注入点允许 [Local] 参数穿插在目标参数前缀之前或之间；Local 不消耗目标参数的位置，
  *   其后的未标注参数继续依次匹配目标方法参数。具体示例见 [Local]。
+ * - 非内联调用可用 [Argument]、[This]、[AllArguments] 显式读取目标方法参数或实例；它们不消耗未标注参数位置。
+ *   INVOKE BEFORE/AFTER 中显式绑定读取外围方法参数，未标注参数继续先匹配调用参数，再匹配目标方法参数。
+ *   INVOKE REPLACE、inline 与专用 Modify/Redirect/Wrap handler 不支持这些绑定。
  * - HEAD、TAIL、RETURN 与普通指令点注入可在 [CallbackInfo] 后按顺序接收目标方法参数前缀。
  * - [InjectionPoint.TAIL]、[InjectionPoint.RETURN] 与普通指令点注入可在 [CallbackInfo] 后用 [Local]
  *   标记 handler 参数，只读捕获当前注入锚点可见的 LocalVariableTable 局部变量；
@@ -59,8 +62,17 @@ package kim.der.relaycn.asm.api.annotation
  * [method] 为空时，框架会按 handler 名称、注入点和 handler 签名兼容规则匹配唯一同名目标方法。
  * 多个兼容重载需要显式指定 [method]。
  *
+ * ## 异常出口
+ *
+ * [InjectionPoint.EXCEPTION_EXIT] 在原 catch/finally 执行后观察逸出异常，包含被调用方法与 JVM 隐式异常。
+ * 使用 [Thrown] 接收 Throwable，handler 结束后重抛原对象；内部已处理的异常不触发。
+ * 参数和 this 读取方法入口保存的值，避免异常合流读取被复用的局部槽。每个目标方法计作一次命中。
+ * 不支持构造方法、inline、cancellable、非默认 at/slice/ordinal 或 [Local]，错误配置在转换时失败。
+ * 回调失败正常传播；多个出口按应用顺序嵌套，后应用的出口也能观察之前回调的失败。
+ *
  * @param method 目标方法签名，格式：`方法名(参数类型)返回类型`，例如 `"methodName(Ljava/lang/String;)V"`；为空时按 handler 名称和注入点兼容性推断唯一同名目标方法
- * @param target 注入点类型；普通注入支持 HEAD/TAIL/RETURN/INVOKE/INVOKE_ASSIGN/INVOKE_STRING/FIELD/FIELD_ASSIGN/LOAD/STORE/NEW/CAST/INSTANCEOF/JUMP/SWITCH/CONSTANT/THROW/ARRAY_LENGTH
+ * @param target 注入点类型；支持 HEAD/TAIL/RETURN/EXCEPTION_EXIT，以及 INVOKE/INVOKE_ASSIGN/INVOKE_STRING、
+ * FIELD/FIELD_ASSIGN/LOAD/STORE/NEW/CAST/INSTANCEOF/JUMP/SWITCH/CONSTANT/THROW/ARRAY_LENGTH 指令点
  * @param cancellable 是否声明该注入点允许取消；当前 HEAD、TAIL 与普通 INVOKE/INVOKE_ASSIGN 的 BEFORE/AFTER
  * 注入会据此允许 [CallbackInfo.cancel] 或 [CallbackInfo.setReturnValue] 触发提前返回分支
  * @param require 最小命中数；大于 0 时实际命中数必须不少于该值
@@ -68,7 +80,7 @@ package kim.der.relaycn.asm.api.annotation
  * 核心字段为 [At.target] 与 [At.shift]；普通 LOAD/STORE 可通过 [At.args] 中的 `index=N`
  * 或 `var=N` 按 JVM 局部变量槽位过滤，也可用 `name=localName` 按 LocalVariableTable 中的变量名过滤；
  * 普通 INVOKE_STRING 需要在 [At.target] 写 `owner.name(desc)` 或 `owner/name(desc)`，
- * 并通过 [At.args] 中的 `ldc=<string>` 或 `string=<string>` 过滤直接字符串常量实参
+ * 并通过 [At.args] 中的 `ldc=<string>` 或 `string=<string>` 过滤直接字符串常量实参；EXCEPTION_EXIT 要求保持默认值
  * @param ordinal 匹配点序号；-1 表示处理全部匹配点，0 及以上表示只处理第 N 个匹配点（当前对 RETURN/INVOKE/INVOKE_ASSIGN 与指令点注入生效）
  * @param slice 切片范围；当前普通 [InjectionPoint.INVOKE] / [InjectionPoint.INVOKE_ASSIGN] 注入、普通 [InjectionPoint.FIELD] /
  * [InjectionPoint.FIELD_ASSIGN] 字段读写指令点注入、普通 [InjectionPoint.INVOKE_STRING] 字符串实参调用点注入、普通 [InjectionPoint.LOAD] /
@@ -98,7 +110,7 @@ annotation class AsmInject(
     /**
      * 普通注入使用的目标注入点。
      *
-     * HEAD、TAIL 与 RETURN 不需要 [at]；其他指令点需要通过 [at] 描述更具体的匹配条件。
+     * HEAD、TAIL 与 RETURN 不需要 [at]；EXCEPTION_EXIT 要求保持默认值，其他指令点可用它描述匹配条件。
      */
     val target: InjectionPoint = InjectionPoint.HEAD,
 
@@ -120,7 +132,7 @@ annotation class AsmInject(
     /**
      * 指令级定位信息。
      *
-     * 当 [target] 不是 HEAD、TAIL 或 RETURN 时，用于描述目标指令、插入位置和附加过滤参数。
+     * 指令点用它描述目标指令、插入位置和附加过滤参数；EXCEPTION_EXIT 要求保持默认值。
      */
     val at: At = At(),
 
