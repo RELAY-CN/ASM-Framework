@@ -1296,24 +1296,28 @@ object SafeDefaultMixin {
 ```kotlin
 @AsmMixin("com/example/PrivateClass")
 class AccessMixin {
-    @Shadow()
-    private val privateField: String? = null
+    @JvmField
+    @Shadow
+    var privateField: String? = null
 
+    @JvmField
     @Shadow("actualSecret")
-    private val secretAlias: String? = null
+    var secretAlias: String? = null
     
     @Accessor("privateField")
     fun getPrivateField(): String = throw UnsupportedOperationException()
     
-    @AsmInject(method = "method()V", target = InjectionPoint.HEAD)
-    fun inject(callback: CallbackInfo) {
+    @AsmInject(method = "method()V", target = InjectionPoint.HEAD, inline = true)
+    fun inject() {
         println("Field value: $privateField")
     }
 }
 ```
 
+本例用 `@JvmField` 产生直接字段指令，并把 handler 内联到目标方法中，字段访问才能映射到目标实例。普通非内联 handler 仍在 Mixin 上执行，读取的是占位状态；`@Accessor` 生成的 getter 也应从转换后的目标实例调用。
+
 `@Shadow()` 默认按声明名匹配目标字段或方法；如果 ASM 侧需要使用别名，可直接写目标名，例如
-`@Shadow("actualSecret") private val secretAlias: String? = null`。兼容 Mixin 风格的 `shadow_` 前缀：
+`@JvmField @Shadow("actualSecret") var secretAlias: String? = null`。兼容 Mixin 风格的 `shadow_` 前缀：
 `@Shadow("shadow_privateField")` 会匹配目标成员 `privateField`。
 Shadow 字段/方法会沿可加载父类查找可继承成员；字段还会查找可加载接口中的 `public static` 字段，
 方法还会查找可加载接口中的默认方法。无论用于 Shadow 字段还是 Accessor setter，`@Mutable`
@@ -1334,18 +1338,26 @@ setter 必须接收一个字段类型参数并返回 `void`。
 
 ```kotlin
 @AsmMixin("com/example/PrivateClass")
-object InvokerMixin {
+class InvokerMixin {
     @Invoker("privateMethod")
     fun invokePrivateMethod(param: String): String = throw UnsupportedOperationException()
+}
 
+@AsmMixin("com/example/PrivateClass")
+object ConstructorMixin {
     @Invoker("<init>")
     @JvmStatic
     fun create(param: String): Any = throw UnsupportedOperationException()
-    
-    @AsmInject(method = "publicMethod()V", target = InjectionPoint.HEAD)
-    fun inject(callback: CallbackInfo) {
-        invokePrivateMethod("test")
-    }
+}
+```
+
+注册上述两个 Mixin 后，桥接方法生成在转换后的目标类中。不要直接调用 Mixin 的占位方法；下面的 `targetClass` 必须是由转换后字节定义的 `com.example.PrivateClass`：
+
+```kotlin
+fun callGeneratedBridge(targetClass: Class<*>): String {
+    val instance = targetClass.getMethod("create", String::class.java).invoke(null, "initial")
+    return targetClass.getMethod("invokePrivateMethod", String::class.java)
+        .invoke(instance, "test") as String
 }
 ```
 
@@ -1436,7 +1448,7 @@ object RedirectMixin {
             args = ["array=get"],
         ),
     )
-    fun redirectRouteRead(routes: Array<String>, index: Int, profile: String): String = "$profile-${routes[index]}"
+    fun redirectRouteRead(routes: Array<String>, index: Int): String = routes[index]
 
     @Redirect(
         method = "routeCount(Ljava/lang/String;)I",
@@ -1452,7 +1464,7 @@ object RedirectMixin {
     @Redirect(
         method = "setRoute(ILjava/lang/String;)V",
         at = At(
-            value = InjectionPoint.FIELD,
+            value = InjectionPoint.FIELD_ASSIGN,
             target = "com/example/NetworkClient.routes:[Ljava/lang/String;",
             args = ["array=set"],
         ),

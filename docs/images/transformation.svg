@@ -9,26 +9,26 @@
   <text x="40" y="52" class="title">ASM-Framework · 两种转换入口</text>
   <text x="40" y="82" class="small">架构示意 / 非运行截图</text>
   <rect x="40" y="114" width="278" height="114" rx="12" fill="#e1edf6"/>
-  <text x="60" y="153" class="label">JVM 注入注解</text>
-  <text x="60" y="186" class="small">Mixin · 注入 · 包装 · 修改</text>
+  <text x="60" y="153" class="label">原始 class 字节</text>
+  <text x="60" y="186" class="small">离线读取 / Agent 类加载</text>
   <path d="M326 171H379" class="line" fill="none"/>
   <rect x="393" y="114" width="278" height="114" rx="12" fill="#dcefe9"/>
   <text x="413" y="153" class="label">AsmProcessor</text>
-  <text x="413" y="186" class="small">AsmRegistry 注册规则</text>
+  <text x="413" y="186" class="small">应用 AsmRegistry 中的规则</text>
   <path d="M679 171H732" class="line" fill="none"/>
   <rect x="746" y="114" width="294" height="114" rx="12" fill="#e1edf6"/>
-  <text x="766" y="153" class="label">JVM class</text>
-  <text x="766" y="186" class="small">离线转换 / Java Agent</text>
+  <text x="766" y="153" class="label">转换后的 class 字节</text>
+  <text x="766" y="186" class="small">保存产物 / 定义 JVM 类</text>
   <rect x="40" y="256" width="278" height="114" rx="12" fill="#e1edf6"/>
   <text x="60" y="295" class="label">静态调用桥接规则</text>
   <text x="60" y="328" class="small">@RedirectStaticOwner</text>
   <path d="M326 313H379" class="line" fill="none"/>
   <rect x="393" y="256" width="278" height="114" rx="12" fill="#dcefe9"/>
   <text x="413" y="295" class="label">StaticCallRedirects</text>
-  <text x="413" y="328" class="small">匹配方法名与完整描述符</text>
+  <text x="413" y="328" font-size="16">源 owner + 名称 + 描述符</text>
   <path d="M679 313H732" class="line" fill="none"/>
   <rect x="746" y="256" width="294" height="114" rx="12" fill="#e1edf6"/>
-  <text x="766" y="295" class="label">class / JAR / DEX</text>
+  <text x="766" y="295" font-size="20">class / 普通 JAR / 单个 DEX</text>
   <text x="766" y="328" class="small">仅重定向匹配的静态调用</text>
   <text x="40" y="419" class="small">DEX 路径不执行 JVM 注入注解；APK 重打包、对齐与签名由使用方负责。</text>
 </svg>

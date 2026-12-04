@@ -177,8 +177,8 @@ name 或 binary name，也可省略以匹配切片内兼容的类型判断，必
   过滤只检查调用参数直接 `LDC String` 来源，不匹配 receiver；字段 receiver 模式不使用 `At.args`，携带会快速失败。
 - 需要保留可调用原操作句柄时使用 `@WrapOperation`。这适合“先改 receiver 或参数，再决定是否调用原方法/字段操作”的复杂场景。
 
-字段读取或写入的 `@WrapWithCondition` handler 接收的是字段值或待写入值，不接收 `GETFIELD` / `PUTFIELD` receiver；
-如果旧逻辑真正要替换 receiver，不应迁移成条件包裹。
+字段读取的 `@WrapWithCondition` handler 接收已读取的值；实例字段写入接收 receiver 和待写入值，静态字段写入只接收待写入值。这些签名后都可追加外围方法参数前缀。
+它返回是否保留相应操作或值的条件，不返回替代 receiver；替换 receiver 应使用 `@ModifyReceiver`。
 
 ### 4. 整方法迁移
 
