@@ -84,7 +84,7 @@ package kim.der.relaycn.asm.api.annotation
  * 或 `var=N` 按 JVM 局部变量槽位过滤，也可用 `name=localName` 按 LocalVariableTable 中的变量名过滤；
  * 普通 INVOKE_STRING 需要在 [At.target] 写 `owner.name(desc)` 或 `owner/name(desc)`，
  * 并通过 [At.args] 中的 `ldc=<string>` 或 `string=<string>` 过滤直接字符串常量实参；EXCEPTION_EXIT 要求保持默认值
- * @param ordinal 匹配点序号；-1 表示处理全部匹配点，0 及以上表示只处理第 N 个匹配点（当前对 RETURN/INVOKE/INVOKE_ASSIGN 与指令点注入生效）
+ * @param ordinal 匹配点序号；-1 表示处理全部匹配点，0 及以上表示只处理第 N 个匹配点（当前对 RETURN，包括 inline RETURN，以及普通 INVOKE/INVOKE_ASSIGN 与指令点注入生效）
  * @param slice 切片范围；当前普通 [InjectionPoint.INVOKE] / [InjectionPoint.INVOKE_ASSIGN] 注入、普通 [InjectionPoint.FIELD] /
  * [InjectionPoint.FIELD_ASSIGN] 字段读写指令点注入、普通 [InjectionPoint.INVOKE_STRING] 字符串实参调用点注入、普通 [InjectionPoint.LOAD] /
  * [InjectionPoint.STORE] 局部变量读写指令点注入，以及普通 [InjectionPoint.NEW] /
@@ -94,6 +94,7 @@ package kim.der.relaycn.asm.api.annotation
  * @param allow 最大命中数；大于等于 0 时实际命中数不能超过该值
  * @param expect 期望命中数；设置为非默认值时不一致会输出警告
  * @param inline 是否内联代码；为 true 时将直接把 ASM 方法的字节码插入到目标方法中，而不是生成方法调用；
+ * 仅支持 HEAD/TAIL/RETURN，其他注入点会在转换阶段失败；inline RETURN 支持 [ordinal] 筛选并按实际插入点校验命中数；
  * 普通 try/catch 异常表会随 handler 方法体一起复制，异常范围只覆盖内联的 handler 指令；
  * [AddField] / [Shadow] 的直接成员引用会绑定到目标类，具体字段和 Kotlin 属性边界见 [AddField]
  *
@@ -171,6 +172,10 @@ annotation class AsmInject(
      * 是否内联 handler 字节码。
      *
      * 开启后转换器复制 handler 方法体到目标方法，而不是生成一次普通方法调用。
+     * 仅支持 HEAD、TAIL、RETURN；其他注入点在目标推断与类改写之前失败，不会退回 HEAD。
+     * RETURN 按字节码返回指令顺序应用 [ordinal]（从 0 开始），不按运行时执行次数计数；
+     * 越界视为零命中；显式指定 [method] 时交给 [require]、[allow] 与 [Group] 校验，
+     * 省略 [method] 时自动推断会排除零命中候选。
      * handler 内部的普通 try/catch 会同步复制；异常处理范围只覆盖内联 handler 自身指令。
      * [AddField] / [Shadow] 字段的直接读写指令及 [Shadow] / [Copy] 方法调用会绑定到目标成员。
      * 普通 class 的实例 handler 内联到实例目标时，直接字段访问使用目标 this；关闭内联时
