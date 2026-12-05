@@ -82,6 +82,30 @@ KDoc 位于 [injection 目录](../src/main/kotlin/kim/der/relaycn/asm/api/annota
 
 NEW 重定向测试涉及独立 ClassLoader 时，通过反射构造夹具实例。
 
+## Kotlin 写法与目标签名
+
+框架转换 JVM 字节码，Java 和 Kotlin 编译出的目标都可使用，目标源码不需要添加框架注解。
+标记的作用是控制 Mixin 的 JVM 形态；`@AsmInject(inline = true)` 是框架的字节码复制选项，
+与 Kotlin 源码中的 `inline fun` 无关，不需要把 handler 声明成 `inline fun`。
+
+| Kotlin 写法 | 何时使用及约束 |
+| --- | --- |
+| `object` 内的 `@JvmStatic fun` | 生成静态 handler；本项目对静态目标的内联示例使用这种写法。普通非内联 handler 也支持 object 实例方法，无须一律加此标记 |
+| `@JvmField @field:Shadow var` | 让占位属性生成直接字段访问；类型、static/instance 形态必须匹配目标字段。object 字段是静态字段，实例字段使用普通 Mixin class |
+| `@JvmField @field:AsmDelete` | 将删除注解明确放到 JVM 字段；删除后其他方法不得再引用该字段 |
+| 普通 Kotlin 属性 | 通常生成 getter/setter。`@Shadow` 不会自动把访问器调用改为字段访问；需要直接字段映射时采用 `@JvmField`，需要桥接时用普通函数配合 `@Accessor` |
+
+`@AsmMixin` 填写目标类的 JVM internal name，`@AsmInject.method` 填写 JVM 方法名和描述符，不包含 owner。
+顶层函数通常在 `文件名Kt`，属性对应 getter/setter，
+`companion object` 的实例方法位于 `$Companion`；`@JvmName` 会改变名称，默认参数可能另生成 `$default`。
+不要把这些入口当成同一个方法。用 `javap -p -s -c <class文件>` 确认签名和指令顺序；
+`ordinal` 数的是字节码匹配点，Kotlin 的空值检查和编译器生成分支也可能改变它。
+`suspend` 的 Continuation 签名与状态机需要按实际字节码定位，普通 RETURN 不等同于协程最终完成事件。
+
+[`InlineInjectionPointTest`](../src/test/kotlin/kim/der/relaycn/asm/InlineInjectionPointTest.kt)
+把 Kotlin 编写的静态 handler 应用到合成的私有字段目标和真实 Kotlin object 目标，执行后检查
+早退分支、指定返回点清理、原返回值与零命中行为。现有 D 测试继续覆盖 Java/Kotlin 目标的调用类注解。
+
 ## 运行
 
 测试自动执行 `prepareMixinFixtures`：Java/Kotlin 源码先编译到 build 暂存目录，再把原始 `.class` 复制到各自源码目录（保持包路径）。这样编译器清理输出时不会误删源码。

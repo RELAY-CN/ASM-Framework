@@ -71,6 +71,7 @@ class TargetClassContext(
         var transformed = false
         val methodsToProcess = asmInfo.asmClass.declaredMethods.toList()
         val fieldsToProcess = asmInfo.asmClass.declaredFields.toList()
+        validateInlineInjections(methodsToProcess)
         validateParameterBindings(methodsToProcess)
         validateAtOffsets(methodsToProcess)
         val asmDeletePlan = buildAsmDeletePlan(methodsToProcess, fieldsToProcess)
@@ -314,6 +315,17 @@ class TargetClassContext(
         return transformed
     }
 
+    /** 在自动推断目标前拒绝不支持的内联位置，避免配置错误被候选筛选吞掉。 */
+    private fun validateInlineInjections(methods: List<Method>) {
+        for (method in methods) {
+            val inject = method.getAnnotation(AsmInject::class.java) ?: continue
+            if (!inject.inline) continue
+            check(inject.target in setOf(InjectionPoint.HEAD, InjectionPoint.TAIL, InjectionPoint.RETURN)) {
+                "${inject.target} does not support inline handlers: ${method.name}"
+            }
+        }
+    }
+
     /**
      * 在修改类结构前拒绝不能消费显式绑定的 handler 路径。
      *
@@ -323,9 +335,6 @@ class TargetClassContext(
     private fun validateParameterBindings(methods: List<Method>) {
         for (method in methods) {
             val inject = method.getAnnotation(AsmInject::class.java)
-            check(inject?.target != InjectionPoint.EXCEPTION_EXIT || !inject.inline) {
-                "EXCEPTION_EXIT does not support inline handlers: ${method.name}"
-            }
             val bindings = ParameterMapper.parameterBindings(method)
             if (bindings.none { it != null && ParameterMapper.isBinding(it) }) {
                 continue
@@ -1800,7 +1809,7 @@ class TargetClassContext(
                 1
             }
             InjectionPoint.TAIL -> {
-                // 在所有 RETURN 之前插入
+                // 沿用内联 TAIL 的首个 RETURN 语义。
                 // 注意：TAIL 注入在第一轮处理，只处理原始的 RETURN 指令
                 val insns = target.instructions.toArray()
                 var injectionCount = 0
@@ -1824,8 +1833,11 @@ class TargetClassContext(
                 // HEAD 注入创建的 RETURN 指令不会被处理（因为 HEAD 注入在 RETURN 注入之后执行）
                 val insns = target.instructions.toArray()
                 var injectionCount = 0
+                var matchedOrdinal = 0
                 for (insn in insns) {
                     if (insn is InsnNode && insn.opcode in RETURN_OPS) {
+                        val currentOrdinal = matchedOrdinal++
+                        if (annotation.ordinal >= 0 && annotation.ordinal != currentOrdinal) continue
                         // 为每个 RETURN 创建新的指令列表副本
                         insertInlineCodeBefore(target, insn, inlineCode.deepCopy())
                         injectionCount++
@@ -1833,15 +1845,7 @@ class TargetClassContext(
                 }
                 injectionCount
             }
-            else -> {
-                // 默认在方法开头插入
-                if (target.instructions.size() == 0) {
-                    addInlineCode(target, inlineCode)
-                } else {
-                    insertInlineCodeBefore(target, target.instructions.first, inlineCode)
-                }
-                1
-            }
+            else -> error("${annotation.target} does not support inline handlers: ${asmMethod.name}")
         }
     }
 

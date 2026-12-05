@@ -1872,6 +1872,27 @@ priority 相同时保持注册顺序。
 使用 `inline = true` 可以将字节码直接插入，而不是方法调用。handler 内部的普通 try/catch 异常表会随内联字节码一起复制；
 异常处理范围只覆盖内联 handler 自身指令，不会把目标方法后续业务代码纳入 handler 的 catch 范围。
 
+内联只支持 `HEAD`、`TAIL` 和 `RETURN`；其他注入点会在转换前报错。内联 `RETURN` 的 `ordinal`
+按字节码返回指令顺序从 0 计数，默认 `-1` 处理所有返回点，超出范围视为零命中。显式指定 `method` 时，
+`require` / `allow` / `Group` 校验筛选后的实际插入数；省略 `method` 时，自动推断会排除零命中候选。
+可用于只在正常返回时清理状态、保留提前返回分支：
+
+```kotlin
+@AsmMixin("example/Target")
+object ClearStateMixin {
+    @JvmField @field:Shadow var lastUsed: Any? = null // 占位字段类型必须与目标字段一致
+
+    @JvmStatic
+    @AsmInject(method = "leave()V", target = InjectionPoint.RETURN, ordinal = 1,
+        inline = true, require = 1, allow = 1)
+    fun clearAfterRestore() { lastUsed = null }
+}
+```
+
+此例假设目标有两个返回点，第二个才完成状态恢复；应先检查目标字节码。`InlineInjectionPointTest`
+通过实际类加载验证分支选择、私有静态 Shadow 字段、返回值保留和零命中约束；同一组 Mixin
+也应用到真实 Kotlin 编译的目标。Kotlin 标记与 JVM 签名规则见 [注解用途索引](ANNOTATION_USAGE.md#kotlin-写法与目标签名)。
+
 ### Transformer API
 
 需要自定义基于 `ClassNode` 的转换逻辑时，可实现 `Transformer` 接口。接口方法、上下文参数与线程安全边界见上文 [Transformer](#transformer)。
