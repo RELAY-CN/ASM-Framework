@@ -710,6 +710,7 @@ class InvokeInjector(
                 callSite = true,
                 callArgumentTypes = callParamTypes,
                 callArgumentSlots = savedParamIndexes.toIntArray(),
+                targetClassNode = asmInfo.targetClassNode,
             ),
         )
     }

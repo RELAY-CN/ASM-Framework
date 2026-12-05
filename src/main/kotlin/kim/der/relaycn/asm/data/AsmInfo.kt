@@ -5,6 +5,7 @@
 package kim.der.relaycn.asm.data
 
 import kim.der.relaycn.asm.func.Find
+import org.objectweb.asm.tree.ClassNode
 
 /**
  * ASM 注册信息。
@@ -64,4 +65,7 @@ data class AsmInfo(
 
     /** 扫描时捕获的 ASM classfile，供转换复用并保持反射类与字节码来源一致。 */
     internal var asmClassBytes: ByteArray? = null
+
+    /** 仅由转换上下文的私有副本持有；禁止写入注册表缓存，避免并发转换串用可变节点。 */
+    internal var targetClassNode: ClassNode? = null
 }

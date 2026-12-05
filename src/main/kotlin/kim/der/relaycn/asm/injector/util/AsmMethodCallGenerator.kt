@@ -184,7 +184,7 @@ object AsmMethodCallGenerator {
             skipCallbackInfo = needsCallbackInfo,
             targetClassName = targetClassInternalName,
             localCaptureContext = localCaptureContext,
-            bindings = bindings,
+            bindings = bindings.copy(targetClassNode = asmInfo.targetClassNode),
         )
 
         // 调用方法

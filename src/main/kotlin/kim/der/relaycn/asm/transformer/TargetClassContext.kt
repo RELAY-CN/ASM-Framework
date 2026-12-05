@@ -455,6 +455,27 @@ class TargetClassContext(
                 fieldName
             }
 
+        val removeFieldNames = mutableSetOf<String>()
+        methods.forEach { method ->
+            method.getAnnotation(RemoveField::class.java)?.let { annotation ->
+                removeFieldNames += annotation.field.ifEmpty { inferFieldNameFromRemoveFieldMethod(method.name) }
+            }
+        }
+        fields.forEach { field ->
+            field.getAnnotation(RemoveField::class.java)?.let { annotation ->
+                removeFieldNames += annotation.field.ifEmpty { field.name }
+            }
+        }
+        val boundFieldNames = methods.flatMap { method ->
+            method.parameterAnnotations.flatMap { it.filterIsInstance<FieldValue>() }.map { it.value }
+        }.toSet()
+        // RETURN/TAIL 早于方法级 RemoveField；即使没有 AsmDelete，也不能先绑定再留下悬空读取。
+        removeFieldNames.firstOrNull(boundFieldNames::contains)?.let { target ->
+            throw IllegalStateException(
+                "@RemoveField target field $target cannot also be referenced by @FieldValue in ${asmInfo.asmClass.name}",
+            )
+        }
+
         if (methodSignatures.isEmpty() && fieldNames.isEmpty()) {
             return AsmDeletePlan(emptyList(), emptyList())
         }
@@ -492,17 +513,6 @@ class TargetClassContext(
             )
         }
 
-        val removeFieldNames = mutableSetOf<String>()
-        methods.forEach { method ->
-            method.getAnnotation(RemoveField::class.java)?.let { annotation ->
-                removeFieldNames += annotation.field.ifEmpty { inferFieldNameFromRemoveFieldMethod(method.name) }
-            }
-        }
-        fields.forEach { field ->
-            field.getAnnotation(RemoveField::class.java)?.let { annotation ->
-                removeFieldNames += annotation.field.ifEmpty { field.name }
-            }
-        }
         fieldNames.firstOrNull(removeFieldNames::contains)?.let { duplicate ->
             throw IllegalStateException(
                 "@AsmDelete target field $duplicate is also targeted by @RemoveField in ${asmInfo.asmClass.name}",
@@ -553,6 +563,7 @@ class TargetClassContext(
                 generatedFieldReferences.putIfAbsent(targetFieldName, "@Accessor")
             }
         }
+        boundFieldNames.forEach { generatedFieldReferences.putIfAbsent(it, "@FieldValue") }
         fields.forEach { field ->
             field.getAnnotation(Shadow::class.java)?.let { annotation ->
                 val targetFieldName = MixinMemberNames.shadowTargetName(annotation.method, field.name)
@@ -1704,6 +1715,7 @@ class TargetClassContext(
         annotation: AsmInject,
         copyMethodNames: Map<String, String>,
     ): Boolean {
+        ParameterMapper.validateFieldBindings(method, classNode)
         val (targetMethod, methodSignature) = resolveAsmInjectTargetMethod(method, annotation, copyMethodNames)
 
         // 如果设置了 inline=true，则内联 ASM 方法的字节码
@@ -1712,7 +1724,7 @@ class TargetClassContext(
                 injectInlineCode(targetMethod, method, annotation, copyMethodNames)
             } else {
                 // 否则使用普通的注入器在指定位置注入代码
-                val injector = AsmInjectorFactory.createInjector(annotation.target, method, asmInfo)
+                val injector = AsmInjectorFactory.createInjector(annotation.target, method, injectionInfo())
                 injector.injectCount(targetMethod)
             }
 
@@ -1767,12 +1779,19 @@ class TargetClassContext(
             val count = if (annotation.inline) {
                 injectInlineCode(clone, method, annotation, copyMethodNames)
             } else {
-                val injector = AsmInjectorFactory.createInjector(annotation.target, method, asmInfo)
+                val injector = AsmInjectorFactory.createInjector(annotation.target, method, injectionInfo())
                 injector.injectCount(clone)
             }
             ParameterBindingValidator.validate(clone, classNode, method.declaringClass.classLoader)
             count > 0
         }
+
+    /** 真实注入和候选试注入共享元数据来源，不把本次的可变 ClassNode 放回注册表缓存。 */
+    private fun injectionInfo(): AsmInfo = asmInfo.copy().also {
+        it.targetClassName = classNode.name
+        it.asmClassBytes = asmInfo.asmClassBytes
+        it.targetClassNode = classNode
+    }
 
     /**
      * 内联 ASM 方法的字节码到目标方法

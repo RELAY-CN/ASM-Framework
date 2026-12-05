@@ -37,6 +37,7 @@ package kim.der.relaycn.asm.api.annotation
  *   其后的未标注参数继续依次匹配目标方法参数。具体示例见 [Local]。
  * - 非内联调用可用 [Argument]、[This]、[AllArguments] 显式读取目标方法参数或实例；它们不消耗未标注参数位置。
  *   [Origin] 将外围目标方法签名作为字符串传入，适合多目标共用日志，亦不消耗未标注参数位置。
+ *   [FieldValue] 读取目标类自身声明的字段当前值，适合迁移仅用于观察字段的 Shadow + inline handler。
  *   INVOKE BEFORE/AFTER 中显式绑定读取外围方法参数，未标注参数继续先匹配调用参数，再匹配目标方法参数。
  *   INVOKE REPLACE、inline 与专用 Modify/Redirect/Wrap handler 不支持这些绑定。
  * - HEAD、TAIL、RETURN 与普通指令点注入可在 [CallbackInfo] 后按顺序接收目标方法参数前缀。

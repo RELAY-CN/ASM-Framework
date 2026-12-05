@@ -23,6 +23,9 @@ object AsmInjectorFactory {
     /**
      * 创建普通注入器。
      *
+     * 直接调用此底层工厂只有方法节点上下文；需要目标字段元数据的
+     * [kim.der.relaycn.asm.api.annotation.FieldValue] 应通过 [kim.der.relaycn.asm.transformer.AsmProcessor] 转换。
+     *
      * @param injectionPoint 注入点类型
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息

@@ -25,6 +25,7 @@ package kim.der.relaycn.asm.api.annotation
  * - 当 [field] 为空且注解标在字段上时，使用 ASM 字段名作为目标字段名。
  * - 当 [field] 为空且注解标在函数上时，会从 `removeXxx`、`getXxx`、`setXxx`、`isXxx` 方法名推断目标字段名。
  * - 目标字段不存在时转换会失败，避免静默遗漏预期的字节码修改。
+ * - 同一 Mixin 的 [FieldValue] 绑定引用待删字段时预检失败，避免 RETURN/TAIL 注入后留下悬空读取。
  *
  * @param field 目标字段名；为空时按被标注成员名称推断
  * @param remap 是否启用重映射（当前实现未启用，字段仅作为元数据保留）

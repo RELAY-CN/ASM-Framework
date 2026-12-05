@@ -274,6 +274,7 @@ class AnnotationContractTest {
                 annotationContract(AllArguments::class.java, parameterTarget),
                 annotationContract(Thrown::class.java, parameterTarget),
                 annotationContract(Origin::class.java, parameterTarget),
+                annotationContract(FieldValue::class.java, parameterTarget),
                 annotationContract(AsmMixin::class.java, classTarget),
                 annotationContract(Group::class.java, functionTarget),
                 annotationContract(AddInterface::class.java, classTarget),
