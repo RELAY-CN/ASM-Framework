@@ -340,7 +340,7 @@ class FrameworkReliabilityTest {
         val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val dependencySections = mapOf(
-            "getting-started.md" to requiredSection(overview, "### 1. 添加依赖", "### 2. 写第一个 Mixin"),
+            "getting-started.md" to requiredSection(overview, "### 1. 添加依赖", "### 2. 准备目标类与 Mixin"),
             "GUIDE.md" to requiredSection(guide, "### 添加依赖", "### 使用 ASM 注解"),
         )
 
@@ -381,7 +381,8 @@ class FrameworkReliabilityTest {
         assertThat(overview)
             .`as`("Then: 入门文档应提供可复制的快速开始，并指向 LICENSE")
             .contains("## 快速开始")
-            .contains("参数顺序：CallbackInfo → 目标 this（可选）→ 原方法参数前缀")
+            .contains("fun onRun(ci: CallbackInfo, input: String)")
+            .contains("参数顺序与排错说明见 [GUIDE.md](GUIDE.md)")
             .contains("[LICENSE](../LICENSE)")
         assertThat(guide)
             .`as`("Then: GUIDE 应有独立的 Handler 参数顺序章节，并修正 this FAQ")
@@ -2355,8 +2356,8 @@ class FrameworkReliabilityTest {
         }
 
         @Test
-        @DisplayName("@AsmInject RETURN 捕获未声明名称或槽位时应快速失败")
-        fun asmInjectReturnLocalWithoutDiscriminatorInTestClassFailsFast() {
+        @DisplayName("@AsmInject RETURN 按类型捕获存在多个同类型变量时应快速失败")
+        fun asmInjectReturnLocalWithoutDiscriminatorRejectsAmbiguousType() {
             // Given
             AsmRegistry.register(TestReturnLocalWithoutDiscriminatorMixin::class.java)
 
@@ -2364,7 +2365,9 @@ class FrameworkReliabilityTest {
             assertThatThrownBy {
                 transformAndLoadTestFixture()
             }.hasRootCauseMessage(
-                "@Local parameter #1 in handler inject must declare name/value or index",
+                "@Local type=Ljava/lang/String; matches multiple visible local variables for " +
+                    "Test.localNameDiscriminatorTest(Ljava/lang/String;)Ljava/lang/String;: " +
+                    "input:Ljava/lang/String;@1, first:Ljava/lang/String;@2, second:Ljava/lang/String;@3",
             )
         }
 
@@ -2847,9 +2850,9 @@ class FrameworkReliabilityTest {
             .contains(
                 "显式捕获普通 `@AsmInject` handler 参数对应的目标方法局部变量",
                 "`TAIL` / `RETURN` 与普通指令点注入",
-                "`name` / `value` 与 `index` 至少声明一个",
-                "当同时声明名称与槽位时",
-                "两者必须匹配同一个可见局部变量",
+                "不声明名称或槽位时，按 handler 参数的精确 JVM 类型捕获唯一可见变量",
+                "同时声明名称与槽位时，两者必须匹配同一个可见变量",
+                "**所有模式均需要目标 class 保留 LocalVariableTable**",
             )
         assertThat(asmInjectKDoc)
             .`as`("Then: AsmInject KDoc 应把 @Local 纳入 handler 参数契约")

@@ -11,6 +11,12 @@
 - **B**：[ExplicitBindingTest](../src/test/kotlin/kim/der/relaycn/asm/ExplicitBindingTest.kt)，覆盖无调试信息取参、Java handler、宽类型、全类型装箱、调用点混排、槽位复用及 STORE 前后读取。
 - **E**：[ExceptionExitTest](../src/test/kotlin/kim/der/relaycn/asm/ExceptionExitTest.kt)，验证真实异常传播、catch/finally 顺序、隐式异常、入口快照、多回调失败及后置 inline/string 匹配组合。
 - **I**：[ExplicitBindingInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/ExplicitBindingInferenceTest.kt)，验证省略 method 时的重载筛选、真实槽位兼容性及配置错误保留。
+- **L**：[LocalInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/LocalInferenceTest.kt)，验证 Java/Kotlin 精确类型捕获、同类型序号、作用域、宽槽位、重载筛选和非法选择器。
+- **O**：[OriginBindingTest](../src/test/kotlin/kim/der/relaycn/asm/OriginBindingTest.kt)，验证 Java/Kotlin handler、多目标类、重载签名、调用前后、异常出口及无 LVT 的常量绑定。
+
+L / O 的测试驱动使用 [TestReflection](../src/test/kotlin/kim/der/relaycn/asm/support/TestReflection.kt)
+跨 ClassLoader 调用转换产物。调用处显式写出完整 JVM 方法签名，异常消息保留被调用方法，
+`InvocationTargetException.cause` 保留原异常对象；该工具不参与生产转换，也不替代 handler 的直接调用。
 
 绑定边界回归：`B.permitsCastingAndRestoringTheOriginalReceiver` 验证 receiver 类型转换不改变身份；
 `B.rejectsInterfaceParameterSlotsReusedForUnrelatedReferences` 拒绝接口及接口数组槽的非法复用；
@@ -65,11 +71,12 @@ KDoc 位于 [injection 目录](../src/main/kotlin/kim/der/relaycn/asm/api/annota
 | `Redirect` | `D.callAnnotationsHaveDifferentSideEffects` | 替换原操作及其副作用；不提供 Operation 句柄 |
 | `At` | `R.modifyArgAtInvokeArgsLdcFiltersDirectStringCallArgument`；`R.fieldInjectByMovesHandlerForwardFromMatchedFieldRead`；`D.unsupportedAtOffsetsFailDuringTransform` | 筛选候选操作；by 只在支持的普通指令点注入中移动，其他实际定位路径拒绝非零偏移 |
 | `Slice` | `D.constantSlicePreservesOutsideValuesAndBoundaryCalls` | 限定候选搜索区间，区间外相同常量与边界调用保持原样 |
-| `Local` | `D.localAnnotationsDifferInSlotWriteback`；`R.asmInjectReturnCanCaptureLocalByNameInTestClassWithoutModifyingReturn` | 只读捕获当前作用域槽位，不写回，可与目标参数混排 |
+| `Local` | `D.localAnnotationsDifferInSlotWriteback`；`L.capturesUniqueWideTypeWithoutConsumingTheParameterPrefix`；`L.countsArgumentsAndLocalsInSlotOrder` | 只读捕获；可按唯一精确类型或同类型序号选择，依赖 LVT，形参参与排序 |
 | `Argument` | `B.selectsAndRepeatsWideArgumentsWithoutConsumingThePrefix` | 按形参序号跳参、重排和重复读取，不依赖 LVT |
 | `This` | `B.bindsReceiverAtAnExplicitPositionWithoutGuessingTheFirstArgument` | 显式读取目标实例，不消耗形参位置，静态目标拒绝 |
 | `AllArguments` | `B.supportsJavaHandlersAllPrimitiveTypesNullArraysAndEmptyArguments` | 基础类型装箱，保留 null/数组引用，数组元素改动不写回形参 |
 | `Thrown` | `E.observesExplicitCalledAndFinallyExceptionsAfterOriginalCleanup` | EXCEPTION_EXIT 观察逸出异常，原 finally 先执行，继续抛出同一个异常 |
+| `Origin` | `O.bindsTheEnclosingMethodAtHeadReturnAndBeforeAfterInvocations`；`O.preservesTheEscapingExceptionAndDistinguishesOverloadDescriptors` | 转换时写入外围目标方法签名；不依赖 LVT，不抢占参数位置或改变异常对象 |
 
 ## Mixin 内部直接访问规则
 

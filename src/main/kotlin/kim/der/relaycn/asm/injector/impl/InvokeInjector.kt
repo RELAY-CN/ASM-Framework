@@ -702,8 +702,10 @@ class InvokeInjector(
         savedParamIndexes: List<Int>,
         skipCallbackInfo: Boolean,
     ) {
+        // 直接使用公开工厂时没有注册表快照，只能从唯一精确目标确定外围 owner。
+        val targetClassName = asmInfo.targetClassName ?: asmInfo.targets.singleOrNull()
         ParameterMapper.loadParameters(
-            il, targetMethod, asmMethod, skipCallbackInfo, asmInfo.targetClassName, null,
+            il, targetMethod, asmMethod, skipCallbackInfo, targetClassName, null,
             ParameterMapper.BindingContext(
                 callSite = true,
                 callArgumentTypes = callParamTypes,

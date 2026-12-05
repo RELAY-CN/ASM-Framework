@@ -10,6 +10,7 @@ import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Local
+import kim.der.relaycn.asm.api.annotation.Origin
 import kim.der.relaycn.asm.api.annotation.This
 import kim.der.relaycn.asm.api.annotation.Thrown
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
@@ -29,7 +30,7 @@ import java.lang.reflect.Method
  * 参数映射工具。
  *
  * 用于在生成 ASM 方法调用指令时，把目标方法的局部变量槽位映射到 ASM 方法参数。
- * 未标注参数按声明顺序匹配；[Argument]、[This]、[AllArguments]、[Thrown] 显式选择来源，
+ * 未标注参数按声明顺序匹配；[Argument]、[This]、[AllArguments]、[Thrown]、[Origin] 显式选择来源，
  * 不消耗顺序游标。调用点参数与目标参数分别计数，异常出口从注入器保存的槽位读取。
  * 普通注入的推荐顺序是：可选 [CallbackInfo] → 可选目标 `this` → 目标方法参数前缀 → 可选 [Local]。
  * 若把 [CallbackInfo] 放在末尾，框架不会自动纠正，后续参数映射会失败。
@@ -207,6 +208,10 @@ object ParameterMapper {
                         val slot = checkNotNull(bindings.throwableSlot) { "@Thrown requires EXCEPTION_EXIT" }
                         il.add(VarInsnNode(Opcodes.ALOAD, slot))
                     }
+                    is Origin -> {
+                        val owner = checkNotNull(targetClassName) { "@Origin requires a target class name" }
+                        il.add(LdcInsnNode("${owner.replace('/', '.')}.${targetMethod.name}${targetMethod.desc}"))
+                    }
                 }
                 asmParamIndex++
                 continue
@@ -289,22 +294,25 @@ object ParameterMapper {
                     "@Local parameter #$asmParamIndex in handler ${asmMethod.name} requires a local capture anchor",
                 )
         val requestedName = local.name.ifBlank { local.value }
-        if (requestedName.isBlank() && local.index < 0) {
-            throw IllegalStateException(
-                "@Local parameter #$asmParamIndex in handler ${asmMethod.name} must declare name/value or index",
-            )
-        }
-
+        val inferType = requestedName.isBlank() && local.index < 0
+        val descriptor = Type.getDescriptor(asmParamType)
+        val label = if (inferType) "${localLabel(local)} type=$descriptor" else localLabel(local)
         val visibleLocals = visibleLocals(targetMethod, context.anchor)
-        val matchedLocals =
+        val matchedLocals = if (inferType) {
+            // 类型推断不做向上转型；序号按唯一槽位排序，避免 LVT 记录顺序和宽类型第二槽影响选择。
+            visibleLocals.filter {
+                it.desc == descriptor && (it.index != 0 || targetMethod.access and Opcodes.ACC_STATIC != 0)
+            }.sortedBy { it.index }.distinctBy { it.index }
+        } else {
             visibleLocals.filter { variable ->
                 (requestedName.isBlank() || variable.name == requestedName) &&
                     (local.index < 0 || variable.index == local.index)
             }
+        }
 
         if (matchedLocals.isEmpty()) {
-            throw IllegalStateException(
-                "${localLabel(local)} cannot find visible local variable for " +
+            throw ParameterBindingException(
+                "$label cannot find visible local variable for " +
                     "${context.targetClassName}.${targetMethod.name}${targetMethod.desc}",
             )
         }
@@ -314,21 +322,22 @@ object ParameterMapper {
         }
         if (compatibleLocals.isEmpty()) {
             val actualTypes = matchedLocals.joinToString { "${it.name}:${it.desc}@${it.index}" }
-            throw IllegalStateException(
-                "${localLabel(local)} cannot assign visible local variable for " +
+            throw ParameterBindingException(
+                "$label cannot assign visible local variable for " +
                     "${context.targetClassName}.${targetMethod.name}${targetMethod.desc} " +
                     "to handler parameter #$asmParamIndex ${Type.getType(asmParamType)}; candidates: $actualTypes",
             )
         }
-        if (compatibleLocals.size > 1) {
+        if (local.ordinal >= compatibleLocals.size || local.ordinal < 0 && compatibleLocals.size > 1) {
             val candidates = compatibleLocals.joinToString { "${it.name}:${it.desc}@${it.index}" }
-            throw IllegalStateException(
-                "${localLabel(local)} matches multiple visible local variables for " +
+            val reason = if (local.ordinal >= 0) "ordinal is out of range" else "matches multiple visible local variables"
+            throw ParameterBindingException(
+                "$label $reason for " +
                     "${context.targetClassName}.${targetMethod.name}${targetMethod.desc}: $candidates",
             )
         }
 
-        val capturedLocal = compatibleLocals.single()
+        val capturedLocal = if (local.ordinal >= 0) compatibleLocals[local.ordinal] else compatibleLocals.single()
         loadParameter(il, Type.getType(capturedLocal.desc), capturedLocal.index)
     }
 
@@ -375,19 +384,19 @@ object ParameterMapper {
      * 仅识别本框架的显式绑定，不干扰 Nullable 等第三方参数注解。
      *
      * @param annotation handler 参数上的运行时注解
-     * @return 是否为 Argument、This、AllArguments 或 Thrown
+     * @return 是否为 Argument、This、AllArguments、Thrown 或 Origin
      * @author Codex
      * @date 2026-12-03
      */
     internal fun isBinding(annotation: Annotation): Boolean =
-        annotation is Argument || annotation is This || annotation is AllArguments || annotation is Thrown
+        annotation is Argument || annotation is This || annotation is AllArguments || annotation is Thrown || annotation is Origin
 
     /**
      * 解析并校验与目标候选无关的绑定声明，零命中与自动推断也必须先执行此检查。
      *
      * @param method handler 反射方法
      * @return 按 handler 参数顺序排列的绑定；未声明绑定的位置为 null
-     * @throws IllegalStateException 绑定冲突、负参数序号、错误聚合类型或非法 Thrown 声明
+     * @throws IllegalStateException 绑定冲突、非法序号或选择器组合、错误参数类型或非法 Thrown 声明
      * @author Codex
      * @date 2026-12-04
      */
@@ -400,6 +409,15 @@ object ParameterMapper {
                 is Argument -> check(binding.index >= 0) { "@Argument(index=${binding.index}) must be non-negative" }
                 is AllArguments -> check(method.parameterTypes[index] == Array<Any>::class.java) {
                     "@AllArguments requires Object[] / Array<Any?>"
+                }
+                is Origin -> check(method.parameterTypes[index] == String::class.java) {
+                    "@Origin requires java.lang.String"
+                }
+                is Local -> {
+                    check(binding.ordinal >= -1) { "@Local(ordinal=${binding.ordinal}) must be -1 or non-negative" }
+                    check(binding.ordinal < 0 || binding.name.isBlank() && binding.value.isBlank() && binding.index < 0) {
+                        "@Local ordinal cannot be combined with name/value or index"
+                    }
                 }
                 is Thrown -> {
                     check(method.getAnnotation(AsmInject::class.java)?.target == InjectionPoint.EXCEPTION_EXIT) {
@@ -439,7 +457,9 @@ object ParameterMapper {
         return when {
             requestedName.isNotBlank() && local.index >= 0 -> "@Local(name=$requestedName,index=${local.index})"
             requestedName.isNotBlank() -> "@Local(name=$requestedName)"
-            else -> "@Local(index=${local.index})"
+            local.index >= 0 -> "@Local(index=${local.index})"
+            local.ordinal >= 0 -> "@Local(ordinal=${local.ordinal})"
+            else -> "@Local"
         }
     }
 

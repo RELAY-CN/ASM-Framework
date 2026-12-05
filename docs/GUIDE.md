@@ -1732,6 +1732,34 @@ private fun wrongOrder(
 
 更多真实示例见 `src/test/kotlin/kim/der/relaycn/asm/mixin/ThisAccessMixin.kt`。
 
+### 减少变量名和签名硬编码
+
+在支持局部捕获的 RETURN / TAIL / 普通指令点，`@Local` 可按唯一精确 JVM 类型捕获；
+`@Origin` 可直接取得外围目标方法签名。两者都不占用未标注参数的位置，当前开发版可这样写：
+
+```kotlin
+@AsmMixin("example/Calculator")
+object CalculatorTrace {
+    @JvmStatic
+    @AsmInject(method = "calculate(I)Ljava/lang/String;", target = InjectionPoint.RETURN, require = 1)
+    fun finished(@Origin signature: String, @Local number: Long, input: Int) {
+        println("$signature input=$input number=$number")
+    }
+}
+```
+
+这里假设 `calculate(int)` 返回前只有一个仍在作用域中的 `long` 变量。`@Local` 依赖目标的
+LocalVariableTable；`@Origin` 不依赖调试信息，返回如 `example.Calculator.calculate(I)Ljava/lang/String;`。
+Java 参数分别写成 `@Origin String signature`、`@Local long number`；Kotlin 无需其他专用标记。
+
+多个同类型变量用 `@Local(ordinal = N)` 选择，按槽位升序从 0 计数，包含目标形参、排除实例槽位 0。
+例如 String 参数 `input` 和 String 局部变量 `first`、`second` 依次占槽位 1、2、3，
+`@Local(ordinal = 2)` 取得 `second`。它不能与名称或 index 混用，也不影响 `@AsmInject.ordinal`。
+Kotlin `Long` 和 `Long?` 的 JVM 类型不同，自动捕获需要精确类型；引用父类型接收仍可用显式 name/index。
+完整边界见 [Local API](API.md#local) 和 [Origin API](API.md#origin)，可运行示例见
+[LocalInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/LocalInferenceTest.kt) 与
+[OriginBindingTest](../src/test/kotlin/kim/der/relaycn/asm/OriginBindingTest.kt)。
+
 ## 最佳实践
 
 ### 1. 组织 Mixin 类
