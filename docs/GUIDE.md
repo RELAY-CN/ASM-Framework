@@ -142,6 +142,7 @@ java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 - **@RemoveInterface** - 从目标类移除接口声明；接口名会去除首尾空白，空白接口名会在转换阶段失败
 - **@AsmInject** - 在指定位置注入代码
 - **@Argument / @This / @AllArguments** - 显式读取目标方法的指定形参、receiver 或全部形参
+- **@FieldValue** - 在普通 handler 中读取当前目标类的字段值，包括 private 字段
 - **@Thrown** - 在 `EXCEPTION_EXIT` 读取真正逸出方法的异常
 - **@Overwrite** - 完全覆盖方法
 - **@ModifyArg** - 修改方法参数
@@ -1296,6 +1297,26 @@ object SafeDefaultMixin {
 
 ### 场景 6: 访问私有字段
 
+只在 handler 中观察字段时，当前开发版可直接用 `@FieldValue`，减少 Shadow 占位字段和 inline 配置：
+
+```kotlin
+@AsmMixin("com/example/PrivateClass")
+object AccessLogMixin {
+    @JvmStatic
+    @AsmInject(method = "method()V")
+    fun inject(@FieldValue("privateField") value: String?) {
+        println("Field value: $value")
+    }
+}
+```
+
+Java 对应 `public static void inject(@FieldValue("privateField") String value)`。
+目标 Kotlin 属性需要真实 backing field，按 JVM 字段名绑定；目标字段无需 `@JvmField`，绑定也不会调用 getter。
+`@JvmStatic` 仅用于选择上例 object 的静态 handler；使用普通实例 handler 时可以省略。
+完整约束见 [FieldValue API](API.md#fieldvalue)。
+
+下面的旧写法继续支持，适合需要直接读写字段、调用 Shadow 方法或向目标暴露 Accessor 的场景：
+
 ```kotlin
 @AsmMixin("com/example/PrivateClass")
 class AccessMixin {
@@ -1318,6 +1339,12 @@ class AccessMixin {
 ```
 
 本例用 `@JvmField` 产生直接字段指令，并把 handler 内联到目标方法中，字段访问才能映射到目标实例。普通非内联 handler 仍在 Mixin 上执行，读取的是占位状态；`@Accessor` 生成的 getter 也应从转换后的目标实例调用。
+
+迁移仅观察字段的 handler 时，把直接字段读取替换为 `@FieldValue("privateField")` 参数，并移除该 handler 的
+`inline = true`；只有不存在其他使用者时才删除 Shadow 占位字段。已经供外部调用的 Accessor 继续保留。
+两种写法的观察结果由 `FieldValueBindingTest.preservesTheObservationWhenMigratingFromShadowAndInline` 对照验证。
+`@FieldValue` 不写回字段、不搜索继承字段；需要这些能力时保留旧写法。
+迁移为非 inline 后，目标运行时必须能加载 handler 类及其依赖；原来完全离线内联的部署需要一并提供它们。
 
 `@Shadow()` 默认按声明名匹配目标字段或方法；如果 ASM 侧需要使用别名，可直接写目标名，例如
 `@JvmField @Shadow("actualSecret") var secretAlias: String? = null`。兼容 Mixin 风格的 `shadow_` 前缀：

@@ -13,8 +13,9 @@
 - **I**：[ExplicitBindingInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/ExplicitBindingInferenceTest.kt)，验证省略 method 时的重载筛选、真实槽位兼容性及配置错误保留。
 - **L**：[LocalInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/LocalInferenceTest.kt)，验证 Java/Kotlin 精确类型捕获、同类型序号、作用域、宽槽位、重载筛选和非法选择器。
 - **O**：[OriginBindingTest](../src/test/kotlin/kim/der/relaycn/asm/OriginBindingTest.kt)，验证 Java/Kotlin handler、多目标类、重载签名、调用前后、异常出口及无 LVT 的常量绑定。
+- **F**：[FieldValueBindingTest](../src/test/kotlin/kim/der/relaycn/asm/FieldValueBindingTest.kt)，验证 Java/Kotlin 私有字段、静态与宽类型字段、无 LVT、异常出口 receiver 快照和 Shadow+inline 迁移等价性。
 
-L / O 的测试驱动使用 [TestReflection](../src/test/kotlin/kim/der/relaycn/asm/support/TestReflection.kt)
+L / O / F 和 [HeadCancellationTest](../src/test/kotlin/kim/der/relaycn/asm/HeadCancellationTest.kt) 的测试驱动使用 [TestReflection](../src/test/kotlin/kim/der/relaycn/asm/support/TestReflection.kt)
 跨 ClassLoader 调用转换产物。调用处显式写出完整 JVM 方法签名，异常消息保留被调用方法，
 `InvocationTargetException.cause` 保留原异常对象；该工具不参与生产转换，也不替代 handler 的直接调用。
 
@@ -77,6 +78,7 @@ KDoc 位于 [injection 目录](../src/main/kotlin/kim/der/relaycn/asm/api/annota
 | `AllArguments` | `B.supportsJavaHandlersAllPrimitiveTypesNullArraysAndEmptyArguments` | 基础类型装箱，保留 null/数组引用，数组元素改动不写回形参 |
 | `Thrown` | `E.observesExplicitCalledAndFinallyExceptionsAfterOriginalCleanup` | EXCEPTION_EXIT 观察逸出异常，原 finally 先执行，继续抛出同一个异常 |
 | `Origin` | `O.bindsTheEnclosingMethodAtHeadReturnAndBeforeAfterInvocations`；`O.preservesTheEscapingExceptionAndDistinguishesOverloadDescriptors` | 转换时写入外围目标方法签名；不依赖 LVT，不抢占参数位置或改变异常对象 |
+| `FieldValue` | `F.readsPrivateCurrentValuesAtHeadReturnAndBothCallSitesWithoutDebugInfo`；`F.preservesTheObservationWhenMigratingFromShadowAndInline` | 直接读取目标自身字段当前值，private 无需反射；不写回、不搜索继承字段，旧 Shadow/Accessor 写法继续支持 |
 
 ## Mixin 内部直接访问规则
 

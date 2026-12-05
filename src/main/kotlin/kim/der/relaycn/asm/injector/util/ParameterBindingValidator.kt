@@ -46,7 +46,7 @@ internal object ParameterBindingValidator {
     }
 
     /**
-     * 使用当前类的继承信息验证字节码；@This 还必须保持入口 receiver 的身份。
+     * 使用当前类的继承信息验证字节码；@This 和实例 @FieldValue 必须保持入口 receiver 的身份。
      *
      * 根据当前指令重算 maxs，兼容前置 Mixin 尚未写回的临时槽和栈增长。
      *
@@ -89,7 +89,7 @@ internal object ParameterBindingValidator {
             }
             if (load.receiver && !isOriginalReceiver(sources?.get(index), load.`var`, receiverOrigin)) {
                 throw ParameterBindingException(
-                    "@This parameter slot no longer holds the original receiver in ${method.name}${method.desc}",
+                    "@This/@FieldValue parameter slot no longer holds the original receiver in ${method.name}${method.desc}",
                 )
             }
         }

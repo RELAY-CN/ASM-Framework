@@ -434,7 +434,7 @@ handler 首参可以是 `CallbackInfo`，非 `void` 目标方法也可以使用 
 指令点注入，可在回调参数后按顺序接收目标方法参数前缀；需要访问目标实例时，把兼容目标类类型放在 `CallbackInfo` 之后、原方法参数之前。
 `INVOKE` 的 `Shift.BEFORE` / `Shift.AFTER` 注入和 `INVOKE_ASSIGN` 注入会先接收匹配调用的方法参数前缀，再继续接收目标方法参数前缀；
 引用或数组调用参数、目标方法参数可用原值类型的父类、接口、`Any` 或 `Object` 接收，基础类型仍需精确匹配。
-非内联 handler 还可用 [`@Argument`、`@This`、`@AllArguments`、`@Origin`](#显式参数绑定) 任意排列目标方法的参数绑定；
+非内联 handler 还可用 [`@Argument`、`@This`、`@AllArguments`、`@Origin`、`@FieldValue`](#显式参数绑定) 任意排列目标方法的参数绑定；
 这些参数不消耗未标注参数的顺序位置。调用点的 `@Argument` 始终选择外围目标方法形参。
 实例调用 receiver 会被框架保存和恢复，但不会作为普通 handler 参数传入；`invokedynamic` 调用没有 receiver，handler 参数来自动态调用点描述符。
 `@AsmInject(TAIL/RETURN)` handler 参数可显式标记 `@Local(name = "localName")`，用于只读观察局部变量。
@@ -1289,7 +1289,7 @@ private val aliasField: String? = null
 不适用于 INVOKE REPLACE 或 `Modify*`、`Redirect`、`Wrap*` 等具有独立签名协议的 handler。
 同一个参数只能选择一种绑定，不能同时标记 `@Local` 和其他绑定。
 绑定冲突、非法序号、错误的 `@AllArguments` / `@Origin` 类型及非法 `@Thrown` 声明会在匹配前报错，
-即使命中数约束允许零命中也不会忽略这些错误。
+即使命中数约束允许零命中也不会忽略这些错误。`@FieldValue` 的空白字段名、缺失字段和同名字段歧义也会在匹配前报错。
 
 | 注解 | 读取内容 | 约束 |
 | --- | --- | --- |
@@ -1298,12 +1298,13 @@ private val aliasField: String? = null
 | `@AllArguments` | 全部形参的新 `Object[]` | Kotlin 用 `Array<Any?>`；基本类型装箱，无参时为空数组；修改元素不写回形参 |
 | `@Thrown` | 逸出方法的异常对象 | 仅 EXCEPTION_EXIT；接收类型必须兼容 Throwable |
 | `@Origin` | 外围目标类名、方法名与 JVM 描述符组成的字符串 | 参数必须为 String；转换时写入常量，不依赖 LVT 或运行时反射 |
+| `@FieldValue("name")` | 外围目标类自身声明的字段当前值 | 支持 private 和 static；无继承搜索、自动装箱或字段写回 |
 
 显式绑定不消耗未标注参数的顺序位置，允许重复读取同一形参。未标注参数继续沿用原来的前缀规则；
 INVOKE 中先取调用参数前缀，再取目标方法参数前缀。出现 `@This` 后不再另外猜测隐式 receiver。
-普通注入读取注入位置的当前参数值，EXCEPTION_EXIT 读取方法入口快照。
+普通注入读取注入位置的当前参数值，EXCEPTION_EXIT 的形参和 receiver 读取方法入口快照；字段绑定始终读取执行 handler 时的当前值。
 同类型重新赋值会读到新值；普通注入位置的参数槽已失效或被复用成不兼容类型时，转换会失败，
-不会写出导致 `VerifyError` 的参数读取。`@This` 还要求读取值保持入口 receiver 的身份。
+不会写出导致 `VerifyError` 的参数读取。`@This` 和实例字段绑定还要求读取值保持入口 receiver 的身份。
 绑定校验使用 handler 的类加载器解析引用类型，因此参与类型校验的类应对它可见；校验不会初始化这些类。
 基础类型精确匹配，引用和数组允许安全的向上转型；不自动将 `@Argument` 的基础类型装箱成 `Any`。
 框架 `CallbackInfo` 仍放首位；首参显式标记 `@Argument` 时，它表示业务形参，即使类型也是 `CallbackInfo`。
@@ -1350,6 +1351,46 @@ object handler，普通实例 handler 沿用现有实例调用规则。INVOKE BE
 设计参考 [Byte Buddy 1.18.8 Advice.Origin](https://github.com/raphw/byte-buddy/blob/b71379ab8a807993174924c5204d9cac17cc47d3/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L13354-L13406)
 及其[转换时生成逻辑](https://github.com/raphw/byte-buddy/blob/b71379ab8a807993174924c5204d9cac17cc47d3/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L3305-L3315)。
 本框架只提供固定格式 String，不提供模板、Method/Class 反射对象或整套 Advice 协议，也不增加 Byte Buddy 依赖。
+
+### @FieldValue
+
+用 `@FieldValue("state")` 把当前目标类声明的字段值传给 handler，适合日志、校验或统计中仅观察字段的场景。
+框架在目标方法内生成 `GETFIELD` / `GETSTATIC`，可以读取 private 字段，不依赖调试信息或运行时反射。
+字段必须在本次转换的目标类中按 JVM 名唯一匹配；不搜索父类，不解析 Bean getter，不改变字段访问级别。
+同一 Mixin 通过 `@AddField` 添加的字段也可读取；同一 Mixin 用 `@AsmDelete` 或 `@RemoveField` 删除绑定字段时转换失败。
+
+```kotlin
+@AsmMixin("example/Service")
+object StateLog {
+    @JvmStatic
+    @AsmInject(method = "run()V")
+    fun before(@FieldValue("state") state: String?) {
+        println("state=$state")
+    }
+}
+```
+
+Java handler 写成 `public static void before(@FieldValue("state") String state)`。
+Kotlin 目标的 `private var state: String?` 无需添加 `@JvmField`；绑定按实际 backing field 名查找，
+不会调用自定义 getter。只有计算 getter、没有 backing field 的属性不适用；委托属性的存储字段并不等于属性值。
+Kotlin `Long` 对应 `J`，`Long?` 对应 `Ljava/lang/Long;`，两者不能混用；引用可空性不改变 JVM 描述符，
+可能为 null 的字段应由可空参数接收。引用和数组允许安全上转型，基本类型必须精确匹配，不做自动装箱。
+
+实例字段来自外围目标方法的原 receiver，不能用于静态目标方法或构造器；静态字段可用于这些位置。
+INVOKE BEFORE/AFTER 和 INVOKE_ASSIGN 读取外围目标实例，与被调用对象无关。
+EXCEPTION_EXIT 使用入口保存的 receiver，读取异常出口时的字段当前值，因此能观察方法内或 finally 中的更新。
+支持范围与[显式参数绑定](#显式参数绑定)一致；不支持 inline、INVOKE REPLACE 和 Modify/Redirect/Wrap handler。
+
+绑定只传值，不提供写回协议。替换 handler 的局部变量不会赋值到字段；修改传入对象或数组的内容仍影响原对象。
+首参标记此注解时也作为业务字段处理，即使其类型是 `CallbackInfo`。
+字段元数据由 `AsmProcessor` 的本次转换上下文提供，不能仅用 `MethodNode` 和底层 `AsmInjectorFactory` 完成此绑定。
+普通 handler 仍是运行时方法调用，转换产物运行时必须能加载 Mixin 类及其依赖。
+
+设计参考 [Byte Buddy 1.18.8 Advice.FieldValue](https://github.com/raphw/byte-buddy/blob/b71379ab8a807993174924c5204d9cac17cc47d3/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L13191-L13262)
+及其[委托 handler 只读约束](https://github.com/raphw/byte-buddy/blob/b71379ab8a807993174924c5204d9cac17cc47d3/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L2714-L2724)。
+这里只采用只读字段参数的思路，不增加 Byte Buddy 依赖，也不宣称支持其写回、动态类型转换或 declaringType 协议。
+迁移示例见 [GUIDE：访问私有字段](GUIDE.md#场景-6-访问私有字段)，可执行用例见
+[FieldValueBindingTest](../src/test/kotlin/kim/der/relaycn/asm/FieldValueBindingTest.kt)。
 
 ### @Local
 

@@ -8,6 +8,7 @@ import kim.der.relaycn.asm.api.annotation.AllArguments
 import kim.der.relaycn.asm.api.annotation.Argument
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
+import kim.der.relaycn.asm.api.annotation.FieldValue
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Local
 import kim.der.relaycn.asm.api.annotation.Origin
@@ -17,6 +18,9 @@ import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
+import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.FieldInsnNode
+import org.objectweb.asm.tree.FieldNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.LdcInsnNode
@@ -30,7 +34,7 @@ import java.lang.reflect.Method
  * 参数映射工具。
  *
  * 用于在生成 ASM 方法调用指令时，把目标方法的局部变量槽位映射到 ASM 方法参数。
- * 未标注参数按声明顺序匹配；[Argument]、[This]、[AllArguments]、[Thrown]、[Origin] 显式选择来源，
+ * 未标注参数按声明顺序匹配；[Argument]、[This]、[AllArguments]、[Thrown]、[Origin]、[FieldValue] 显式选择来源，
  * 不消耗顺序游标。调用点参数与目标参数分别计数，异常出口从注入器保存的槽位读取。
  * 普通注入的推荐顺序是：可选 [CallbackInfo] → 可选目标 `this` → 目标方法参数前缀 → 可选 [Local]。
  * 若把 [CallbackInfo] 放在末尾，框架不会自动纠正，后续参数映射会失败。
@@ -212,6 +216,34 @@ object ParameterMapper {
                         val owner = checkNotNull(targetClassName) { "@Origin requires a target class name" }
                         il.add(LdcInsnNode("${owner.replace('/', '.')}.${targetMethod.name}${targetMethod.desc}"))
                     }
+                    is FieldValue -> {
+                        val owner = checkNotNull(bindings.targetClassNode) {
+                            "@FieldValue requires target class metadata; use AsmProcessor"
+                        }
+                        val field = resolveField(binding, owner)
+                        val type = Type.getType(field.desc)
+                        if (!canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
+                            throw ParameterBindingException(
+                                "@FieldValue(${binding.value}) cannot assign $type to ${Type.getType(asmParamType)}",
+                            )
+                        }
+                        val staticField = field.access and Opcodes.ACC_STATIC != 0
+                        if (!staticField) {
+                            if (isStatic || targetMethod.name == "<init>") {
+                                throw ParameterBindingException(
+                                    "@FieldValue(${binding.value}) requires an initialized instance method: " +
+                                        "${targetMethod.name}${targetMethod.desc}",
+                                )
+                            }
+                            // 调用点用外围 this，异常出口用入口保存的 receiver；读取的是此刻的字段值。
+                            il.add(ParameterBindingValidator.Load(
+                                Type.getObjectType(owner.name), bindings.receiverSlot, receiver = true,
+                            ))
+                        }
+                        il.add(FieldInsnNode(
+                            if (staticField) Opcodes.GETSTATIC else Opcodes.GETFIELD, owner.name, field.name, field.desc,
+                        ))
+                    }
                 }
                 asmParamIndex++
                 continue
@@ -384,12 +416,13 @@ object ParameterMapper {
      * 仅识别本框架的显式绑定，不干扰 Nullable 等第三方参数注解。
      *
      * @param annotation handler 参数上的运行时注解
-     * @return 是否为 Argument、This、AllArguments、Thrown 或 Origin
+     * @return 是否为 Argument、This、AllArguments、Thrown、Origin 或 FieldValue
      * @author Codex
      * @date 2026-12-03
      */
     internal fun isBinding(annotation: Annotation): Boolean =
-        annotation is Argument || annotation is This || annotation is AllArguments || annotation is Thrown || annotation is Origin
+        annotation is Argument || annotation is This || annotation is AllArguments || annotation is Thrown ||
+            annotation is Origin || annotation is FieldValue
 
     /**
      * 解析并校验与目标候选无关的绑定声明，零命中与自动推断也必须先执行此检查。
@@ -407,6 +440,7 @@ object ParameterMapper {
             val binding = bindings.singleOrNull()
             when (binding) {
                 is Argument -> check(binding.index >= 0) { "@Argument(index=${binding.index}) must be non-negative" }
+                is FieldValue -> check(binding.value.isNotBlank()) { "@FieldValue requires a non-blank field name" }
                 is AllArguments -> check(method.parameterTypes[index] == Array<Any>::class.java) {
                     "@AllArguments requires Object[] / Array<Any?>"
                 }
@@ -431,6 +465,20 @@ object ParameterMapper {
             binding
         }
 
+    /** 字段添加完成后、候选匹配前校验字段名，避免可选零命中或重载推断掩盖配置错误。 */
+    internal fun validateFieldBindings(method: Method, owner: ClassNode) {
+        method.parameterAnnotations.forEach { annotations ->
+            annotations.filterIsInstance<FieldValue>().forEach { resolveField(it, owner) }
+        }
+    }
+
+    private fun resolveField(binding: FieldValue, owner: ClassNode): FieldNode {
+        val fields = owner.fields.filter { it.name == binding.value }
+        check(fields.isNotEmpty()) { "@FieldValue(${binding.value}) cannot find declared field in ${owner.name}" }
+        check(fields.size == 1) { "@FieldValue(${binding.value}) matches multiple fields in ${owner.name}" }
+        return fields.single()
+    }
+
     /**
      * 注入器提供的参数来源；保存槽位避免异常合流读取被复用的形参槽。
      *
@@ -440,6 +488,7 @@ object ParameterMapper {
      * @property callSite 是否按调用点协议映射，不执行隐式 receiver 推断
      * @property callArgumentTypes 调用点形参类型，不包含调用 receiver
      * @property callArgumentSlots 与 callArgumentTypes 一一对应的已保存实参槽位
+     * @property targetClassNode 本次转换中的目标类字段元数据；不通过反射加载目标类
      * @author Codex
      * @date 2026-12-03
      */
@@ -450,6 +499,7 @@ object ParameterMapper {
         val callSite: Boolean = false,
         val callArgumentTypes: Array<Type> = emptyArray(),
         val callArgumentSlots: IntArray = intArrayOf(),
+        val targetClassNode: ClassNode? = null,
     )
 
     private fun localLabel(local: Local): String {

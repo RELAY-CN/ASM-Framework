@@ -17,7 +17,7 @@ package kim.der.relaycn.asm.api.annotation
  * 构造器和类初始化器不能被删除。
  * 成员删除在同一 Mixin 的最终转换阶段执行；位于独立声明的普通就地改写与删除命中同一成员时，
  * 最终以删除为准。[AsmDelete] 与任何其他转换注解标在同一声明时会转换失败。
- * 与 [WrapMethod]、[Accessor]、[Invoker] 或 [Shadow] 绑定到同一成员时会转换失败，
+ * 与 [WrapMethod]、[Accessor]、[Invoker]、[Shadow] 或 [FieldValue] 绑定到同一成员时会转换失败，
  * 避免留下孤立实现、桥接方法或明确的悬空引用。
  * 删除只移除成员声明，不会重写目标类中已有的成员引用，调用方必须确保剩余字节码不再依赖该成员。
  *
