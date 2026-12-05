@@ -5,7 +5,7 @@
 package kim.der.relaycn.asm.api.annotation
 
 /**
- * 显式捕获目标方法当前注入点可见的局部变量。
+ * 只读捕获目标方法当前注入点可见的局部变量。
  *
  * ```kotlin
  * @AsmInject(method = "twice(Ljava/lang/String;)Ljava/lang/String;", target = InjectionPoint.RETURN)
@@ -22,16 +22,27 @@ package kim.der.relaycn.asm.api.annotation
  * 捕获值不会写回目标方法局部变量；需要修改局部变量时应使用
  * [ModifyVariable]、[ModifyExpressionValue]、[Redirect]、[WrapOperation] 或 [WrapWithCondition]。
  *
- * 必须至少设置 [name] / [value] 或 [index] 之一。[name] 与 [value] 语义相同，[name] 优先；
+ * 省略 [name] / [value] 和 [index] 时，按 handler 参数的精确 JVM 类型选择唯一可见变量。
+ * 多个同类型候选必须用 [ordinal] 选择：按槽位升序，从 0 起计数，包含目标形参，排除实例槽位 0；
+ * long/double 各算一个候选，同一槽位重复的 LVT 记录只算一次。不会用 `Any` 自动接收其他引用类型。
+ * [ordinal] 不能与名称或 [index] 同时使用；它选择变量，与 [AsmInject.ordinal] 选择注入点不同。
+ *
+ * 显式选择时，[name] 与 [value] 语义相同，[name] 优先；
  * 当同时设置名称与 [index] 时，两者必须同时匹配同一个可见局部变量。[index] 只负责槽位过滤，
  * 当前仍通过 LocalVariableTable 判断局部变量作用域和类型。
  * JVM 槽位不是源码参数序号：实例方法的槽位 0 是 this，long/double 占两个槽位；Kotlin 编译器可能生成额外局部变量。
  * 可用 `@Local(name = "value", index = 1)` 同时约束名称与槽位，或 `@Local("value")` 只按调试变量名捕获。
  * 编译时删除 LVT 后即使提供 index 也不能恢复作用域信息；应保留目标调试信息并检查转换后的真实字节码。
+ * 显式名称或槽位捕获仍允许引用类型向上转型；没有匹配变量或唯一性不足时在转换阶段报错。
+ * Kotlin 直接写 `@Local count: Long` 或 `@Local(ordinal = 1) text: String`，无需额外标记；
+ * 静态 object handler 沿用 `@JvmStatic`。`Long` 与 `Long?` 的 JVM 类型不同，后者只匹配装箱变量；
+ * 泛型按 JVM 擦除后的类型匹配，编译器生成的同类型临时变量也会参与候选排序。
+ * 首参显式标记 [Local] 时视为业务变量，即使其类型为 [CallbackInfo] 也不会创建框架回调。
  *
  * @param value 局部变量名的简写别名；当 [name] 为空时使用
  * @param name LocalVariableTable 中的局部变量名
  * @param index JVM 局部变量槽位；`-1` 表示不按槽位过滤
+ * @param ordinal 同类型可见变量的零起始序号；`-1` 表示按类型捕获时要求唯一，不表示捕获全部变量
  * @author Dr (dr@der.kim)
  * @date 2026-06-07
  */
@@ -41,4 +52,5 @@ annotation class Local(
     val value: String = "",
     val name: String = "",
     val index: Int = -1,
+    val ordinal: Int = -1,
 )

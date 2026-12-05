@@ -434,7 +434,7 @@ handler 首参可以是 `CallbackInfo`，非 `void` 目标方法也可以使用 
 指令点注入，可在回调参数后按顺序接收目标方法参数前缀；需要访问目标实例时，把兼容目标类类型放在 `CallbackInfo` 之后、原方法参数之前。
 `INVOKE` 的 `Shift.BEFORE` / `Shift.AFTER` 注入和 `INVOKE_ASSIGN` 注入会先接收匹配调用的方法参数前缀，再继续接收目标方法参数前缀；
 引用或数组调用参数、目标方法参数可用原值类型的父类、接口、`Any` 或 `Object` 接收，基础类型仍需精确匹配。
-非内联 handler 还可用 [`@Argument`、`@This`、`@AllArguments`](#显式参数绑定) 任意排列目标方法的参数绑定；
+非内联 handler 还可用 [`@Argument`、`@This`、`@AllArguments`、`@Origin`](#显式参数绑定) 任意排列目标方法的参数绑定；
 这些参数不消耗未标注参数的顺序位置。调用点的 `@Argument` 始终选择外围目标方法形参。
 实例调用 receiver 会被框架保存和恢复，但不会作为普通 handler 参数传入；`invokedynamic` 调用没有 receiver，handler 参数来自动态调用点描述符。
 `@AsmInject(TAIL/RETURN)` handler 参数可显式标记 `@Local(name = "localName")`，用于只读观察局部变量。
@@ -442,7 +442,8 @@ handler 首参可以是 `CallbackInfo`，非 `void` 目标方法也可以使用 
 `INVOKE_ASSIGN` 使用调用点参数协议，不属于本地变量捕获入口；在这些 handler 上声明 `@Local` 会在转换时失败。
 `@Local` 只读捕获当前注入锚点可见的 LocalVariableTable 局部变量，不会写回局部变量槽位；
 缺少匹配局部变量、类型不兼容或名称不唯一时会在转换阶段失败。名称捕获依赖目标 class 保留调试变量表；
-变量名不稳定但 LocalVariableTable 仍保留时，可改用 `@Local(index = N)` 按槽位过滤。完全缺少
+变量名不稳定但 LocalVariableTable 仍保留时，可用裸 `@Local` 按唯一精确类型捕获，
+用 `@Local(ordinal = N)` 选择同类型变量，或用 `@Local(index = N)` 按槽位过滤。完全缺少
 LocalVariableTable 时当前无法捕获普通局部变量。需要写回局部变量时应使用
 `@ModifyVariable`、`@ModifyExpressionValue`、`@Redirect`、`@WrapOperation` 或 `@WrapWithCondition`。
 `invokedynamic` 目标会按 bootstrap owner、动态调用名或 bootstrap 方法名，以及动态调用点描述符匹配。普通 `INVOKE_ASSIGN` 默认在调用完成后插入；需要调用前插入时使用普通 `INVOKE`。`Shift.REPLACE` 对普通 `INVOKE` 按替换原调用处理，
@@ -1287,7 +1288,7 @@ private val aliasField: String? = null
 支持 HEAD / TAIL / RETURN / EXCEPTION_EXIT、普通指令点和 INVOKE 的 BEFORE / AFTER、INVOKE_ASSIGN；
 不适用于 INVOKE REPLACE 或 `Modify*`、`Redirect`、`Wrap*` 等具有独立签名协议的 handler。
 同一个参数只能选择一种绑定，不能同时标记 `@Local` 和其他绑定。
-绑定冲突、负序号、错误的 `@AllArguments` 类型及非法 `@Thrown` 声明会在匹配前报错，
+绑定冲突、非法序号、错误的 `@AllArguments` / `@Origin` 类型及非法 `@Thrown` 声明会在匹配前报错，
 即使命中数约束允许零命中也不会忽略这些错误。
 
 | 注解 | 读取内容 | 约束 |
@@ -1296,6 +1297,7 @@ private val aliasField: String? = null
 | `@This` | 目标实例 | 允许任意参数位置；静态方法和构造方法拒绝；与 Mixin 自身的 this 无关 |
 | `@AllArguments` | 全部形参的新 `Object[]` | Kotlin 用 `Array<Any?>`；基本类型装箱，无参时为空数组；修改元素不写回形参 |
 | `@Thrown` | 逸出方法的异常对象 | 仅 EXCEPTION_EXIT；接收类型必须兼容 Throwable |
+| `@Origin` | 外围目标类名、方法名与 JVM 描述符组成的字符串 | 参数必须为 String；转换时写入常量，不依赖 LVT 或运行时反射 |
 
 显式绑定不消耗未标注参数的顺序位置，允许重复读取同一形参。未标注参数继续沿用原来的前缀规则；
 INVOKE 中先取调用参数前缀，再取目标方法参数前缀。出现 `@This` 后不再另外猜测隐式 receiver。
@@ -1322,6 +1324,33 @@ ByteKit 的 `Binding.Args` 对应这里的 `@AllArguments`；既有 `Args` 类�
 `@Argument` 是在显式绑定模型上补充的按形参序号选择能力。
 行号、monitor 和调用点异常尚未适配，不声明与 ByteKit 注解兼容。
 
+### @Origin
+
+用 `@Origin signature: String` 让多目标 handler 自动携带来源，避免手写类名或重载签名。
+格式固定为 `包名.类名.方法名(JVM参数描述符)JVM返回描述符`，例如
+`example.Service.send(JLjava/lang/String;)V`。嵌套类保留 `$`，描述符内部仍使用 `/`。
+取名以转换时的字节码为准；不会恢复混淆前名称，也不包含源码参数名或泛型。
+
+```kotlin
+@AsmMixin("example/Service")
+object FailureLog {
+    @JvmStatic
+    @AsmInject(method = "send(JLjava/lang/String;)V", target = InjectionPoint.EXCEPTION_EXIT)
+    fun failed(@Origin signature: String, @Thrown failure: Throwable) {
+        println("$signature failed: $failure")
+    }
+}
+```
+
+Java 参数写成 `@Origin String signature`。Kotlin 无需专用标记；上例 `@JvmStatic` 只用于选用静态
+object handler，普通实例 handler 沿用现有实例调用规则。INVOKE BEFORE/AFTER 与 INVOKE_ASSIGN
+取得外围目标方法签名，不是 `At.target` 指向的被调用方法。支持范围与[显式参数绑定](#显式参数绑定)一致，
+不支持 inline、INVOKE REPLACE 和 Modify/Redirect/Wrap handler。
+
+设计参考 [Byte Buddy 1.18.8 Advice.Origin](https://github.com/raphw/byte-buddy/blob/b71379ab8a807993174924c5204d9cac17cc47d3/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L13354-L13406)
+及其[转换时生成逻辑](https://github.com/raphw/byte-buddy/blob/b71379ab8a807993174924c5204d9cac17cc47d3/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L3305-L3315)。
+本框架只提供固定格式 String，不提供模板、Method/Class 反射对象或整套 Advice 协议，也不增加 Byte Buddy 依赖。
+
 ### @Local
 
 显式捕获普通 `@AsmInject` handler 参数对应的目标方法局部变量。
@@ -1337,10 +1366,23 @@ LocalVariableTable 局部变量。它不会写回局部变量槽位；`INVOKE` /
 - `value: String = ""` - 局部变量名的简写别名；当 `name` 为空时使用
 - `name: String = ""` - LocalVariableTable 中的局部变量名
 - `index: Int = -1` - JVM 局部变量槽位；`-1` 表示不按槽位过滤
+- `ordinal: Int = -1` - 同类型可见变量的零起始序号；`-1` 要求类型候选唯一
 
-`name` / `value` 与 `index` 至少声明一个。捕获依赖目标 class 保留 LocalVariableTable，用于判断局部变量
-作用域和类型；缺少匹配局部变量、类型不兼容或名称不唯一时会在转换阶段失败。当同时声明名称与槽位时，
-两者必须匹配同一个可见局部变量。
+不声明名称或槽位时，按 handler 参数的精确 JVM 类型捕获唯一可见变量；多个候选时用 `ordinal` 选择。
+候选按 JVM 槽位升序排列，**包含目标形参**，排除实例方法槽位 0；long/double 各算一个候选，
+同一槽位的重复 LVT 记录只计一次。`ordinal` 不等于全局槽位号，也不等于 `@AsmInject.ordinal` 的注入点序号。
+例如实例方法里 `input`、`first`、`second` 都为 String 且占槽位 1、2、3 时，`@Local(ordinal = 2)` 捕获 `second`。
+
+类型推断不做向上转型：`@Local value: Any` 只匹配 `Ljava/lang/Object;`，不会匹配 String。
+Kotlin `Long` 对应 `J`，`Long?` 对应 `Ljava/lang/Long;`；引用可空性不改变描述符，泛型按擦除后的类型匹配。
+Kotlin 编译器生成的同类型临时变量也计入候选；目标改变导致歧义时应显式选择名称、槽位或序号。
+
+显式名称与槽位模式保留引用向上转型规则；同时声明名称与槽位时，两者必须匹配同一个可见变量。
+首参显式标记 `@Local` 时视为业务变量，即使类型为 `CallbackInfo` 也不会创建框架回调。
+`ordinal >= 0` 不能与 `name` / `value` 或 `index >= 0` 混用，`ordinal < -1` 非法；这些配置错误即使零命中也会报错。
+**所有模式均需要目标 class 保留 LocalVariableTable**；没有匹配变量、候选歧义或序号越界时转换失败。
+省略 `@AsmInject.method` 时，局部变量不匹配的同名重载会被排除，但多个兼容重载仍需显式方法描述符。
+本扩展需要当前开发版；旧版的裸 `@Local` 不支持类型推断。
 
 **示例：**
 
@@ -1354,6 +1396,13 @@ fun afterReturn(
     println("input=$input second=$second result=${callback.value}")
 }
 ```
+
+同类型唯一时可简化为 `fun observe(@Local number: Long)`；Java 对应 `void observe(@Local long number)`。
+在 Kotlin object 中选用静态 handler 时加 `@JvmStatic`，不需要额外的 Local 专用标记。
+
+类型推断参考 [MixinExtras 0.5.5 Local](https://github.com/LlamaLad7/MixinExtras/blob/b78912113b5b037dfd27d4b651231fd6895243bb/src/main/java/com/llamalad7/mixinextras/sugar/Local.java#L13-L45)
+和 [Sponge Mixin 0.8.7 类型序号](https://github.com/SpongePowered/Mixin/blob/4053421aa10aaac6127d969028a29c94fe3054f6/src/main/java/org/spongepowered/asm/mixin/injection/modify/LocalVariableDiscriminator.java#L329-L398)。
+这里只借鉴选择方式：不提供 LocalRef 写回、`argsOnly` 或缺失 LVT 的重建，不声明与上游注解兼容。
 
 ## 工具类
 

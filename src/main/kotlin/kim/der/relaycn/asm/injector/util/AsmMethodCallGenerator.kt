@@ -5,6 +5,7 @@
 package kim.der.relaycn.asm.injector.util
 
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
+import kim.der.relaycn.asm.api.annotation.Local
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
@@ -212,7 +213,7 @@ object AsmMethodCallGenerator {
     fun needsCallbackInfo(asmMethod: Method): Boolean =
         asmMethod.parameterTypes.isNotEmpty() &&
             isCallbackInfoType(asmMethod.parameterTypes[0]) &&
-            asmMethod.parameterAnnotations[0].none(ParameterMapper::isBinding)
+            asmMethod.parameterAnnotations[0].none { ParameterMapper.isBinding(it) || it is Local }
 
     /**
      * 生成创建 CallbackInfo 实例的指令。

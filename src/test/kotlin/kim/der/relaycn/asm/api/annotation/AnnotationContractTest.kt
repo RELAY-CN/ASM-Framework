@@ -226,6 +226,9 @@ class AnnotationContractTest {
             assertThat(local.index)
                 .`as`("@Local 默认 index 应为 -1，表示不按 JVM 槽位过滤")
                 .isEqualTo(-1)
+            assertThat(local.ordinal)
+                .`as`("@Local 默认 ordinal 应为 -1，按类型捕获时要求唯一候选")
+                .isEqualTo(-1)
         }
 
         @Test
@@ -270,6 +273,7 @@ class AnnotationContractTest {
                 annotationContract(This::class.java, parameterTarget),
                 annotationContract(AllArguments::class.java, parameterTarget),
                 annotationContract(Thrown::class.java, parameterTarget),
+                annotationContract(Origin::class.java, parameterTarget),
                 annotationContract(AsmMixin::class.java, classTarget),
                 annotationContract(Group::class.java, functionTarget),
                 annotationContract(AddInterface::class.java, classTarget),
@@ -344,6 +348,7 @@ class AnnotationContractTest {
                         "value" to "",
                         "name" to "",
                         "index" to -1,
+                        "ordinal" to -1,
                     ),
                 ),
                 defaultContract(
