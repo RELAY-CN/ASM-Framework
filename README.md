@@ -47,6 +47,7 @@ Maven Central 使用 `kim.der.relay-cn:ASM-Framework:<version>`；发布、签�
 
 ## 继续阅读
 
+- 源码入口：[`AsmRegistry`](src/main/kotlin/kim/der/relaycn/asm/AsmRegistry.kt) 收集规则，交给 [`AsmProcessor`](src/main/kotlin/kim/der/relaycn/asm/transformer/AsmProcessor.kt) 和 [`TargetClassContext`](src/main/kotlin/kim/der/relaycn/asm/transformer/TargetClassContext.kt) 转换目标；静态调用重定向走独立的 [`StaticCallRedirects`](src/main/kotlin/kim/der/relaycn/asm/transformer/StaticCallRedirects.kt)。
 - [使用指南](docs/GUIDE.md)：注册、转换、常见场景和排错。
 - [注解与 API](docs/API.md)、[注解用例](docs/ANNOTATION_USAGE.md)：匹配规则、处理器参数和示例。
 - [旧版迁移](docs/REDIRECTION_MIGRATION.md)：迁移既有重定向规则。
