@@ -21,9 +21,25 @@ dependencies {
 
 Java/Kotlin 包名统一为 `kim.der.relaycn.asm`。升级后请同步更新 import、反射类名及字节码中的类名引用，并重新编译使用方代码。
 
-### 2. 写第一个 Mixin
+### 2. 准备目标类与 Mixin
+
+以下三个文件放在消费项目的 `src/main/kotlin/com/example/`。先创建 `TargetClass.kt`：
 
 ```kotlin
+package com.example
+
+class TargetClass {
+    fun run(input: String) {
+        println("run: $input")
+    }
+}
+```
+
+再创建 `DemoMixin.kt`：
+
+```kotlin
+package com.example
+
 import kim.der.relaycn.asm.api.annotation.*
 
 @AsmMixin("com/example/TargetClass")
@@ -35,8 +51,8 @@ object DemoMixin {
         require = 1,
         allow = 1,
     )
-    fun onRun(ci: CallbackInfo, target: TargetClass, input: String) {
-        // 参数顺序：CallbackInfo → 目标 this（可选）→ 原方法参数前缀
+    fun onRun(ci: CallbackInfo, input: String) {
+        // 本例不需要目标 this；取消空白输入时，原方法体不会执行。
         if (input.isBlank()) {
             ci.cancel()
         }
@@ -46,22 +62,38 @@ object DemoMixin {
 
 ### 3. 注册并转换
 
+创建 `Transform.kt`。读取资源字节不会加载目标类，转换结果写入独立目录：
+
 ```kotlin
+package com.example
+
 import kim.der.relaycn.asm.AsmRegistry
-import kim.der.relaycn.asm.AsmScanner
 import kim.der.relaycn.asm.transformer.AsmProcessor
+import java.nio.file.Files
+import java.nio.file.Path
 
-// 手动注册，或扫描包
-AsmRegistry.register(DemoMixin::class.java)
-// AsmScanner.scanPackage("com.example.mixin")
-
-val processor = AsmProcessor()
-val transformed = processor.transform(
-    className = "com/example/TargetClass",
-    classfileBuffer = originalBytes,
-    loader = null,
-)
+fun main() {
+    val loader = DemoMixin::class.java.classLoader
+    val originalBytes = requireNotNull(
+        loader.getResourceAsStream("com/example/TargetClass.class")
+    ).use { it.readBytes() }
+    AsmRegistry.register(DemoMixin::class.java)
+    val transformed = AsmProcessor().transform(
+        className = "com/example/TargetClass",
+        classfileBuffer = originalBytes,
+        loader = loader,
+    )
+    val output = Path.of("build/transformed/com/example/TargetClass.class")
+    Files.createDirectories(output.parent)
+    Files.write(output, transformed)
+    println(output.toAbsolutePath())
+}
 ```
+
+在 IDE 中运行 `com.example.TransformKt`，或从已有应用启动配置调用它。
+写出 class 不会替换当前 JVM 中已经加载的类；组包时用此文件替换同路径目标 class，或让加载器在定义目标类前使用返回字节。
+转换后的程序仍需在运行 classpath 中提供 `DemoMixin`、ASM-Framework 及其运行依赖。
+执行 `TargetClass().run(" ")` 不应有输出，`TargetClass().run("hello")` 应输出 `run: hello`。
 
 更完整的场景、参数顺序与排错说明见 [GUIDE.md](GUIDE.md)。
 
