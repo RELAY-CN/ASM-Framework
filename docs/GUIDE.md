@@ -1343,7 +1343,8 @@ class AccessMixin {
 迁移仅观察字段的 handler 时，把直接字段读取替换为 `@FieldValue("privateField")` 参数，并移除该 handler 的
 `inline = true`；只有不存在其他使用者时才删除 Shadow 占位字段。已经供外部调用的 Accessor 继续保留。
 两种写法的观察结果由 `FieldValueBindingTest.preservesTheObservationWhenMigratingFromShadowAndInline` 对照验证。
-`@FieldValue` 不写回字段、不搜索继承字段；需要这些能力时保留旧写法。
+`@FieldValue` 不写回字段、不搜索继承字段；需要这些能力时保留旧写法。一次转换中只要其他 Mixin
+删除了绑定字段，转换就会提前失败，不会把问题留到运行时的 `NoSuchFieldError`。
 迁移为非 inline 后，目标运行时必须能加载 handler 类及其依赖；原来完全离线内联的部署需要一并提供它们。
 
 `@Shadow()` 默认按声明名匹配目标字段或方法；如果 ASM 侧需要使用别名，可直接写目标名，例如

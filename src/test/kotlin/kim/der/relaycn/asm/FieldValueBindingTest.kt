@@ -9,6 +9,7 @@ import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.fixture.FieldValueFixtures
 import kim.der.relaycn.asm.injector.AsmInjectorFactory
 import kim.der.relaycn.asm.support.TestReflection
+import kim.der.relaycn.asm.support.TestBytecode
 import kim.der.relaycn.asm.transformer.AsmProcessor
 import kim.der.relaycn.asm.transformer.AsmTransformException
 import org.junit.jupiter.api.AfterEach
@@ -30,6 +31,7 @@ class FieldValueBindingTest {
         AsmRegistry.clear()
         Events.values.clear()
         Events.failure = null
+        Events.cancelTail = false
         FieldValueFixtures.Handler.observed = null
         FieldValueFixtures.Handler.observedCount = 0
     }
@@ -114,6 +116,37 @@ class FieldValueBindingTest {
         val instance = TestReflection.newInstance(transform(JAVA_TARGET, OtherReceiverMixin::class.java))
         assertEquals("called", TestReflection.invoke(instance, "otherReceiver()Ljava/lang/String;"))
         assertEquals(listOf("initial"), Events.values)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [JAVA_TARGET, KOTLIN_TARGET])
+    fun combinesFieldWriteObservationWithTailCancellationAndWideHandlerReturn(name: String) {
+        val instance = TestReflection.newInstance(transform(name, FieldAndTailMixin::class.java))
+        assertEquals("48", TestReflection.invoke(instance, RUN, 7))
+        assertEquals(listOf("before:initial", "after:updated", "tail:updated:41"), Events.values)
+        Events.values.clear()
+        Events.cancelTail = true
+        assertEquals("tail:42", TestReflection.invoke(instance, RUN, 1))
+        assertEquals(listOf("before:updated", "after:updated", "tail:updated:41"), Events.values)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun rejectsFieldDeletionAcrossMixinsInEitherPriorityOrder(bindFirst: Boolean) {
+        val binding = if (bindFirst) EarlyBindingMixin::class.java else LateBindingMixin::class.java
+        for (deletion in listOf(DeleteLatentMixin::class.java, RemoveLatentMixin::class.java, RemoveLatentFieldMixin::class.java)) {
+            AsmRegistry.clear()
+            AsmRegistry.register(deletion)
+            val failure = assertThrows(AsmTransformException::class.java) {
+                val type = transform(JAVA_TARGET, binding) { node ->
+                    // 没有原始读写或初始化指令，确保失败只来自跨 Mixin 的绑定/删除组合。
+                    node.fields.add(FieldNode(Opcodes.ACC_PRIVATE, "latent", "I", null, null))
+                }
+                TestReflection.invoke(TestReflection.newInstance(type), RUN, 1)
+            }
+            assertTrue(failure.cause?.message.orEmpty().contains("@FieldValue"), failure.cause.toString())
+            assertTrue(failure.cause?.message.orEmpty().contains("latent"), failure.cause.toString())
+        }
     }
 
     @Test
@@ -223,9 +256,7 @@ class FieldValueBindingTest {
         val source = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS).also(node::accept).toByteArray()
         AsmRegistry.register(mixin)
         val bytes = AsmProcessor().transform(name, source, javaClass.classLoader)
-        return object : ClassLoader(javaClass.classLoader) {
-            fun define(): Class<*> = defineClass(name.replace('/', '.'), bytes, 0, bytes.size)
-        }.define()
+        return TestBytecode.verifyAndLoad(bytes, javaClass.classLoader)
     }
 
     companion object {
@@ -238,6 +269,7 @@ class FieldValueBindingTest {
     object Events {
         val values = mutableListOf<String>()
         var failure: Throwable? = null
+        var cancelTail = false
     }
 
     class KotlinTarget {
@@ -314,6 +346,43 @@ class FieldValueBindingTest {
             at = At(target = "java/lang/String.trim()Ljava/lang/String;"), require = 1)
         fun observe(@FieldValue("state") value: String?) { Events.values.add(value.orEmpty()) }
     }
+
+    @AsmMixin(targets = [JAVA_TARGET, KOTLIN_TARGET])
+    object FieldAndTailMixin {
+        @JvmStatic @AsmInject(method = RUN, target = InjectionPoint.FIELD_ASSIGN,
+            at = At(target = "state:Ljava/lang/String;"), require = 1, allow = 1)
+        fun before(@FieldValue("state") state: String?): Long {
+            Events.values.add("before:$state")
+            return 123L
+        }
+        @JvmStatic @AsmInject(method = RUN, target = InjectionPoint.FIELD_ASSIGN,
+            at = At(target = "state:Ljava/lang/String;", shift = Shift.AFTER), require = 1, allow = 1)
+        fun after(@FieldValue("state") state: String?): Double {
+            Events.values.add("after:$state")
+            return 1.25
+        }
+        @JvmStatic @AsmInject(method = RUN, target = InjectionPoint.TAIL, cancellable = true, require = 1)
+        fun tail(ci: CallbackInfo, @FieldValue("state") state: String?, @FieldValue("count") count: Long, input: Int) {
+            Events.values.add("tail:$state:$count")
+            if (Events.cancelTail) ci.setReturnValue("tail:${count + input}")
+        }
+    }
+    @AsmMixin(JAVA_TARGET, priority = 2000)
+    object EarlyBindingMixin {
+        @JvmStatic @AsmInject(method = RUN, target = InjectionPoint.TAIL, require = 1)
+        fun observe(@FieldValue("latent") latent: Int) { Events.values.add("latent:$latent") }
+    }
+    @AsmMixin(JAVA_TARGET, priority = 500)
+    object LateBindingMixin {
+        @JvmStatic @AsmInject(method = RUN, target = InjectionPoint.TAIL, require = 1)
+        fun observe(@FieldValue("latent") latent: Int) { Events.values.add("latent:$latent") }
+    }
+    @AsmMixin(JAVA_TARGET)
+    object DeleteLatentMixin { @JvmField @AsmDelete var latent: Int = 0 }
+    @AsmMixin(JAVA_TARGET)
+    object RemoveLatentMixin { @JvmStatic @RemoveField("latent") fun removeLatent() {} }
+    @AsmMixin(JAVA_TARGET)
+    object RemoveLatentFieldMixin { @JvmField @RemoveField var latent: Int = 0 }
     @AsmMixin(JAVA_TARGET)
     object BlankMixin {
         @JvmStatic @Group(name = "optional", min = 0) @AsmInject(method = RUN, target = InjectionPoint.THROW)

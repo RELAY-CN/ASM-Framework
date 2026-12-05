@@ -1357,7 +1357,7 @@ object handler，普通实例 handler 沿用现有实例调用规则。INVOKE BE
 用 `@FieldValue("state")` 把当前目标类声明的字段值传给 handler，适合日志、校验或统计中仅观察字段的场景。
 框架在目标方法内生成 `GETFIELD` / `GETSTATIC`，可以读取 private 字段，不依赖调试信息或运行时反射。
 字段必须在本次转换的目标类中按 JVM 名唯一匹配；不搜索父类，不解析 Bean getter，不改变字段访问级别。
-同一 Mixin 通过 `@AddField` 添加的字段也可读取；同一 Mixin 用 `@AsmDelete` 或 `@RemoveField` 删除绑定字段时转换失败。
+同一 Mixin 通过 `@AddField` 添加的字段也可读取；本次转换中任一 Mixin 用 `@AsmDelete` 或 `@RemoveField` 删除绑定字段时都会在转换期失败，避免跨 Mixin 顺序造成悬空 `GETFIELD` / `GETSTATIC`。
 
 ```kotlin
 @AsmMixin("example/Service")

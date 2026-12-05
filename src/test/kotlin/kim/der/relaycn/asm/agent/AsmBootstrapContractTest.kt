@@ -26,7 +26,7 @@ class AsmBootstrapContractTest {
         val agent = System.getProperty("asmFramework.agentJar")
         val classes = Path.of(StandaloneAgentMain::class.java.protectionDomain.codeSource.location.toURI()).toString()
         val log = temp.resolve("agent.log")
-        val process = ProcessBuilder(java, "-javaagent:$agent", "-cp", classes, StandaloneAgentMain::class.java.name)
+        val process = ProcessBuilder(java, "-Xverify:all", "-javaagent:$agent", "-cp", classes, StandaloneAgentMain::class.java.name)
             .redirectErrorStream(true).redirectOutput(log.toFile()).start()
         try {
             assertThat(process.waitFor(30, TimeUnit.SECONDS)).`as`("Agent 子 JVM 应及时结束").isTrue()

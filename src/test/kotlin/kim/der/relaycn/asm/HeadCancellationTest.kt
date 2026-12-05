@@ -6,6 +6,7 @@ package kim.der.relaycn.asm
 
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.support.TestReflection
+import kim.der.relaycn.asm.support.TestBytecode
 import kim.der.relaycn.asm.transformer.AsmProcessor
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
@@ -82,9 +83,7 @@ class HeadCancellationTest {
 
     private fun transformed(): Any {
         val result = transformBytes()
-        val type = object : ClassLoader(javaClass.classLoader) {
-            fun define(): Class<*> = defineClass(TARGET.replace('/', '.'), result, 0, result.size)
-        }.define()
+        val type = TestBytecode.verifyAndLoad(result, javaClass.classLoader)
         return TestReflection.newInstance(type)
     }
 
