@@ -11,7 +11,7 @@ package kim.der.relaycn.asm.api.annotation
  * 实例字段来自外围目标方法的原 receiver；静态字段不需要 receiver。
  * 基本类型必须精确匹配，引用类型允许安全上转型；不自动装箱，不搜索继承字段或推断 getter。
  * 绑定只传值，不写回字段；对象和数组仍是原引用，handler 对其内容的修改仍然可见。
- * 同一 Mixin 用 [AsmDelete] 或 [RemoveField] 删除绑定字段时转换失败。
+ * 同一次转换中任一 Mixin 用 [AsmDelete] 或 [RemoveField] 删除绑定字段时转换失败，与优先级无关。
  *
  * 支持 INVOKE 的 BEFORE/AFTER、INVOKE_ASSIGN 及 EXCEPTION_EXIT；异常出口读取当时的字段值，
  * 不是入口快照。不支持 inline、INVOKE REPLACE 或独立参数协议的 Modify/Redirect/Wrap handler。

@@ -13,7 +13,7 @@
 - **I**：[ExplicitBindingInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/ExplicitBindingInferenceTest.kt)，验证省略 method 时的重载筛选、真实槽位兼容性及配置错误保留。
 - **L**：[LocalInferenceTest](../src/test/kotlin/kim/der/relaycn/asm/LocalInferenceTest.kt)，验证 Java/Kotlin 精确类型捕获、同类型序号、作用域、宽槽位、重载筛选和非法选择器。
 - **O**：[OriginBindingTest](../src/test/kotlin/kim/der/relaycn/asm/OriginBindingTest.kt)，验证 Java/Kotlin handler、多目标类、重载签名、调用前后、异常出口及无 LVT 的常量绑定。
-- **F**：[FieldValueBindingTest](../src/test/kotlin/kim/der/relaycn/asm/FieldValueBindingTest.kt)，验证 Java/Kotlin 私有字段、静态与宽类型字段、无 LVT、异常出口 receiver 快照和 Shadow+inline 迁移等价性。
+- **F**：[FieldValueBindingTest](../src/test/kotlin/kim/der/relaycn/asm/FieldValueBindingTest.kt)，验证 Java/Kotlin 私有字段、静态与宽类型字段、无 LVT、异常出口 receiver 快照、FIELD_ASSIGN/TAIL 组合、跨 Mixin 删除冲突和 Shadow+inline 迁移等价性。
 
 L / O / F 和 [HeadCancellationTest](../src/test/kotlin/kim/der/relaycn/asm/HeadCancellationTest.kt) 的测试驱动使用 [TestReflection](../src/test/kotlin/kim/der/relaycn/asm/support/TestReflection.kt)
 跨 ClassLoader 调用转换产物。调用处显式写出完整 JVM 方法签名，异常消息保留被调用方法，
@@ -23,6 +23,19 @@ L / O / F 和 [HeadCancellationTest](../src/test/kotlin/kim/der/relaycn/asm/Head
 `B.rejectsInterfaceParameterSlotsReusedForUnrelatedReferences` 拒绝接口及接口数组槽的非法复用；
 `B.rejectsInvalidBindingsEvenWhenNoInstructionMatches` 验证零命中仍拒绝非法声明；
 `E.observesHeadFailuresOnlyWhenTheObserverIsAppliedAfterTheHead` 验证跨 Mixin 的异常保护范围。
+`F.rejectsFieldDeletionAcrossMixinsInEitherPriorityOrder` 验证字段绑定与删除无论优先级顺序都在转换期失败。
+
+## 覆盖率与严格校验
+
+Gradle 默认测试启用 JVM `-Xverify:all`；`jacocoTestReport` 使用 JaCoCo 0.8.16，保留完整 `main` 类分母并生成 HTML/XML 报告：
+
+```bash
+gradle jacocoTestReport
+```
+
+报告位于 `build/reports/jacoco/test/html/index.html` 和
+`build/reports/jacoco/test/jacocoTestReport.xml`。动态 ClassLoader 产物会先经过
+`CheckClassAdapter.verify`，再定义并实际调用；覆盖率数字应以报告 XML 的真实计数为准，不能据此宣称 100%。
 
 ## 类与成员结构
 

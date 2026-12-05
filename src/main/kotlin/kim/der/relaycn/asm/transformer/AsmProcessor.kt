@@ -5,6 +5,7 @@
 package kim.der.relaycn.asm.transformer
 
 import kim.der.relaycn.asm.AsmRegistry
+import kim.der.relaycn.asm.api.annotation.FieldValue
 import kim.der.relaycn.asm.data.AsmInfo
 import org.objectweb.asm.tree.ClassNode
 
@@ -55,9 +56,20 @@ class AsmProcessor : AsmTransformer() {
         val originalFieldAccessBySignature =
             classNode.fields.associate { field -> "${field.name}:${field.desc}" to field.access }
 
+        // 删除和绑定可能属于不同优先级的 Mixin；约束覆盖整次转换，不能只检查当前 Mixin。
+        val boundFieldNames = asms.flatMap { info ->
+            info.asmClass.declaredMethods.flatMap { method ->
+                method.parameterAnnotations.flatMap { annotations ->
+                    annotations.filterIsInstance<FieldValue>().map { it.value }
+                }
+            }
+        }.toSet()
+
         asms.forEach { asmInfo ->
             try {
-                if (TargetClassContext(className, classNode, asmInfo, originalFieldAccessBySignature).applyAsm()) {
+                val context = TargetClassContext(className, classNode, asmInfo, originalFieldAccessBySignature)
+                context.transformationBoundFieldNames = boundFieldNames
+                if (context.applyAsm()) {
                     transformed = true
                 }
             } catch (throwable: Throwable) {

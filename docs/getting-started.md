@@ -109,6 +109,8 @@ JAR Manifest 已声明 `Premain-Class` / `Agent-Class`；Mixin 仍需在目标�
 
 框架运行环境为 Java 11+；构建使用 JDK 17+ 和本地 Gradle。`gradle build` 同时生成普通库和独立 agent。
 可用 `gradle test -PtestJavaVersion=11` 在已安装的 JDK 11 上验证运行兼容性。
+默认测试还会以 `-Xverify:all` 启动 JVM；需要查看生产代码覆盖率时运行 `gradle jacocoTestReport`，
+报告输出到 `build/reports/jacoco/test/`，不会从分母中排除生产类。
 Native Image 配置仅在 GraalVM 下显式执行 `gradle collectNativeImageConfig` 时采集到
 `build/native-image-agent/collected`，不会写入源码或自动进入发布产物；应用需按实际入口采集自己的配置。
 

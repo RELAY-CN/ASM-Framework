@@ -55,6 +55,9 @@ class TargetClassContext(
 ) {
     private val groupStates = linkedMapOf<String, GroupState>()
 
+    /** 仅属于本次转换；放在类体内以保留原公开构造器的 JVM 签名。 */
+    internal var transformationBoundFieldNames: Set<String> = emptySet()
+
     private data class AsmDeletePlan(
         val methodSignatures: List<String>,
         val fieldNames: List<String>,
@@ -468,11 +471,11 @@ class TargetClassContext(
         }
         val boundFieldNames = methods.flatMap { method ->
             method.parameterAnnotations.flatMap { it.filterIsInstance<FieldValue>() }.map { it.value }
-        }.toSet()
+        }.toSet() + transformationBoundFieldNames
         // RETURN/TAIL 早于方法级 RemoveField；即使没有 AsmDelete，也不能先绑定再留下悬空读取。
         removeFieldNames.firstOrNull(boundFieldNames::contains)?.let { target ->
             throw IllegalStateException(
-                "@RemoveField target field $target cannot also be referenced by @FieldValue in ${asmInfo.asmClass.name}",
+                "@RemoveField target field $target cannot also be referenced by @FieldValue in target class $className",
             )
         }
 

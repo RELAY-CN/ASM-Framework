@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 plugins {
     id("org.jetbrains.kotlin.jvm") version "2.4.21"
     id("java-library")
+    jacoco
     id("maven-publish")
     id("com.vanniktech.maven.publish.base") version "0.37.0"
     id("org.jetbrains.dokka") version "2.3.0"
@@ -144,6 +145,7 @@ tasks.assemble { dependsOn(agentJar) }
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    jvmArgs("-Xverify:all")
     dependsOn(mainJar, agentJar)
     inputs.file(mainJar.flatMap { it.archiveFile }).withPropertyName("mainJar")
     inputs.file(agentJar.flatMap { it.archiveFile }).withPropertyName("agentJar")
@@ -157,10 +159,26 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+jacoco {
+    toolVersion = "0.8.16"
+}
+
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+    // 保留 main 的完整类分母，另外提供 Kotlin 源码以支持 HTML 行定位。
+    sourceDirectories.from(kotlin.sourceSets.named("main").map { it.kotlin.srcDirs })
+    reports {
+        html.required.set(true)
+        xml.required.set(true)
+    }
+}
+
 // 采集是显式开发任务，输出只写 build；旧版采集留下的主资源也不能进入发布产物。
 tasks.named<ProcessResources>("processResources") { exclude("META-INF/native-image/**") }
 tasks.named<Jar>("sourcesJar") { exclude("META-INF/native-image/**") }
 tasks.register<Test>("collectNativeImageConfig") {
+    // 原生镜像采集单独运行，不把覆盖率探针写入采集配置。
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
     group = "verification"
     description = "使用 GraalVM 运行测试并采集配置到 build/native-image-agent（不自动发布）"
     testClassesDirs = sourceSets.test.get().output.classesDirs
