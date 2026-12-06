@@ -159,7 +159,7 @@ ASM 处理器，负责应用所有注册的 ASM 到目标类。
 **方法：**
 
 - `transform(className: String, classfileBuffer: ByteArray, loader: ClassLoader?): ByteArray` - 转换类字节码；没有匹配 ASM 或匹配 ASM 未产生实际改写时返回原始字节码
-- `applyAsms(className: String, classNode: ClassNode): Boolean` - 直接修改传入的 `ClassNode`，至少一个 ASM 生效时返回 `true`
+- `applyAsms(className: String, classNode: ClassNode, source: ClassFileSource): Boolean` - 使用显式 classfile 来源修改传入节点，至少一个 ASM 生效时返回 `true`
 - `shouldTransform(className: String): Boolean` - 仅查询 `AsmRegistry`，判断目标类是否存在匹配 ASM，不读取或解析 classfile 字节码
 
 多个 ASM 的执行顺序由 `AsmRegistry.getForTarget(className)` 决定：路径匹配命中在前，精确目标命中在后；
@@ -202,8 +202,20 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 - `readClassWithReader(className: String, basicClass: ByteArray)` - 读取 `ClassNode` 并返回同一次解析使用的 `ClassReader`
 - `writeClass(classNode: ClassNode, loader: ClassLoader? = null): ByteArray` - 将 `ClassNode` 写回字节码
 - `writeClass(classNode: ClassNode, loader: ClassLoader? = null, classReader: ClassReader? = null): ByteArray` - 写回字节码，并可复用同一次读取得到的 `ClassReader` 辅助 frame 计算
+- `writeClass(classNode: ClassNode, hierarchy: ClassHierarchy, classReader: ClassReader?): ByteArray` - 与前面的参数验证共用同一个 classfile 类型解析上下文
 
 写回时会使用 `ClassWriter.COMPUTE_FRAMES` 与 `SafeClassWriter` 解析公共父类。读写上下文由单次转换持有，避免复用同一个转换器实例时出现跨线程缓存污染。
+
+`ClassFileSource.fromLoader(loader)` 只读取资源，不调用 `loadClass`；`null` 表示 bootstrap，使用平台资源视图。
+不会在传入 loader 缺少资源时偷偷改用系统 loader。离线调用方可用 `ClassFileSource { internalName -> bytes[internalName] }`
+提供完整依赖。`ClassHierarchy(source, currentNode)` 统一处理接口、数组、公共父类和缺失资源，始终优先读取当前节点的继承关系。
+`TargetClassContext` 的第四个参数现为该 `ClassHierarchy`，自定义转换器必须将其同时传给上下文和 `writeClass`。
+
+`SafeClassMethodReader.readMethods(bytes)` 或 `readMethods(internalName, source)` 直接返回 ASM `MethodNode`，
+旧 `Class<?>` 读取入口已移除，读取失败不再返回空列表。`ClassFileAnnotations(source).read(annotationNode)`
+从注解 classfile 的 `AnnotationDefault` 补齐默认值，class literal 保留为 ASM `Type`，枚举保留为描述符和名称。
+
+以上是已迁移边界；注册器和多数 injector 仍有反射依赖。迁移状态与待验收项见 [classfile 迁移记录](CLASSFILE_MIGRATION.md)。
 
 ### AsmCore
 

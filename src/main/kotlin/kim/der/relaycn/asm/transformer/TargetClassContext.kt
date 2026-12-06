@@ -17,6 +17,7 @@ import kim.der.relaycn.asm.injector.util.ParameterBindingValidator
 import kim.der.relaycn.asm.injector.util.ParameterMapper
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ConstantDynamic
@@ -52,6 +53,7 @@ class TargetClassContext(
     private val className: String,
     private val classNode: ClassNode,
     private val asmInfo: AsmInfo,
+    private val hierarchy: ClassHierarchy,
     private val originalFieldAccessBySignature: Map<String, Int> = emptyMap(),
 ) {
     private val groupStates = linkedMapOf<String, GroupState>()
@@ -1723,7 +1725,7 @@ class TargetClassContext(
                 injector.injectCount(targetMethod)
             }
 
-        ParameterBindingValidator.validate(targetMethod, classNode, method.declaringClass.classLoader)
+        ParameterBindingValidator.validate(targetMethod, classNode, hierarchy)
         return requireAsmInjectCount(
             injectionCount,
             annotation,
@@ -1777,7 +1779,7 @@ class TargetClassContext(
                 val injector = AsmInjectorFactory.createInjector(annotation.target, method, injectionInfo())
                 injector.injectCount(clone)
             }
-            ParameterBindingValidator.validate(clone, classNode, method.declaringClass.classLoader)
+            ParameterBindingValidator.validate(clone, classNode, hierarchy)
             count > 0
         }
 

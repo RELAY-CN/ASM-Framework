@@ -13,6 +13,7 @@ import com.android.tools.smali.dexlib2.writer.io.MemoryDataStore
 import com.android.tools.smali.dexlib2.writer.pool.DexPool
 import kim.der.relaycn.asm.api.annotation.RedirectStaticOwner
 import kim.der.relaycn.asm.transformer.StaticCallRedirects
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.objectweb.asm.ClassReader
@@ -30,7 +31,8 @@ class StaticCallRedirectsTest {
     }
     @RedirectStaticOwner("demo/GL", bridge = Bridge::class)
     class Rules
-    private val redirect = StaticCallRedirects(Rules::class.java)
+    private val source = ClassFileSource.fromLoader(javaClass.classLoader)
+    private val redirect = StaticCallRedirects(requireNotNull(source.read(Type.getInternalName(Rules::class.java))), source)
 
     @Test
     fun dexRetainsRegistersAndUnmatchedOverload() {

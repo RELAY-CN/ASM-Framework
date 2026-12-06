@@ -133,7 +133,10 @@ Native Image 配置仅在 GraalVM 下显式执行 `gradle collectNativeImageConf
 @RedirectStaticOwner("desktop/GL", "mobile/GL", bridge = RenderBridge::class)
 class RenderCalls
 
-val redirect = StaticCallRedirects(RenderCalls::class.java)
+// loader 来自工具入口；离线场景也可传入从目录或内存读取的 ClassFileSource。
+val source = ClassFileSource.fromLoader(loader)
+val ruleBytes = requireNotNull(source.read("example/RenderCalls"))
+val redirect = StaticCallRedirects(ruleBytes, source)
 val result = redirect.transform(inputBytes)
 ```
 

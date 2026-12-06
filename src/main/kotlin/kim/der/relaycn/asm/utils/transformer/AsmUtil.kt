@@ -52,7 +52,7 @@ internal object AsmUtil {
         classNode: ClassNode,
         vararg flags: Int,
     ): ByteArray {
-        val writer = SafeClassWriter(null, loader, toFlag(*flags))
+        val writer = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader), classNode), toFlag(*flags))
         classNode.accept(writer)
         return writer.toByteArray()
     }

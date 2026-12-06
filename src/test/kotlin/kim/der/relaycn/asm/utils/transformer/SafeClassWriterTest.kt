@@ -5,7 +5,6 @@ import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 import java.io.ByteArrayInputStream
 import java.io.InputStream
-import java.lang.reflect.InvocationTargetException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -15,7 +14,7 @@ class SafeClassWriterTest {
     @Test
     fun readsEachHierarchyResourceOncePerWriterAndClosesStreams() {
         val loader = ResourceLoader(hierarchy(BASE_A))
-        val writer = SafeClassWriter(null, loader, ClassWriter.COMPUTE_FRAMES)
+        val writer = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
 
         repeat(3) {
             assertEquals(BASE_A, commonSuperClass(writer, LEFT, RIGHT))
@@ -37,7 +36,7 @@ class SafeClassWriterTest {
             put(middle, typeBytes(middle, interfaces = arrayOf(root), isInterface = true))
             put(LEFT, typeBytes(LEFT, BASE_A, arrayOf(middle)))
         })
-        val writer = SafeClassWriter(null, loader, ClassWriter.COMPUTE_FRAMES)
+        val writer = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
 
         repeat(2) {
             assertEquals(root, commonSuperClass(writer, root, LEFT))
@@ -54,8 +53,8 @@ class SafeClassWriterTest {
     fun keepsSameNamesInDifferentLoadersIndependent() {
         val loaderA = ResourceLoader(hierarchy(BASE_A))
         val loaderB = ResourceLoader(hierarchy(BASE_B))
-        val writerA = SafeClassWriter(null, loaderA, ClassWriter.COMPUTE_FRAMES)
-        val writerB = SafeClassWriter(null, loaderB, ClassWriter.COMPUTE_FRAMES)
+        val writerA = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loaderA)), ClassWriter.COMPUTE_FRAMES)
+        val writerB = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loaderB)), ClassWriter.COMPUTE_FRAMES)
 
         assertEquals(BASE_A, commonSuperClass(writerA, LEFT, RIGHT))
         assertEquals(BASE_B, commonSuperClass(writerB, LEFT, RIGHT))
@@ -66,11 +65,11 @@ class SafeClassWriterTest {
     @Test
     fun nextWriterReadsFreshResourcesEvenWhenLoaderIsReused() {
         val loader = ResourceLoader(hierarchy(BASE_A))
-        val firstWriter = SafeClassWriter(null, loader, ClassWriter.COMPUTE_FRAMES)
+        val firstWriter = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
         assertEquals(BASE_A, commonSuperClass(firstWriter, LEFT, RIGHT))
 
         loader.bytes.putAll(hierarchy(BASE_B))
-        val secondWriter = SafeClassWriter(null, loader, ClassWriter.COMPUTE_FRAMES)
+        val secondWriter = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
         assertEquals(BASE_B, commonSuperClass(secondWriter, LEFT, RIGHT))
         assertEquals(2, loader.reads["$LEFT.class"])
         assertEquals(2, loader.reads["$RIGHT.class"])
@@ -79,7 +78,7 @@ class SafeClassWriterTest {
     @Test
     fun missingResourcesFailAndCanBeRetriedWithoutNegativeCaching() {
         val loader = ResourceLoader(hierarchy(BASE_A).apply { remove(LEFT) })
-        val writer = SafeClassWriter(null, loader, ClassWriter.COMPUTE_FRAMES)
+        val writer = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
 
         val failure = assertFailsWith<RuntimeException> { commonSuperClass(writer, LEFT, RIGHT) }
         assertTrue(failure.message.orEmpty().contains("Cannot create ClassReader for type $LEFT"))
@@ -93,7 +92,7 @@ class SafeClassWriterTest {
     @Test
     fun invalidClassfilesCloseTheirStreamAndAreNotCached() {
         val loader = ResourceLoader(hierarchy(BASE_A).apply { put(LEFT, byteArrayOf(1, 2, 3)) })
-        val writer = SafeClassWriter(null, loader, ClassWriter.COMPUTE_FRAMES)
+        val writer = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
 
         assertFailsWith<IndexOutOfBoundsException> { commonSuperClass(writer, LEFT, RIGHT) }
         assertEquals(1, loader.closes["$LEFT.class"])
@@ -105,15 +104,7 @@ class SafeClassWriterTest {
     }
 
     private fun commonSuperClass(writer: SafeClassWriter, first: String, second: String): String {
-        // 只调用 ClassWriter 的受保护边界，不依赖缓存字段或其它实现细节。
-        val method = SafeClassWriter::class.java.getDeclaredMethod(
-            "getCommonSuperClass", String::class.java, String::class.java,
-        ).apply { isAccessible = true }
-        return try {
-            method.invoke(writer, first, second) as String
-        } catch (failure: InvocationTargetException) {
-            throw failure.targetException
-        }
+        return writer.getCommonSuperClass(first, second)
     }
 
     private fun hierarchy(base: String): MutableMap<String, ByteArray> = mutableMapOf(

@@ -5,6 +5,8 @@
 package kim.der.relaycn.asm.transformer
 
 import kim.der.relaycn.asm.utils.transformer.SafeClassWriter
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.tree.ClassNode
@@ -111,7 +113,24 @@ abstract class AsmTransformer {
         loader: ClassLoader? = null,
         classReader: ClassReader? = null,
     ): ByteArray {
-        val writer = SafeClassWriter(classReader, loader, ClassWriter.COMPUTE_FRAMES)
+        val hierarchy = ClassHierarchy(ClassFileSource.fromLoader(loader), classNode)
+        return writeClass(classNode, hierarchy, classReader)
+    }
+
+    /**
+     * 使用与参数校验共用的继承关系写回，适用于纯 classfile 或离线转换。
+     *
+     * @param classNode 当前目标类节点
+     * @param hierarchy 绑定该节点和入口字节码来源的类型解析上下文
+     * @param classReader 同次读取的原始字节码
+     * @return 完成 frame 计算的 classfile
+     */
+    protected fun writeClass(
+        classNode: ClassNode,
+        hierarchy: ClassHierarchy,
+        classReader: ClassReader?,
+    ): ByteArray {
+        val writer = SafeClassWriter(classReader, hierarchy, ClassWriter.COMPUTE_FRAMES)
         classNode.accept(writer)
         return writer.toByteArray()
     }

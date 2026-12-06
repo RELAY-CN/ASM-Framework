@@ -7,6 +7,8 @@ package kim.der.relaycn.asm.transformer
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.api.annotation.FieldValue
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import org.objectweb.asm.tree.ClassNode
 
 /**
@@ -30,6 +32,7 @@ class AsmProcessor : AsmTransformer() {
      *
      * @param className 类名（内部名称）
      * @param classNode 目标类节点
+     * @param source 本次转换的依赖 classfile 来源
      * @return 如果至少一个改写生效则返回 true
      * @throws AsmTransformException ASM 应用失败时抛出
      *
@@ -39,12 +42,14 @@ class AsmProcessor : AsmTransformer() {
     fun applyAsms(
         className: String,
         classNode: ClassNode,
-    ): Boolean = applyAsms(className, classNode, AsmRegistry.getForTarget(className))
+        source: ClassFileSource,
+    ): Boolean = applyAsms(className, classNode, AsmRegistry.getForTarget(className), ClassHierarchy(source, classNode))
 
     private fun applyAsms(
         className: String,
         classNode: ClassNode,
         asms: List<AsmInfo>,
+        hierarchy: ClassHierarchy,
     ): Boolean {
         if (asms.isEmpty()) {
             return false
@@ -67,7 +72,7 @@ class AsmProcessor : AsmTransformer() {
 
         asms.forEach { asmInfo ->
             try {
-                val context = TargetClassContext(className, classNode, asmInfo, originalFieldAccessBySignature)
+                val context = TargetClassContext(className, classNode, asmInfo, hierarchy, originalFieldAccessBySignature)
                 context.transformationBoundFieldNames = boundFieldNames
                 if (context.applyAsm()) {
                     transformed = true
@@ -106,10 +111,12 @@ class AsmProcessor : AsmTransformer() {
         }
 
         val readResult = readClassWithReader(className, classfileBuffer)
-        val transformed = applyAsms(className, readResult.classNode, asms)
+        // 入口加载器只转换一次；参数验证和写帧共享来源及当前目标节点。
+        val hierarchy = ClassHierarchy(ClassFileSource.fromLoader(loader), readResult.classNode)
+        val transformed = applyAsms(className, readResult.classNode, asms, hierarchy)
 
         return if (transformed) {
-            writeClass(readResult.classNode, loader, readResult.classReader)
+            writeClass(readResult.classNode, hierarchy, readResult.classReader)
         } else {
             classfileBuffer
         }
