@@ -5,6 +5,7 @@
 package kim.der.relaycn.asm.injector
 
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.injector.util.HandlerInstances
 import java.lang.reflect.Method
 
 /**
@@ -41,7 +42,8 @@ abstract class AbstractAsmInjector(
     /**
      * 获取 ASM 实例。
      *
-     * 优先尝试获取 Kotlin `object` 的 `INSTANCE` 字段；若不存在，则调用无参构造器创建新实例。
+     * 优先读取公开、静态且类型为声明类自身的 `INSTANCE`；其他类调用无参构造器创建新实例。
+     * 只有实际获取实例时才触发类初始化，生成调用指令时仅检查字段元数据。
      *
      * @return ASM 实例
      * @throws RuntimeException `INSTANCE` 为空，或普通类无法通过无参构造器创建实例时抛出
@@ -49,44 +51,26 @@ abstract class AbstractAsmInjector(
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
-    protected fun getAsmInstance(): Any =
-        try {
-            val instanceField = asmInfo.asmClass.getDeclaredField("INSTANCE")
-            instanceField.isAccessible = true
-            instanceField.get(null) ?: throw RuntimeException("INSTANCE is null")
-        } catch (e: NoSuchFieldException) {
-            // 如果没有 INSTANCE，尝试创建新实例
-            try {
-                asmInfo.asmClass.getDeclaredConstructor().newInstance()
-            } catch (e2: Exception) {
-                throw RuntimeException("Cannot create instance of asm class: ${asmInfo.asmClass.name}", e2)
-            }
+    protected fun getAsmInstance(): Any {
+        HandlerInstances.singletonField(asmInfo.asmClass)?.let { field ->
+            // 保留受保护反射入口对非公开声明类的兼容；生成的运行期调用仍遵守 JVM 访问规则。
+            field.isAccessible = true
+            return field.get(null) ?: throw RuntimeException("${asmInfo.asmClass.name}.INSTANCE is null")
         }
-
-    /**
-     * 尝试获取 Kotlin `object` 的 `INSTANCE` 字段。
-     *
-     * @return object 单例实例；不存在 `INSTANCE` 字段时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2025-11-24
-     */
-    private fun tryGetKotlinObjectInstance(): Any? =
-        try {
-            val instanceField = asmInfo.asmClass.getDeclaredField("INSTANCE")
-            instanceField.isAccessible = true
-            instanceField.get(null)
-        } catch (e: NoSuchFieldException) {
-            null
+        return try {
+            asmInfo.asmClass.getDeclaredConstructor().newInstance()
+        } catch (failure: ReflectiveOperationException) {
+            throw RuntimeException("Cannot create instance of asm class: ${asmInfo.asmClass.name}", failure)
         }
+    }
 
     /**
      * 检查当前 ASM 类是否是 Kotlin `object`。
      *
-     * @return 能读取到非空 `INSTANCE` 字段时返回 `true`
+     * @return 存在满足生成字节码访问契约的 `INSTANCE` 字段时返回 `true`，不读取字段值
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
-    protected fun isKotlinObject(): Boolean = tryGetKotlinObjectInstance() != null
+    protected fun isKotlinObject(): Boolean = HandlerInstances.singletonField(asmInfo.asmClass) != null
 }

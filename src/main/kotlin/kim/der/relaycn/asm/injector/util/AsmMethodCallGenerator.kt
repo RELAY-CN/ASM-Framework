@@ -81,7 +81,6 @@ object AsmMethodCallGenerator {
         bindings: ParameterMapper.BindingContext,
     ) {
         val instanceType = Type.getType(asmInfo.asmClass)
-        val isKotlinObject = isKotlinObject(asmInfo)
         val isMethodStatic = (asmMethod.modifiers and Modifier.STATIC) != 0
 
         // 确定调用方式
@@ -90,7 +89,7 @@ object AsmMethodCallGenerator {
 
         // 如果需要实例调用，加载实例
         if (!useStaticCall) {
-            if (isKotlinObject) {
+            if (HandlerInstances.singletonField(asmInfo.asmClass) != null) {
                 // Kotlin object：加载 INSTANCE 字段
                 il.add(
                     FieldInsnNode(
@@ -431,21 +430,4 @@ object AsmMethodCallGenerator {
         }
     }
 
-    /**
-     * 检查 ASM 类是否是 Kotlin `object`。
-     *
-     * @param asmInfo ASM 注册信息
-     * @return 能读取到非空 `INSTANCE` 字段时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2025-11-24
-     */
-    private fun isKotlinObject(asmInfo: AsmInfo): Boolean =
-        try {
-            val instanceField = asmInfo.asmClass.getDeclaredField("INSTANCE")
-            instanceField.isAccessible = true
-            instanceField.get(null) != null
-        } catch (e: Exception) {
-            false
-        }
 }

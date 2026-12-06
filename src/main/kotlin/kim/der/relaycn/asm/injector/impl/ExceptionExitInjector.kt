@@ -10,6 +10,7 @@ import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
+import kim.der.relaycn.asm.injector.util.LocalSlots
 import kim.der.relaycn.asm.injector.util.ParameterMapper
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -56,7 +57,7 @@ internal class ExceptionExitInjector(method: Method, asmInfo: AsmInfo) : Abstrac
 
         val isStatic = target.access and Opcodes.ACC_STATIC != 0
         val types = Type.getArgumentTypes(target.desc)
-        var nextSlot = localEnd(target)
+        var nextSlot = LocalSlots.nextFree(target)
         val prefix = InsnList()
         val receiverSlot = if (isStatic) 0 else nextSlot++
         if (!isStatic) {
@@ -106,28 +107,4 @@ internal class ExceptionExitInjector(method: Method, asmInfo: AsmInfo) : Abstrac
         return true
     }
 
-    /**
-     * 同时考虑 maxLocals 和此前注入但尚未写回的临时槽位，避免覆盖其他注入器的数据。
-     *
-     * @param target 已包含前置改写的目标方法
-     * @return 首个未占用槽位；宽类型按两个槽位计算
-     */
-    private fun localEnd(target: MethodNode): Int {
-        val parameterEnd = Type.getArgumentTypes(target.desc).sumOf { it.size } +
-            if (target.access and Opcodes.ACC_STATIC == 0) 1 else 0
-        var end = maxOf(target.maxLocals, parameterEnd)
-        for (instruction in target.instructions) {
-            when (instruction) {
-                is VarInsnNode -> {
-                    val width = when (instruction.opcode) {
-                        Opcodes.LLOAD, Opcodes.LSTORE, Opcodes.DLOAD, Opcodes.DSTORE -> 2
-                        else -> 1
-                    }
-                    end = maxOf(end, instruction.`var` + width)
-                }
-                is IincInsnNode -> end = maxOf(end, instruction.`var` + 1)
-            }
-        }
-        return end
-    }
 }

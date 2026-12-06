@@ -8,6 +8,7 @@ import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.injector.AsmInjectorFactory
 import kim.der.relaycn.asm.injector.impl.DefaultReturnValueProvider
+import kim.der.relaycn.asm.injector.util.HandlerInstances
 import kim.der.relaycn.asm.injector.util.InlineCodeGenerator
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
 import kim.der.relaycn.asm.injector.util.OperationLinker
@@ -594,17 +595,8 @@ class TargetClassContext(
      * 参考 Mixin-master 的实现，为需要实例调用的 Mixin 方法创建静态字段缓存实例
      */
     private fun ensureSingletonField() {
-        // 检查是否是 Kotlin object（有 INSTANCE 字段）
-        val isKotlinObject =
-            try {
-                asmInfo.asmClass.getDeclaredField("INSTANCE")
-                true
-            } catch (e: NoSuchFieldException) {
-                false
-            }
-
-        // 如果是 Kotlin object，不需要创建静态字段
-        if (isKotlinObject) {
+        // 与所有调用生成器使用同一字段契约，避免普通同名字段导致缓存缺失。
+        if (HandlerInstances.singletonField(asmInfo.asmClass) != null) {
             return
         }
 
@@ -1841,11 +1833,6 @@ class TargetClassContext(
                         injectionCount = 1
                         break
                     }
-                }
-                // 如果没有找到 RETURN，在末尾添加
-                if (injectionCount == 0) {
-                    addInlineCode(target, inlineCode)
-                    injectionCount = 1
                 }
                 injectionCount
             }
@@ -3565,7 +3552,7 @@ class TargetClassContext(
         }
 
         val ownerType = Type.getType(asmInfo.asmClass)
-        if (isAsmKotlinObject()) {
+        if (HandlerInstances.singletonField(asmInfo.asmClass) != null) {
             il.add(
                 FieldInsnNode(
                     Opcodes.GETSTATIC,
@@ -3630,15 +3617,6 @@ class TargetClassContext(
         }
         return candidate
     }
-
-    private fun isAsmKotlinObject(): Boolean =
-        try {
-            val instanceField = asmInfo.asmClass.getDeclaredField("INSTANCE")
-            instanceField.isAccessible = true
-            instanceField.get(null) != null
-        } catch (_: NoSuchFieldException) {
-            false
-        }
 
     private fun isWrapMethodParameterCompatible(
         expected: Type,

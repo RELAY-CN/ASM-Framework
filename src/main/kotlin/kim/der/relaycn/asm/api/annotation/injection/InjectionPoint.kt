@@ -34,7 +34,7 @@ enum class InjectionPoint {
     /** 方法开头 */
     HEAD,
 
-    /** 方法结尾（所有 RETURN 之前） */
+    /** 正常返回前；普通注入匹配所有 RETURN，inline 匹配首个 RETURN。没有 RETURN 时为零命中。 */
     TAIL,
 
     /** 返回前（每个 RETURN 之前） */

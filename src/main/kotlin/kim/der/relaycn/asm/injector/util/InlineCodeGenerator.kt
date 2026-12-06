@@ -224,7 +224,7 @@ object InlineCodeGenerator {
 
         val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
         val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
-        val isKotlinObject = isKotlinObject(asmInfo)
+        val isKotlinObject = HandlerInstances.singletonField(asmInfo.asmClass) != null
         val asmClassName = Type.getType(asmInfo.asmClass).internalName
 
         // 计算参数占用的局部变量数
@@ -306,7 +306,7 @@ object InlineCodeGenerator {
         asmInfo: AsmInfo,
         targetClassName: String,
     ) {
-        if (!isKotlinObject(asmInfo)) {
+        if (HandlerInstances.singletonField(asmInfo.asmClass) == null) {
             return
         }
 
@@ -408,15 +408,6 @@ object InlineCodeGenerator {
         target: MethodNode,
         il: InsnList,
     ): Int = minOf(65535, maxOf(target.maxStack, il.size() * 2 + 8))
-
-    private fun isKotlinObject(asmInfo: AsmInfo): Boolean =
-        try {
-            val instanceField = asmInfo.asmClass.getDeclaredField("INSTANCE")
-            instanceField.isAccessible = true
-            instanceField.get(null) != null
-        } catch (e: Exception) {
-            false
-        }
 
     /**
      * 计算参数占用的局部变量槽数

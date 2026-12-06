@@ -9,6 +9,7 @@ import kim.der.relaycn.asm.api.annotation.CallbackInfo
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
+import kim.der.relaycn.asm.injector.util.LocalSlots
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -46,7 +47,6 @@ class ReturnInjector(
         val injectAnnotation = asmMethod.getAnnotation(AsmInject::class.java) ?: return 0
         val instructions = target.instructions
         var injectionCount = 0
-        val isStatic = (target.access and Opcodes.ACC_STATIC) != 0
 
         // 检查是否需要 CallbackInfo
         val needsCallbackInfo = AsmMethodCallGenerator.needsCallbackInfo(asmMethod)
@@ -54,6 +54,8 @@ class ReturnInjector(
         // 查找所有 RETURN 指令
         val insns = instructions.toArray()
         val returnType = Type.getReturnType(target.desc)
+        // 所有出口都先写后读同类型临时值，可复用槽位；仅首个需要临时值的命中扫描一次。
+        val temporaryStart by lazy(LazyThreadSafetyMode.NONE) { LocalSlots.nextFree(target) }
 
         var matchedOrdinal = 0
         for (insn in insns) {
@@ -69,7 +71,7 @@ class ReturnInjector(
                 // 先保存返回值到局部变量
                 var returnVarIndex: Int? = null
                 if (returnType != Type.VOID_TYPE) {
-                    returnVarIndex = allocateLocalVariable(target, returnType, null)
+                    returnVarIndex = temporaryStart
                     when (returnType.sort) {
                         Type.BOOLEAN, Type.BYTE, Type.SHORT, Type.INT, Type.CHAR -> {
                             il.add(VarInsnNode(Opcodes.ISTORE, returnVarIndex))
@@ -99,7 +101,7 @@ class ReturnInjector(
                             val returnVarSize = if (returnType.sort == Type.LONG || returnType.sort == Type.DOUBLE) 2 else 1
                             returnVarIndex + returnVarSize
                         } else {
-                            allocateLocalVariable(target, Type.getType(CallbackInfo::class.java), null)
+                            temporaryStart
                         }
                     il.add(VarInsnNode(Opcodes.ASTORE, callbackVarIndex))
 
@@ -222,73 +224,6 @@ class ReturnInjector(
         currentOrdinal: Int,
         requestedOrdinal: Int,
     ): Boolean = requestedOrdinal < 0 || currentOrdinal == requestedOrdinal
-
-    /**
-     * 分配新的局部变量槽位。
-     *
-     * 该方法会避开目标方法参数、局部变量表、已有变量访问指令，以及调用方指定的已分配槽位。
-     *
-     * @param target 目标方法
-     * @param type 待分配局部变量的类型
-     * @param existingVarIndex 已分配的局部变量起始槽位；非空时新槽位会分配在它之后
-     * @return 新局部变量的起始槽位
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2025-11-24
-     */
-    private fun allocateLocalVariable(
-        target: MethodNode,
-        type: Type,
-        existingVarIndex: Int? = null,
-    ): Int {
-        val isStatic = (target.access and Opcodes.ACC_STATIC) != 0
-        var varIndex = if (isStatic) 0 else 1
-
-        // 计算参数占用的局部变量数量
-        val paramTypes = Type.getArgumentTypes(target.desc)
-        for (paramType in paramTypes) {
-            varIndex += if (paramType.sort == Type.LONG || paramType.sort == Type.DOUBLE) 2 else 1
-        }
-
-        // 查找所有局部变量的最大索引
-        for (localVar in target.localVariables) {
-            val needsDoubleSlot = localVar.desc == "J" || localVar.desc == "D"
-            val end = localVar.index + (if (needsDoubleSlot) 2 else 1)
-            varIndex = maxOf(varIndex, end)
-        }
-
-        // 查找所有指令中的局部变量引用
-        for (insn in target.instructions.toArray()) {
-            if (insn is VarInsnNode) {
-                val needsDoubleSlot =
-                    when (insn.opcode) {
-                        Opcodes.LLOAD, Opcodes.LSTORE, Opcodes.DLOAD, Opcodes.DSTORE -> true
-                        else -> false
-                    }
-                val end = insn.`var` + (if (needsDoubleSlot) 2 else 1)
-                varIndex = maxOf(varIndex, end)
-            }
-        }
-
-        // 如果已有分配的变量，从它之后开始
-        if (existingVarIndex != null) {
-            // existingVarIndex 是已分配变量的起始索引，需要加上它的大小
-            // 为了安全，假设它最多占用2个槽
-            varIndex = maxOf(varIndex, existingVarIndex + 2)
-        }
-
-        // 返回分配的起始索引（在分配之前）
-        val allocatedIndex = varIndex
-
-        // 为当前类型分配空间
-        if (type.sort == Type.LONG || type.sort == Type.DOUBLE) {
-            varIndex += 2
-        } else {
-            varIndex += 1
-        }
-
-        return allocatedIndex
-    }
 
     companion object {
         private val RETURN_OPS =

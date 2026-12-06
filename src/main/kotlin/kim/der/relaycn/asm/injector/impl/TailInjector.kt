@@ -10,6 +10,7 @@ import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.impl.TailInjector.Companion.RETURN_OPS
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
+import kim.der.relaycn.asm.injector.util.LocalSlots
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -20,7 +21,7 @@ import java.lang.reflect.Method
  * TAIL 注入器。
  *
  * 在目标方法的返回指令之前插入 ASM 方法调用。当前实现会对每个 RETURN 位置插入调用副本；
- * 若方法没有 RETURN 指令，则退回到方法末尾插入。非 `void` 目标方法使用 [CallbackInfo] 首参时，
+ * 若方法没有 RETURN 指令则为零命中，不在异常出口或无限循环末尾插入。非 `void` 目标方法使用 [CallbackInfo] 首参时，
  * 注入器会把当前返回值预置到回调对象，并在 handler 调用后回写回调中的返回值。
  * 当 [AsmInject.cancellable] 为 `true` 时，TAIL handler 可通过 [CallbackInfo.setReturnValue] 或
  * [CallbackInfo.cancel] 标记取消；取消分支会直接返回回调值，不再继续后续 TAIL 注入逻辑。
@@ -50,6 +51,8 @@ class TailInjector(
         val returnType = Type.getReturnType(target.desc)
         val instructions = target.instructions
         var injectionCount = 0
+        // 同一方法各出口返回类型相同，且临时值总是先写后读，无需为每个出口重复分配。
+        val temporaryStart by lazy(LazyThreadSafetyMode.NONE) { LocalSlots.nextFree(target) }
 
         for (insn in instructions.toArray()) {
             if (insn is InsnNode && insn.opcode in RETURN_OPS) {
@@ -58,7 +61,8 @@ class TailInjector(
                     buildTailInjection(
                         target = target,
                         returnType = returnType,
-                        needsCallbackInfo = needsCallbackInfo,
+                        returnVarIndex = if (returnType != Type.VOID_TYPE) temporaryStart else null,
+                        callbackVarIndex = if (needsCallbackInfo) temporaryStart + returnType.size else null,
                         cancellable = injectAnnotation?.cancellable == true,
                         localCaptureAnchor = insn,
                     ),
@@ -67,32 +71,7 @@ class TailInjector(
             }
         }
 
-        // 如果没有找到 RETURN，在最后添加
-        if (injectionCount == 0 && instructions.size() > 0) {
-            instructions.insertBefore(
-                instructions.last,
-                buildTailInjection(
-                    target = target,
-                    returnType = returnType,
-                    needsCallbackInfo = needsCallbackInfo,
-                    cancellable = injectAnnotation?.cancellable == true,
-                    localCaptureAnchor = instructions.last,
-                ),
-            )
-            injectionCount = 1
-        } else if (instructions.size() == 0) {
-            instructions.add(
-                buildTailInjection(
-                    target = target,
-                    returnType = returnType,
-                    needsCallbackInfo = needsCallbackInfo,
-                    cancellable = injectAnnotation?.cancellable == true,
-                    localCaptureAnchor = null,
-                ),
-            )
-            injectionCount = 1
-        }
-
+        // ATHROW 的栈顶是异常对象，不能按目标返回类型保存；零命中交由上层契约校验。
         return injectionCount
     }
 
@@ -104,7 +83,8 @@ class TailInjector(
      *
      * @param target 目标方法
      * @param returnType 目标方法返回类型
-     * @param needsCallbackInfo handler 是否需要回调首参
+     * @param returnVarIndex 所有出口复用的返回值槽；void 时为 null
+     * @param callbackVarIndex 所有出口复用的回调槽；无回调时为 null
      * @param cancellable 回调是否允许取消
      * @param localCaptureAnchor 当前 TAIL 返回点指令，用于 [kim.der.relaycn.asm.api.annotation.Local] 作用域判断
      * @return 可插入到目标返回点前的指令列表
@@ -115,20 +95,17 @@ class TailInjector(
     private fun buildTailInjection(
         target: MethodNode,
         returnType: Type,
-        needsCallbackInfo: Boolean,
+        returnVarIndex: Int?,
+        callbackVarIndex: Int?,
         cancellable: Boolean,
         localCaptureAnchor: AbstractInsnNode?,
     ): InsnList {
         val il = InsnList()
-        var returnVarIndex: Int? = null
-
-        if (returnType != Type.VOID_TYPE) {
-            returnVarIndex = allocateLocalVariable(target, returnType)
+        if (returnVarIndex != null) {
             il.add(storeReturnValue(returnType, returnVarIndex))
         }
 
-        var callbackVarIndex: Int? = null
-        if (needsCallbackInfo) {
+        if (callbackVarIndex != null) {
             AsmMethodCallGenerator.generateCallbackInfoCreation(
                 il = il,
                 asmMethod = asmMethod,
@@ -136,13 +113,6 @@ class TailInjector(
                 returnValueType = returnType.takeIf { it != Type.VOID_TYPE },
                 returnValueVarIndex = returnVarIndex,
             )
-            callbackVarIndex =
-                allocateLocalVariable(
-                    target = target,
-                    type = Type.getType(CallbackInfo::class.java),
-                    existingVarIndex = returnVarIndex,
-                    existingType = returnType.takeIf { it != Type.VOID_TYPE },
-                )
             il.add(VarInsnNode(Opcodes.ASTORE, callbackVarIndex))
         }
 
@@ -160,7 +130,7 @@ class TailInjector(
             AsmMethodCallGenerator.generatePopReturnValue(il, asmMethod)
         }
 
-        if (needsCallbackInfo && callbackVarIndex != null) {
+        if (callbackVarIndex != null) {
             if (returnType != Type.VOID_TYPE && returnVarIndex != null) {
                 applyCallbackReturnValue(il, callbackVarIndex, returnType, returnVarIndex)
                 if (cancellable) {
@@ -259,69 +229,6 @@ class TailInjector(
         il.add(JumpInsnNode(Opcodes.IFEQ, continueLabel))
         il.add(InstructionUtil.makeReturn(returnType))
         il.add(continueLabel)
-    }
-
-    /**
-     * 分配新的局部变量槽位。
-     *
-     * 该方法会避开目标方法参数、LocalVariableTable、已有变量访问指令，以及调用方指定的已分配槽位。
-     * TAIL 注入会先暂存返回值，不能覆盖当前返回点仍可见的业务局部变量。
-     *
-     * @param target 目标方法
-     * @param type 待分配局部变量的类型
-     * @param existingVarIndex 已分配局部变量起始槽位
-     * @param existingType 已分配局部变量类型
-     * @return 新局部变量的起始槽位
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2025-11-24
-     */
-    private fun allocateLocalVariable(
-        target: MethodNode,
-        type: Type,
-        existingVarIndex: Int? = null,
-        existingType: Type? = null,
-    ): Int {
-        val isStatic = (target.access and Opcodes.ACC_STATIC) != 0
-        var varIndex = if (isStatic) 0 else 1
-
-        // 计算参数占用的局部变量数量
-        val paramTypes = Type.getArgumentTypes(target.desc)
-        for (paramType in paramTypes) {
-            varIndex += if (paramType.sort == Type.LONG || paramType.sort == Type.DOUBLE) 2 else 1
-        }
-
-        varIndex = maxOf(varIndex, target.maxLocals)
-
-        // 查找局部变量表中的最大占用槽位，避免覆盖当前仍可见的业务局部变量。
-        for (localVar in target.localVariables) {
-            val needsDoubleSlot = localVar.desc == "J" || localVar.desc == "D"
-            val end = localVar.index + if (needsDoubleSlot) 2 else 1
-            varIndex = maxOf(varIndex, end)
-        }
-
-        // 查找已有 Var 指令引用的最大槽位，兼容缺失或不完整的 LocalVariableTable。
-        for (insn in target.instructions.toArray()) {
-            if (insn is VarInsnNode) {
-                val needsDoubleSlot =
-                    when (insn.opcode) {
-                        Opcodes.LLOAD, Opcodes.LSTORE, Opcodes.DLOAD, Opcodes.DSTORE -> true
-                        else -> false
-                    }
-                val end = insn.`var` + if (needsDoubleSlot) 2 else 1
-                varIndex = maxOf(varIndex, end)
-            }
-        }
-
-        if (existingVarIndex != null && existingType != null) {
-            varIndex =
-                maxOf(
-                    varIndex,
-                    existingVarIndex + if (existingType.sort == Type.LONG || existingType.sort == Type.DOUBLE) 2 else 1,
-                )
-        }
-
-        return varIndex
     }
 
     companion object {

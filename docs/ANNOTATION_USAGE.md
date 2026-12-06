@@ -34,8 +34,10 @@ gradle jacocoTestReport
 ```
 
 报告位于 `build/reports/jacoco/test/html/index.html` 和
-`build/reports/jacoco/test/jacocoTestReport.xml`。动态 ClassLoader 产物会先经过
-`CheckClassAdapter.verify`，再定义并实际调用；覆盖率数字应以报告 XML 的真实计数为准，不能据此宣称 100%。
+`build/reports/jacoco/test/jacocoTestReport.xml`。使用 `TestBytecode.verifyAndLoad` 的测试先在独立
+ClassLoader 中定义转换产物，再用同一加载器执行 `CheckClassAdapter.verify`，随后实际调用。
+其他测试的 ASM 校验范围见各测试实现；`-Xverify:all` 覆盖 JVM 实际加载的类。
+报告保留完整生产类分母，但不收集独立 agent 子 JVM 的覆盖率；数字以 XML 的真实计数为准，不能据此宣称 100%。
 
 ## 类与成员结构
 
@@ -116,6 +118,12 @@ NEW 重定向测试涉及独立 ClassLoader 时，通过反射构造夹具实例
 | `@JvmField @field:Shadow var` | 让占位属性生成直接字段访问；类型、static/instance 形态必须匹配目标字段。object 字段是静态字段，实例字段使用普通 Mixin class |
 | `@JvmField @field:AsmDelete` | 将删除注解明确放到 JVM 字段；删除后其他方法不得再引用该字段 |
 | 普通 Kotlin 属性 | 通常生成 getter/setter。`@Shadow` 不会自动把访问器调用改为字段访问；需要直接字段映射时采用 `@JvmField`，需要桥接时用普通函数配合 `@Accessor` |
+
+单例识别只检查公开、静态、自身类型的 `INSTANCE` 字段，兼容 Kotlin object 和等价 Java 单例。
+普通类的实例字段、错误类型字段或 private 同名字段不会被误当作 object；普通实例 handler 仍需可访问的无参构造器。
+生成字节码遵守 JVM 可访问性，Mixin 类及被调用方法必须对目标类可访问。
+注册和生成调用时不读取 `INSTANCE`，类初始化推迟到实际执行 handler；纯 inline 体若不再引用 Mixin，就不会初始化它。
+这些边界由 `HandlerInstanceContractTest` 在 HEAD、INVOKE、ModifyReturnValue、WrapMethod 与 inline 路径验证。
 
 `@AsmMixin` 填写目标类的 JVM internal name，`@AsmInject.method` 填写 JVM 方法名和描述符，不包含 owner。
 顶层函数通常在 `文件名Kt`，属性对应 getter/setter，

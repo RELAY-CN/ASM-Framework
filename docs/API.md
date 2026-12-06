@@ -452,6 +452,11 @@ handler 参数对应原调用参数，返回值需要与原调用返回类型兼
 以及普通非替换指令点注入的 handler 返回值不会参与目标方法结果，框架会在调用后丢弃该返回值以保持栈平衡。
 省略 `method` 时，handler 名称必须与目标方法名一致，并且只能匹配到一个包含兼容注入点的同名目标方法；存在多个兼容重载时需要显式写出目标方法签名。
 
+`TAIL` 只观察正常返回：普通注入匹配所有 RETURN，inline TAIL 保留首个 RETURN 的既有语义。
+没有 RETURN 的纯抛错或无限循环方法为零命中，不再向末尾追加指令；默认命中数约束会在转换期报错。
+旧代码若依赖末尾回退观察异常，应迁到 `EXCEPTION_EXIT`，用 `@Thrown` 接收逸出异常；
+多版本可选规则可用显式 `method` 配合 `@Group(min = 0)`，保持 handler 命中数参数为默认值。
+
 需要在 `HEAD`、`TAIL` 或普通 `INVOKE` / `INVOKE_ASSIGN` 的 `BEFORE` / `AFTER` 注入中提前返回时，必须设置 `cancellable = true`。未声明可取消的 `CallbackInfo` 调用 `cancel()` 会抛出
 `IllegalStateException`，避免配置错误被静默忽略。对于非 `void` 目标方法，可取消回调调用 `setReturnValue(...)`
 会同时标记取消，并提前返回该值。普通 `RETURN` 与非 `void` `TAIL` 注入会先把原始返回值预置到 `CallbackInfo`，handler 调用
