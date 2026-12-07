@@ -9,6 +9,10 @@ import org.gradle.api.attributes.Attribute
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.bundling.Jar
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
@@ -145,6 +149,24 @@ tasks.assemble { dependsOn(agentJar) }
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = TestExceptionFormat.FULL
+    }
+    val testTaskPath = path
+    // 只汇总真正执行的根测试套件；UP-TO-DATE 不伪装成重新执行测试。
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) = Unit
+        override fun beforeTest(testDescriptor: TestDescriptor) = Unit
+        override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) = Unit
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent == null) {
+                println("Test summary [$testTaskPath]: ${result.resultType}; " +
+                    "total=${result.testCount}, passed=${result.successfulTestCount}, " +
+                    "failed=${result.failedTestCount}, skipped=${result.skippedTestCount}")
+            }
+        }
+    })
     jvmArgs("-Xverify:all")
     dependsOn(mainJar, agentJar)
     inputs.file(mainJar.flatMap { it.archiveFile }).withPropertyName("mainJar")
