@@ -17,7 +17,7 @@ data class AsmScanFailure(
     /**
      * 失败的类名、包名或 JAR 路径。
      *
-     * 具体取值取决于失败发生在单类加载、包资源枚举还是 JAR 扫描阶段。
+     * 具体取值取决于失败发生在 classfile 解析、包资源枚举还是 JAR 扫描阶段。
      */
     val className: String,
 

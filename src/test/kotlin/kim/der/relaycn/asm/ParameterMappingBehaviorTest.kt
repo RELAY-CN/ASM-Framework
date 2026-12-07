@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.AsmMixin
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
@@ -128,14 +130,15 @@ class ParameterMappingBehaviorTest {
         ParameterMapper.loadParameters(
             InsnList(),
             method,
-            LocalOnlyHandler::class.java.getMethod("capture", String::class.java),
+            TestMixins.method(LocalOnlyHandler::class.java, "capture(Ljava/lang/String;)Ljava/lang/String;"),
+            TestMixins.hierarchy(javaClass),
             localCaptureContext = ParameterMapper.LocalCaptureContext(anchor, TARGET),
         )
     }
 
     private fun transform(mixin: Class<*>, isStatic: Boolean): Class<*> {
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(TARGET, targetBytes(isStatic), javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(TARGET, targetBytes(isStatic), TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             fun define(): Class<*> = defineClass(TARGET, bytes, 0, bytes.size)
         }.define()

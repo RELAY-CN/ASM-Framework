@@ -158,7 +158,7 @@ internal object DirectStringArgumentMatcher {
     private fun analysisOwner(asmInfo: AsmInfo): String =
         asmInfo.targetClassName
             ?: asmInfo.targets.firstOrNull()
-            ?: Type.getType(asmInfo.asmClass).internalName
+            ?: asmInfo.asmClass.type.internalName
 
     /**
      * 判断调用描述符中的参数来源是否包含指定的直接 `LDC String`。

@@ -3,6 +3,8 @@
  */
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.fixture.AddFieldReferenceFixtures.*
 import kim.der.relaycn.asm.transformer.AsmProcessor
 import org.junit.jupiter.api.AfterEach
@@ -121,8 +123,8 @@ class AddFieldReferenceTest {
 
     /** 注册唯一 fixture，转换后通过独立加载器触发 JVM 的真实字节码校验。 */
     private fun transformAndLoad(mixin: Class<*>): Class<*> {
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(TARGET_NAME, targetBytes(), javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(TARGET_NAME, targetBytes(), TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             /** 定义独立目标类，让 JVM 校验映射后的字段指令。 */
             fun defineTarget(): Class<*> = defineClass(TARGET_NAME.replace('/', '.'), bytes, 0, bytes.size)

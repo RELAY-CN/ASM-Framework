@@ -37,7 +37,7 @@ internal object InstructionUtil {
                     Opcodes.GETSTATIC,
                     getWrapper(type).internalName,
                     "TYPE",
-                    Type.getDescriptor(Class::class.java),
+                    "Ljava/lang/Class;",
                 )
             else -> LdcInsnNode(type)
         }

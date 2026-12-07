@@ -9,6 +9,7 @@ import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.ModifyExpressionValue
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
@@ -31,8 +32,8 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyExpressionValue 注入器。
@@ -81,12 +82,13 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class ModifyExpressionValueInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val at: At,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在匹配表达式产生值后改写该值。
      *
@@ -765,11 +767,11 @@ class ModifyExpressionValueInjector(
         expressionType: Type,
         allowThrowableSubtypeReturn: Boolean,
     ): Boolean {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
         if (asmParamTypes.isEmpty() || !isHandlerParameterCompatible(expressionType, asmParamTypes[0])) {
             return false
         }
-        return isHandlerReturnCompatible(expressionType, Type.getReturnType(asmMethod), allowThrowableSubtypeReturn)
+        return isHandlerReturnCompatible(expressionType, Type.getReturnType(asmMethod.descriptor), allowThrowableSubtypeReturn)
     }
 
     /**
@@ -961,7 +963,7 @@ class ModifyExpressionValueInjector(
      * @throws IllegalArgumentException handler 没有参数时抛出
      */
     private fun requireHandlerExpressionArgumentType(): Type {
-        val handlerParams = Type.getArgumentTypes(asmMethod)
+        val handlerParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (handlerParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@ModifyExpressionValue handler ${asmMethod.name} must take at least one argument for the original expression value",
@@ -1067,7 +1069,7 @@ class ModifyExpressionValueInjector(
                 return Type.getObjectType(previous.desc)
             }
             if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getType(String::class.java)
+                return Type.getObjectType("java/lang/String")
             }
             inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
             return null
@@ -1418,7 +1420,7 @@ class ModifyExpressionValueInjector(
                 continue
             }
 
-            val throwableType = Type.getType(Throwable::class.java)
+            val throwableType = Type.getObjectType("java/lang/Throwable")
             val targetParamCount = validateHandlerSignature(target, throwableType, allowThrowableSubtypeReturn = true)
             val il = buildExpressionValueModification(target, throwableType, targetParamCount)
             target.instructions.insertBefore(insn, il)
@@ -1500,9 +1502,9 @@ class ModifyExpressionValueInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1528,7 +1530,7 @@ class ModifyExpressionValueInjector(
         expressionType: Type,
         allowThrowableSubtypeReturn: Boolean = false,
     ): Int {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
         if (asmParamTypes.isEmpty() || !isHandlerParameterCompatible(expressionType, asmParamTypes[0])) {
             throw IllegalArgumentException(
                 "@ModifyExpressionValue handler ${asmMethod.name} first parameter must be $expressionType " +
@@ -1537,7 +1539,7 @@ class ModifyExpressionValueInjector(
             )
         }
 
-        val asmReturnType = Type.getReturnType(asmMethod)
+        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isHandlerReturnCompatible(expressionType, asmReturnType, allowThrowableSubtypeReturn)) {
             throw IllegalArgumentException(
                 "@ModifyExpressionValue handler ${asmMethod.name} return type $asmReturnType " +
@@ -1593,10 +1595,7 @@ class ModifyExpressionValueInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -1621,7 +1620,9 @@ class ModifyExpressionValueInjector(
         if (handlerReturnType == Type.VOID_TYPE) {
             return false
         }
-        if (allowThrowableSubtypeReturn && Throwable::class.java.isAssignableFrom(asmMethod.returnType)) {
+        if (allowThrowableSubtypeReturn &&
+            hierarchy.isAssignableFrom(Type.getObjectType("java/lang/Throwable"), asmMethod.returnType)
+        ) {
             return true
         }
         if (!expressionType.isReferenceType() || !handlerReturnType.isReferenceType()) {
@@ -1632,10 +1633,7 @@ class ModifyExpressionValueInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expressionClass = loadReferenceClass(expressionType)
-            expressionClass.isAssignableFrom(asmMethod.returnType)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(expressionType, asmMethod.returnType)
     }
 
     /**
@@ -1657,31 +1655,12 @@ class ModifyExpressionValueInjector(
         il: InsnList,
         expressionType: Type,
     ) {
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (expressionType != handlerReturnType && expressionType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, expressionType.internalName))
         }
     }
 
-    /**
-     * 使用 ASM 类所在 ClassLoader 加载引用类型对应的运行时类。
-     *
-     * 数组类型使用描述符转换出的二进制名称，普通对象类型使用 ASM 的 class name。
-     *
-     * @param type 待加载的引用类型
-     * @return 对应的运行时 [Class]
-     * @throws ClassNotFoundException 运行时类无法加载时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 查找与 `NEW` 指令配对的构造器调用。
@@ -1824,7 +1803,7 @@ class ModifyExpressionValueInjector(
             return
         }
 
-        val ownerType = Type.getType(asmInfo.asmClass)
+        val ownerType = asmInfo.asmClass.type
         if (isKotlinObject()) {
             il.add(
                 FieldInsnNode(
@@ -1857,9 +1836,9 @@ class ModifyExpressionValueInjector(
     /**
      * 判断 handler 方法是否为静态方法。
      *
-     * @return handler 带有 [Modifier.STATIC] 标志时返回 `true`
+     * @return handler 带有 [Opcodes.ACC_STATIC] 标志时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Modifier.STATIC) != 0
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
     /**
      * 判断当前表达式匹配序号是否满足用户声明的 ordinal 过滤。

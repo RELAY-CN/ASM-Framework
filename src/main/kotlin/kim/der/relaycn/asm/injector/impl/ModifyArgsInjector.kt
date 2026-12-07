@@ -9,6 +9,7 @@ import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
@@ -25,8 +26,8 @@ import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyArgs 注入器。
@@ -48,12 +49,13 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class ModifyArgsInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val at: At,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在匹配调用点前插入参数组修改逻辑。
      *
@@ -176,9 +178,9 @@ class ModifyArgsInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -208,7 +210,7 @@ class ModifyArgsInjector(
         callParamTypes: Array<Type>,
         argSlots: List<Int>,
     ) {
-        val argsType = Type.getType(Args::class.java)
+        val argsType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Args")
         il.add(TypeInsnNode(Opcodes.NEW, argsType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(callParamTypes.size))
@@ -247,7 +249,7 @@ class ModifyArgsInjector(
         argumentIndex: Int,
         argumentType: Type,
     ) {
-        val argsType = Type.getType(Args::class.java)
+        val argsType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Args")
         il.add(VarInsnNode(Opcodes.ALOAD, argsIndex))
         il.add(LdcInsnNode(argumentIndex))
         il.add(
@@ -273,15 +275,15 @@ class ModifyArgsInjector(
      * @throws IllegalArgumentException handler 首参、返回值或目标方法参数前缀不兼容时抛出
      */
     private fun validateHandlerSignature(target: MethodNode): Int {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
-        val argsType = Type.getType(Args::class.java)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
+        val argsType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Args")
         if (asmParamTypes.isEmpty() || asmParamTypes[0] != argsType) {
             throw IllegalArgumentException(
                 "@ModifyArgs handler ${asmMethod.name} first parameter must be Args, actual ${asmParamTypes.toList()}",
             )
         }
 
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType != Type.VOID_TYPE) {
             throw IllegalArgumentException("@ModifyArgs handler ${asmMethod.name} must return void, actual $returnType")
         }
@@ -333,10 +335,7 @@ class ModifyArgsInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -346,25 +345,6 @@ class ModifyArgsInjector(
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
 
-    /**
-     * 使用 Mixin 类加载器解析引用类型对应的 Java Class。
-     *
-     * 引用兼容性校验需要真实类层级；数组类型使用描述符形式解析，对象类型使用类名解析。
-     *
-     * @param type 待解析的 ASM 引用类型
-     * @return 对应的 Java Class
-     * @throws ClassNotFoundException 类加载器无法解析该类型时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 按 handler 签名需要加载目标方法参数前缀。
@@ -445,7 +425,7 @@ class ModifyArgsInjector(
             return
         }
 
-        val ownerType = Type.getType(asmInfo.asmClass)
+        val ownerType = asmInfo.asmClass.type
         if (isKotlinObject()) {
             il.add(
                 FieldInsnNode(
@@ -480,9 +460,9 @@ class ModifyArgsInjector(
      *
      * Kotlin companion 或 object 中带 `@JvmStatic` 的方法会按静态 handler 调用。
      *
-     * @return handler 具有 [Modifier.STATIC] 标记时返回 `true`
+     * @return handler 具有 [Opcodes.ACC_STATIC] 标记时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Modifier.STATIC) != 0
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
     /**
      * 判断当前匹配调用点序号是否满足用户声明的 ordinal 过滤。

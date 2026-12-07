@@ -6,18 +6,24 @@
 
 ### 1. 添加依赖
 
+本文示例对应当前 classfile API。先在框架仓库执行：
+
+```bash
+gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal
+```
+
 ```kotlin
 repositories {
+    mavenLocal()
     mavenCentral()
-    maven("https://jitpack.io")
 }
 
 dependencies {
-    implementation("com.github.RELAY-CN:ASM-Framework:fd45fcc0d3")
+    implementation("kim.der.relay-cn:ASM-Framework:local")
 }
 ```
 
-示例固定到包含 JAR/DEX 静态调用重定向的提交。Maven Central 发布坐标为 `kim.der.relay-cn:ASM-Framework:<version>`，使用前请确认所需版本已发布。
+旧版 Class 注册 API 不适用于本文示例，升级见 [classfile API 迁移](API.md#classfile-api-迁移)。Maven Central 发布坐标为 `kim.der.relay-cn:ASM-Framework:<version>`，使用前请确认所需版本已发布且包含新 API。
 
 Java/Kotlin 包名统一为 `kim.der.relaycn.asm`。升级后请同步更新 import、反射类名及字节码中的类名引用，并重新编译使用方代码。
 
@@ -69,19 +75,18 @@ package com.example
 
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.transformer.AsmProcessor
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
 import java.nio.file.Files
 import java.nio.file.Path
 
 fun main() {
-    val loader = DemoMixin::class.java.classLoader
-    val originalBytes = requireNotNull(
-        loader.getResourceAsStream("com/example/TargetClass.class")
-    ).use { it.readBytes() }
-    AsmRegistry.register(DemoMixin::class.java)
+    val source = ClassFileSource.fromLoader(Thread.currentThread().contextClassLoader)
+    val originalBytes = requireNotNull(source.read("com/example/TargetClass"))
+    AsmRegistry.register(requireNotNull(source.read("com/example/DemoMixin")), source)
     val transformed = AsmProcessor().transform(
         className = "com/example/TargetClass",
         classfileBuffer = originalBytes,
-        loader = loader,
+        source = source,
     )
     val output = Path.of("build/transformed/com/example/TargetClass.class")
     Files.createDirectories(output.parent)
@@ -146,7 +151,7 @@ val result = redirect.transform(inputBytes)
 
 ## 使用开发版
 
-在本仓库执行 `gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal`，消费项目从 `mavenLocal()` 引用 `kim.der.relay-cn:ASM-Framework:local`。团队构建可使用上方固定提交的 JitPack 坐标；升级时一起更新提交号。
+上方 `local` 坐标仅用于本地联调。团队构建应固定到已发布且包含 classfile API 的版本或 JitPack 提交，升级时同步重新编译全部消费者。
 
 ## Maven Central 发布
 

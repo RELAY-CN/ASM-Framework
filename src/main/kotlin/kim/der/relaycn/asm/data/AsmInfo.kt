@@ -29,7 +29,7 @@ data class AsmInfo(
      *
      * 通常是带 [kim.der.relaycn.asm.api.annotation.AsmMixin] 的 Kotlin `object` 或 class。
      */
-    val asmClass: Class<*>,
+    val asmClass: MixinClass,
 
     /**
      * 精确匹配的目标类 internal name 列表。
@@ -59,12 +59,8 @@ data class AsmInfo(
      */
     val registrationOrder: Long = 0L,
 ) {
-    // 元数据不加入主构造器，保留公开构造器、copy 与解构方法的二进制签名。
     /** 当前查询目标类 internal name，仅用于本次转换快照。 */
     internal var targetClassName: String? = null
-
-    /** 扫描时捕获的 ASM classfile，供转换复用并保持反射类与字节码来源一致。 */
-    internal var asmClassBytes: ByteArray? = null
 
     /** 仅由转换上下文的私有副本持有；禁止写入注册表缓存，避免并发转换串用可变节点。 */
     internal var targetClassNode: ClassNode? = null

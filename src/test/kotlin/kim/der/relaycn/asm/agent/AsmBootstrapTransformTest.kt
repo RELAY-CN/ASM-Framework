@@ -1,5 +1,7 @@
 package kim.der.relaycn.asm.agent
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.api.annotation.Accessor
 import kim.der.relaycn.asm.api.annotation.AsmMixin
@@ -28,9 +30,9 @@ class AsmBootstrapTransformTest {
     @Test
     fun usesOneRegistrationSnapshotEvenWhenMatcherRegistersAnotherMixin() {
         var matcherCalls = 0
-        AsmRegistry.registerWithPathMatcher(RemoveDiscardMixin::class.java) {
+        TestMixins.registerWithPathMatcher(RemoveDiscardMixin::class.java) {
             if (matcherCalls++ == 0) {
-                AsmRegistry.registerWithPathMatcher(MissingAccessorMixin::class.java) { true }
+                TestMixins.registerWithPathMatcher(MissingAccessorMixin::class.java) { true }
             }
             true
         }
@@ -49,7 +51,7 @@ class AsmBootstrapTransformTest {
 
     @Test
     fun keepsCapturedMixinWhenMatcherClearsRegistry() {
-        AsmRegistry.registerWithPathMatcher(RemoveDiscardMixin::class.java) {
+        TestMixins.registerWithPathMatcher(RemoveDiscardMixin::class.java) {
             AsmRegistry.clear()
             true
         }
@@ -69,7 +71,7 @@ class AsmBootstrapTransformTest {
 
     @Test
     fun matchedButUnchangedInputKeepsOriginalArray() {
-        AsmRegistry.register(EmptyMixin::class.java)
+        TestMixins.register(EmptyMixin::class.java)
         val bytes = targetBytes()
         assertSame(bytes, AsmBootstrap().transform(null, TARGET, null, null, bytes))
     }
@@ -77,7 +79,7 @@ class AsmBootstrapTransformTest {
     @Test
     fun matchingFailurePropagatesOriginalException() {
         val sentinel = IllegalStateException("matcher failed")
-        AsmRegistry.registerWithPathMatcher(EmptyMixin::class.java) { throw sentinel }
+        TestMixins.registerWithPathMatcher(EmptyMixin::class.java) { throw sentinel }
         val failure = assertFailsWith<IllegalStateException> {
             AsmBootstrap().transform(null, TARGET, null, null, targetBytes())
         }
@@ -86,8 +88,8 @@ class AsmBootstrapTransformTest {
 
     @Test
     fun failedMixinPreservesInputAndReportsCauseAndContext() {
-        AsmRegistry.register(RemoveDiscardMixin::class.java)
-        AsmRegistry.register(MissingAccessorMixin::class.java)
+        TestMixins.register(RemoveDiscardMixin::class.java)
+        TestMixins.register(MissingAccessorMixin::class.java)
         val bytes = targetBytes()
         val original = bytes.copyOf()
 
@@ -105,7 +107,7 @@ class AsmBootstrapTransformTest {
 
     @Test
     fun transformedCompressedFramesLoadAndExecuteBranchesAndCatch() {
-        AsmRegistry.register(RemoveDiscardMixin::class.java)
+        TestMixins.register(RemoveDiscardMixin::class.java)
         AsmBootstrap()
         // AsmCore 是服务端实际使用的入口；执行产物验证展开与重算 frame 没有破坏控制流。
         val transformed = AsmCore.transform(javaClass.classLoader, TARGET, targetBytes())

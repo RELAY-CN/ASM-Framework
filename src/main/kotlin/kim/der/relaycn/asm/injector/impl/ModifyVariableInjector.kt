@@ -7,6 +7,7 @@ package kim.der.relaycn.asm.injector.impl
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
@@ -22,8 +23,8 @@ import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyVariable 注入器。
@@ -52,15 +53,16 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class ModifyVariableInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val injectionPoint: InjectionPoint,
     private val variableIndex: Int,
     variableNames: Array<String> = emptyArray(),
     private val ordinal: Int,
     private val slice: Slice = Slice(),
     private val argsOnly: Boolean = false,
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     private val requestedVariableNames = normalizeVariableNames(variableNames)
 
     // 空白变量名不能静默丢弃，否则精确过滤会退化成全变量匹配。
@@ -318,7 +320,7 @@ class ModifyVariableInjector(
      * @throws IllegalArgumentException handler 未声明原变量值参数时抛出
      */
     private fun requireHandlerVariableArgumentType(): Type {
-        val handlerParams = Type.getArgumentTypes(asmMethod)
+        val handlerParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (handlerParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@ModifyVariable handler ${asmMethod.name} must take at least one argument for the original variable value",
@@ -408,7 +410,7 @@ class ModifyVariableInjector(
                 return Type.getObjectType(previous.desc)
             }
             if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getType(String::class.java)
+                return Type.getObjectType("java/lang/String")
             }
             inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
             return null
@@ -639,9 +641,9 @@ class ModifyVariableInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -665,7 +667,7 @@ class ModifyVariableInjector(
         target: MethodNode,
         variableType: Type,
     ): Int {
-        val handlerParams = Type.getArgumentTypes(asmMethod)
+        val handlerParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (handlerParams.isEmpty() || !isHandlerParameterCompatible(variableType, handlerParams[0])) {
             throw IllegalArgumentException(
                 "@ModifyVariable handler ${asmMethod.name} first parameter must be $variableType " +
@@ -673,7 +675,7 @@ class ModifyVariableInjector(
             )
         }
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isHandlerReturnCompatible(variableType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@ModifyVariable handler ${asmMethod.name} return type $handlerReturnType must match variable type $variableType",
@@ -727,10 +729,7 @@ class ModifyVariableInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -740,25 +739,6 @@ class ModifyVariableInjector(
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
 
-    /**
-     * 使用 Mixin 类加载器解析引用类型对应的 Java Class。
-     *
-     * 引用兼容性校验需要真实类层级；数组类型使用描述符形式解析，对象类型使用类名解析。
-     *
-     * @param type 待解析的 ASM 引用类型
-     * @return 对应的 Java Class
-     * @throws ClassNotFoundException 类加载器无法解析该类型时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 判断 handler 返回类型是否能写回目标变量槽位。
@@ -788,10 +768,7 @@ class ModifyVariableInjector(
         ) {
             return true
         }
-        return runCatching {
-            val variableClass = loadReferenceClass(variableType)
-            variableClass.isAssignableFrom(asmMethod.returnType)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(variableType, asmMethod.returnType)
     }
 
     /**
@@ -807,7 +784,7 @@ class ModifyVariableInjector(
         il: InsnList,
         variableType: Type,
     ) {
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (variableType != handlerReturnType && variableType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, variableType.internalName))
         }
@@ -854,7 +831,7 @@ class ModifyVariableInjector(
             return
         }
 
-        val ownerType = Type.getType(asmInfo.asmClass)
+        val ownerType = asmInfo.asmClass.type
         if (isKotlinObject()) {
             il.add(
                 FieldInsnNode(
@@ -897,9 +874,9 @@ class ModifyVariableInjector(
      *
      * Kotlin companion 或 object 中带 `@JvmStatic` 的方法会按静态 handler 调用。
      *
-     * @return handler 具有 [Modifier.STATIC] 标记时返回 `true`
+     * @return handler 具有 [Opcodes.ACC_STATIC] 标记时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Modifier.STATIC) != 0
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
     /**
      * 解析 LOAD/STORE 模式使用的切片指令范围。

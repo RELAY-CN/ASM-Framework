@@ -9,18 +9,22 @@ import kim.der.relaycn.asm.api.annotation.AsmInject;
 import kim.der.relaycn.asm.api.annotation.AsmMixin;
 import kim.der.relaycn.asm.api.annotation.InjectionPoint;
 import kim.der.relaycn.asm.transformer.AsmProcessor;
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource;
+import java.util.Objects;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Opcodes;
 
 /**
  * 对比不同 agent JAR 的真实 RETURN 转换耗时与线程分配量，不作为有时间阈值的单元测试。
- * 用同一 JVM 参数分别执行：java -Xmx512m -cp before-agent.jar scripts/HandlerTransformBenchmark.java。
+ * 先用 javac -cp agent.jar -d build/benchmark scripts/HandlerTransformBenchmark.java 编译，
+ * 再把 agent.jar 与 build/benchmark 加入 classpath 执行本类；classfile 注册需要可读取的编译产物。
  * 输入、预热和测量次数固定，五批中位数降低单次 GC 干扰；结果只代表本机合成输入。
  */
 public final class HandlerTransformBenchmark {
     private static final String TARGET = "benchmark/ReturnTarget";
     private static volatile int sink;
+    private static final ClassFileSource SOURCE = ClassFileSource.fromLoader(HandlerTransformBenchmark.class.getClassLoader());
 
     @AsmMixin(TARGET)
     public static class StaticHandler {
@@ -40,10 +44,10 @@ public final class HandlerTransformBenchmark {
         memory.setThreadAllocatedMemoryEnabled(true);
         System.out.println("java=" + System.getProperty("java.version"));
         System.out.println("handler,returns,iterations,median_us_per_transform,median_bytes_per_transform");
-        for (Class<?> handler : new Class<?>[] {StaticHandler.class, InstanceHandler.class}) {
+        for (String handler : new String[] {"StaticHandler", "InstanceHandler"}) {
             for (int returns : new int[] {1, 64, 512}) {
                 AsmRegistry.clear();
-                AsmRegistry.register(handler);
+                AsmRegistry.register(Objects.requireNonNull(SOURCE.read("HandlerTransformBenchmark$" + handler)), SOURCE);
                 AsmProcessor processor = new AsmProcessor();
                 byte[] input = target(returns);
                 int iterations = Math.max(40, 2000 / returns);
@@ -59,14 +63,14 @@ public final class HandlerTransformBenchmark {
                 }
                 Arrays.sort(times);
                 Arrays.sort(allocations);
-                System.out.printf(java.util.Locale.ROOT, "%s,%d,%d,%.3f,%d%n", handler.getSimpleName(), returns,
+                System.out.printf(java.util.Locale.ROOT, "%s,%d,%d,%.3f,%d%n", handler, returns,
                     iterations, times[2] / 1000.0, allocations[2]);
             }
         }
     }
 
     private static void transform(AsmProcessor processor, byte[] input) {
-        sink = processor.transform(TARGET, input, HandlerTransformBenchmark.class.getClassLoader()).length;
+        sink = processor.transform(TARGET, input, SOURCE).length;
     }
 
     private static byte[] target(int returns) {

@@ -1,5 +1,7 @@
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.fixture.OperationSemanticsFixtures
 import kim.der.relaycn.asm.transformer.AsmProcessor
@@ -138,11 +140,11 @@ class OperationSemanticsTest {
     }
 
     private fun transform(name: String, bytes: ByteArray, mixin: Class<*>): Class<*> {
-        AsmRegistry.register(mixin)
+        TestMixins.register(mixin)
         val loader = object : ClassLoader(javaClass.classLoader) {
             fun define(content: ByteArray): Class<*> = defineClass(name.replace('/', '.'), content, 0, content.size)
         }
-        return loader.define(AsmProcessor().transform(name, bytes, loader))
+        return loader.define(AsmProcessor().transform(name, bytes, kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(loader)))
     }
 
     @AsmMixin(SUBJECT_NAME)

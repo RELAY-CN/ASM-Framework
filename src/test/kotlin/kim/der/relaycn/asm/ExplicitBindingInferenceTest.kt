@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.transformer.AsmProcessor
 import kim.der.relaycn.asm.transformer.AsmTransformException
@@ -110,8 +112,8 @@ class ExplicitBindingInferenceTest {
             }
         }
         writer.visitEnd()
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(TARGET, writer.toByteArray(), javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(TARGET, writer.toByteArray(), TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             fun define(): Class<*> = defineClass(TARGET, bytes, 0, bytes.size)
         }.define()

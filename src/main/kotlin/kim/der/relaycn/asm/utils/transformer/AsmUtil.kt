@@ -39,7 +39,7 @@ internal object AsmUtil {
     /**
      * 将 [ClassNode] 写回 classfile 字节码。
      *
-     * @param loader frame 计算时用于解析类型层级的类加载器；可为 `null`
+     * @param source frame 计算所用的依赖字节码来源
      * @param classNode 待写回的类节点
      * @param flags 传给 [SafeClassWriter] 的写入标志
      * @return 写回后的 classfile 字节码
@@ -48,11 +48,11 @@ internal object AsmUtil {
      * @date 2025-11-24
      */
     fun write(
-        loader: ClassLoader?,
+        source: ClassFileSource,
         classNode: ClassNode,
         vararg flags: Int,
     ): ByteArray {
-        val writer = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader), classNode), toFlag(*flags))
+        val writer = SafeClassWriter(null, ClassHierarchy(source, classNode), toFlag(*flags))
         classNode.accept(writer)
         return writer.toByteArray()
     }

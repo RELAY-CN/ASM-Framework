@@ -9,6 +9,7 @@ import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.WrapWithCondition
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
@@ -31,8 +32,8 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * WrapWithCondition 注入器。
@@ -85,12 +86,13 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class WrapWithConditionInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val at: At,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在匹配的方法调用、`invokedynamic` 调用、调用返回值、字段读取、字段写入、数组元素读取、数组元素写入、数组长度读取、
      * 对象构造结果、局部变量读取或写入、`CHECKCAST` 类型转换、`INSTANCEOF` 类型判断、常量加载、条件跳转或抛异常点插入条件包裹逻辑。
@@ -1206,7 +1208,7 @@ class WrapWithConditionInjector(
         insn: AbstractInsnNode,
         requestedConstant: String?,
     ): Type? {
-        val handlerFirstParam = Type.getArgumentTypes(asmMethod).firstOrNull()
+        val handlerFirstParam = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
         if (isBooleanConstantOpcode(insn)) {
             if (requestedConstant != null &&
                 isBooleanLiteral(requestedConstant) &&
@@ -1400,9 +1402,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1503,7 +1505,7 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESTATIC,
-                Type.getInternalName(DefaultReturnValueProvider::class.java),
+                "kim/der/relaycn/asm/injector/impl/DefaultReturnValueProvider",
                 "defaultValue",
                 "(Ljava/lang/Class;)Ljava/lang/Object;",
                 false,
@@ -1550,9 +1552,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1635,9 +1637,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1689,9 +1691,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1803,9 +1805,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1890,9 +1892,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1973,9 +1975,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2020,9 +2022,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2051,7 +2053,7 @@ class WrapWithConditionInjector(
         skipOriginalLabel: LabelNode,
     ): InsnList {
         val il = InsnList()
-        val throwableType = Type.getType(Throwable::class.java)
+        val throwableType = Type.getObjectType("java/lang/Throwable")
         val throwableIndex = nextLocalIndex(target)
 
         il.add(VarInsnNode(Opcodes.ASTORE, throwableIndex))
@@ -2061,9 +2063,9 @@ class WrapWithConditionInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2088,7 +2090,7 @@ class WrapWithConditionInjector(
         target: MethodNode,
         callInsn: MethodInsnNode,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
@@ -2096,7 +2098,7 @@ class WrapWithConditionInjector(
         }
 
         val expectedCallParams = buildExpectedHandlerParams(callInsn)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedCallParams.size) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} parameter count mismatch: " +
@@ -2153,7 +2155,7 @@ class WrapWithConditionInjector(
         target: MethodNode,
         callInsn: InvokeDynamicInsnNode,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
@@ -2161,7 +2163,7 @@ class WrapWithConditionInjector(
         }
 
         val expectedCallParams = Type.getArgumentTypes(callInsn.desc)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedCallParams.size) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} parameter count mismatch: " +
@@ -2221,14 +2223,14 @@ class WrapWithConditionInjector(
         target: MethodNode,
         callReturnType: Type,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition INVOKE_ASSIGN handler ${asmMethod.name} must receive call return value",
@@ -2280,7 +2282,7 @@ class WrapWithConditionInjector(
         target: MethodNode,
         fieldInsn: FieldInsnNode,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
@@ -2288,7 +2290,7 @@ class WrapWithConditionInjector(
         }
 
         val expectedFieldParams = buildExpectedFieldAssignHandlerParams(fieldInsn)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedFieldParams.size) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} parameter count mismatch: " +
@@ -2345,7 +2347,7 @@ class WrapWithConditionInjector(
         target: MethodNode,
         fieldInsn: FieldInsnNode,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
@@ -2353,7 +2355,7 @@ class WrapWithConditionInjector(
         }
 
         val expectedArrayParams = buildExpectedArrayAssignHandlerParams(fieldInsn)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedArrayParams.size) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} parameter count mismatch: " +
@@ -2425,14 +2427,14 @@ class WrapWithConditionInjector(
         target: MethodNode,
         fieldType: Type,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition FIELD handler ${asmMethod.name} must receive original field value",
@@ -2487,14 +2489,14 @@ class WrapWithConditionInjector(
         target: MethodNode,
         loadType: Type,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition LOAD handler ${asmMethod.name} must receive original local value",
@@ -2549,14 +2551,14 @@ class WrapWithConditionInjector(
         target: MethodNode,
         storeType: Type,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition STORE handler ${asmMethod.name} must receive original local value",
@@ -2611,14 +2613,14 @@ class WrapWithConditionInjector(
         target: MethodNode,
         constantType: Type,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition CONSTANT handler ${asmMethod.name} must receive original constant value",
@@ -2673,14 +2675,14 @@ class WrapWithConditionInjector(
         target: MethodNode,
         newType: Type,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition NEW handler ${asmMethod.name} must receive constructed object",
@@ -2735,14 +2737,14 @@ class WrapWithConditionInjector(
         target: MethodNode,
         castType: Type,
     ): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition CAST handler ${asmMethod.name} must receive original cast value",
@@ -2793,14 +2795,14 @@ class WrapWithConditionInjector(
      * @date 2026-06-05
      */
     private fun validateInstanceofHandlerSignature(target: MethodNode): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition INSTANCEOF handler ${asmMethod.name} must receive original boolean result",
@@ -2848,14 +2850,14 @@ class WrapWithConditionInjector(
      * @throws IllegalArgumentException handler 返回值、原分支结果参数或追加目标参数不兼容时抛出
      */
     private fun validateJumpHandlerSignature(target: MethodNode): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition JUMP handler ${asmMethod.name} must receive original branch result",
@@ -2906,14 +2908,14 @@ class WrapWithConditionInjector(
      * @date 2026-06-05
      */
     private fun validateSwitchHandlerSignature(target: MethodNode): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition SWITCH handler ${asmMethod.name} must receive original selector",
@@ -2961,15 +2963,15 @@ class WrapWithConditionInjector(
      * @throws IllegalArgumentException handler 返回值、异常参数或追加目标参数不兼容时抛出
      */
     private fun validateThrowHandlerSignature(target: MethodNode): Int {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType.sort != Type.BOOLEAN) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
-        val throwableType = Type.getType(Throwable::class.java)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
+        val throwableType = Type.getObjectType("java/lang/Throwable")
         if (actualParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition THROW handler ${asmMethod.name} must receive original throwable",
@@ -3376,7 +3378,7 @@ class WrapWithConditionInjector(
      * @date 2026-05-31
      */
     private fun requireHandlerLocalArgumentType(pointName: String): Type {
-        val handlerParams = Type.getArgumentTypes(asmMethod)
+        val handlerParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (handlerParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapWithCondition handler ${asmMethod.name} must take at least one argument for the local variable $pointName value",
@@ -3496,7 +3498,7 @@ class WrapWithConditionInjector(
                 return Type.getObjectType(previous.desc)
             }
             if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getType(String::class.java)
+                return Type.getObjectType("java/lang/String")
             }
             inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
             return null
@@ -3666,7 +3668,7 @@ class WrapWithConditionInjector(
      * 判断 handler 参数类型是否能接收期望值。
      *
      * 基础类型必须完全一致；引用类型允许 handler 使用相同类型、父类型、`Object` 或 `kotlin.Any`。
-     * 类加载失败时按不兼容处理。
+     * 按 classfile 继承关系判断，缺少必要资源或继承关系无效时转换失败。
      *
      * @param expected 注入点会压入 handler 的实际值类型
      * @param actual handler 声明的参数类型
@@ -3687,10 +3689,7 @@ class WrapWithConditionInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -3700,25 +3699,6 @@ class WrapWithConditionInjector(
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
 
-    /**
-     * 使用 Mixin 类加载器加载 ASM 引用类型。
-     *
-     * 数组类型会使用描述符形式加载，对象类型使用 Java 类名加载。
-     *
-     * @param type ASM 引用类型
-     * @return 已加载的 Java class
-     * @throws ClassNotFoundException 目标引用类型无法由当前类加载器解析时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 把目标方法开头的参数加载到 handler 调用栈。
@@ -3796,7 +3776,7 @@ class WrapWithConditionInjector(
             return
         }
 
-        val ownerType = Type.getType(asmInfo.asmClass)
+        val ownerType = asmInfo.asmClass.type
         if (isKotlinObject()) {
             il.add(
                 FieldInsnNode(
@@ -3831,7 +3811,7 @@ class WrapWithConditionInjector(
      *
      * @return handler 带有 `static` 修饰符时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Modifier.STATIC) != 0
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
     /**
      * 判断当前命中序号是否满足注解声明的 ordinal 过滤。

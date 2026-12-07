@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.fixture.FieldValueFixtures
@@ -136,7 +138,7 @@ class FieldValueBindingTest {
         val binding = if (bindFirst) EarlyBindingMixin::class.java else LateBindingMixin::class.java
         for (deletion in listOf(DeleteLatentMixin::class.java, RemoveLatentMixin::class.java, RemoveLatentFieldMixin::class.java)) {
             AsmRegistry.clear()
-            AsmRegistry.register(deletion)
+            TestMixins.register(deletion)
             val failure = assertThrows(AsmTransformException::class.java) {
                 val type = transform(JAVA_TARGET, binding) { node ->
                     // 没有原始读写或初始化指令，确保失败只来自跨 Mixin 的绑定/删除组合。
@@ -192,7 +194,7 @@ class FieldValueBindingTest {
     @Test
     fun doesNotLoadOrInitializeTargetClassToResolveFields() {
         val name = "unavailable/FieldTarget"
-        AsmRegistry.registerWithPathMatcher(InstanceMixin::class.java) { it == name }
+        TestMixins.registerWithPathMatcher(InstanceMixin::class.java) { it == name }
         val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
         writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null)
         writer.visitField(Opcodes.ACC_PRIVATE, "state", "Ljava/lang/String;", null, null).visitEnd()
@@ -204,7 +206,7 @@ class FieldValueBindingTest {
         val node = ClassNode().also { ClassReader(writer.toByteArray()).accept(it, 0) }
         node.fields.single().access = Opcodes.ACC_PRIVATE or Opcodes.ACC_STATIC
         val source = ClassWriter(0).also(node::accept).toByteArray()
-        val bytes = AsmProcessor().transform(name, source, javaClass.classLoader)
+        val bytes = AsmProcessor().transform(name, source, TestMixins.source(javaClass))
         val transformed = ClassNode().also { ClassReader(bytes).accept(it, 0) }
         val field = transformed.methods.single().instructions.filterIsInstance<FieldInsnNode>()
             .single { it.name == "state" }
@@ -241,8 +243,11 @@ class FieldValueBindingTest {
     @Test
     fun directFactoryReportsMissingClassMetadata() {
         val node = readTarget(JAVA_TARGET)
-        val handler = TestReflection.method(InstanceMixin::class.java, "observe(Ljava/lang/String;)V")
-        val injector = AsmInjectorFactory.createInjector(InjectionPoint.HEAD, handler, AsmInfo(InstanceMixin::class.java, listOf(JAVA_TARGET)))
+        val handler = TestMixins.method(InstanceMixin::class.java, "observe(Ljava/lang/String;)V")
+        val injector = AsmInjectorFactory.createInjector(
+            InjectionPoint.HEAD, handler, TestMixins.info(InstanceMixin::class.java, listOf(JAVA_TARGET)),
+            TestMixins.hierarchy(javaClass),
+        )
         val failure = assertThrows(IllegalStateException::class.java) { injector.inject(node.methods.single { it.name == "run" }) }
         assertTrue(failure.message.orEmpty().contains("target class metadata"), failure.message)
     }
@@ -254,8 +259,8 @@ class FieldValueBindingTest {
     private fun transform(name: String, mixin: Class<*>, change: (ClassNode) -> Unit = {}): Class<*> {
         val node = readTarget(name).also(change)
         val source = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS).also(node::accept).toByteArray()
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(name, source, javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(name, source, TestMixins.source(javaClass))
         return TestBytecode.verifyAndLoad(bytes, javaClass.classLoader)
     }
 

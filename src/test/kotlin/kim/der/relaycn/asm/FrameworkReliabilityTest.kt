@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.Accessor
 import kim.der.relaycn.asm.api.annotation.AddField
 import kim.der.relaycn.asm.api.annotation.AddInterface
@@ -81,11 +83,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun transformFailsFastInsteadOfWritingPartiallyTransformedClass() {
-        AsmRegistry.register(RemoveKeepMethodMixin::class.java)
-        AsmRegistry.register(MissingAccessorMixin::class.java)
+        TestMixins.register(RemoveKeepMethodMixin::class.java)
+        TestMixins.register(MissingAccessorMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
@@ -335,8 +337,8 @@ class FrameworkReliabilityTest {
     }
 
     @Test
-    @DisplayName("公开文档应固定 JitPack 依赖并保留 Maven Local 与 Central 发布说明")
-    fun documentationContractsKeepPinnedDependencyAndPublishingInstructions() {
+    @DisplayName("公开文档应提供匹配当前 API 的本地依赖并保留发布说明")
+    fun documentationContractsKeepCurrentDependencyAndPublishingInstructions() {
         val overview = Files.readString(Path.of("docs", "getting-started.md"))
         val guide = Files.readString(Path.of("docs", "GUIDE.md"))
         val dependencySections = mapOf(
@@ -344,20 +346,20 @@ class FrameworkReliabilityTest {
             "GUIDE.md" to requiredSection(guide, "### 添加依赖", "### 使用 ASM 注解"),
         )
 
-        // 消费示例锁定同一提交；发布坐标另行校验，避免把 Central 占位版本当成可复制依赖。
+        // 新 API 未绑定远端发行版时，示例必须包含完整的本地发布步骤。
         dependencySections.forEach { (document, section) ->
             assertThat(section)
-                .`as`("%s 应提供固定提交的 JitPack 仓库与依赖", document)
-                .contains("mavenCentral()", "maven(\"https://jitpack.io\")")
-                .contains("implementation(\"com.github.RELAY-CN:ASM-Framework:fd45fcc0d3\")")
+                .`as`("%s 应使用当前源码发布的本地依赖", document)
+                .contains("mavenCentral()", "mavenLocal()")
+                .contains("implementation(\"kim.der.relay-cn:ASM-Framework:local\")")
+                .contains("gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal")
                 .doesNotContain("implementation(\"kim.der.relay-cn:ASM-Framework:<version>\")")
         }
         assertThat(requiredSection(overview, "## 使用开发版", "## Maven Central 发布"))
-            .`as`("本地联调应说明无签名发布命令、仓库和消费坐标")
-            .contains("gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal")
-            .contains("mavenLocal()", "kim.der.relay-cn:ASM-Framework:local")
+            .`as`("团队构建应固定兼容 classfile API 的已发布版本")
+            .contains("classfile API", "重新编译全部消费者")
         assertThat(overview)
-            .`as`("Central 发布坐标应与固定 JitPack 消费示例并存")
+            .`as`("Central 发布坐标应与本地消费示例并存")
             .contains("Maven Central 发布坐标为 `kim.der.relay-cn:ASM-Framework:<version>`")
         assertThat(overview.substringAfter("## Maven Central 发布"))
             .`as`("Central 发布说明应保留构建签名和等待发布确认的命令")
@@ -1233,7 +1235,7 @@ class FrameworkReliabilityTest {
         @DisplayName("Redirect JUMP 应在真实递归方法中替换条件跳转")
         fun redirectJumpInRecursiveMethodFallsBackToBaseCase() {
             // Given
-            AsmRegistry.register(TestRecursiveJumpRedirectMixin::class.java)
+            TestMixins.register(TestRecursiveJumpRedirectMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1249,7 +1251,7 @@ class FrameworkReliabilityTest {
         @DisplayName("WrapOperation JUMP 应在真实递归方法中可调用原条件并覆盖结果")
         fun wrapOperationJumpInRecursiveMethodCanCallOriginalAndOverrideBranch() {
             // Given
-            AsmRegistry.register(TestRecursiveWrapOperationJumpMixin::class.java)
+            TestMixins.register(TestRecursiveWrapOperationJumpMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1265,7 +1267,7 @@ class FrameworkReliabilityTest {
         @DisplayName("WrapWithCondition JUMP 应在真实递归方法中阻止原条件跳转")
         fun wrapWithConditionJumpInRecursiveMethodCanDenyOriginalBranch() {
             // Given
-            AsmRegistry.register(TestRecursiveWrapConditionJumpMixin::class.java)
+            TestMixins.register(TestRecursiveWrapConditionJumpMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1281,7 +1283,7 @@ class FrameworkReliabilityTest {
         @DisplayName("ModifyExpressionValue LOAD 应在真实局部变量表中只改写 second 读取")
         fun modifyExpressionValueLoadNameSecondInTestClassOnlyChangesReturnRead() {
             // Given
-            AsmRegistry.register(ModifyExpressionValueTestLoadSecondNameMixin::class.java)
+            TestMixins.register(ModifyExpressionValueTestLoadSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1297,7 +1299,7 @@ class FrameworkReliabilityTest {
         @DisplayName("ModifyExpressionValue STORE 应在真实局部变量表中只改写 second 写入")
         fun modifyExpressionValueStoreNameSecondInTestClassOnlyChangesStoredValue() {
             // Given
-            AsmRegistry.register(ModifyExpressionValueTestStoreSecondNameMixin::class.java)
+            TestMixins.register(ModifyExpressionValueTestStoreSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1313,7 +1315,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@ModifyVariable(STORE) 应在真实局部变量表中写回 second 槽位")
         fun modifyVariableStoreNameSecondInTestClassWritesBackStoredLocal() {
             // Given
-            AsmRegistry.register(ModifyVariableNamedStoreTestMixin::class.java)
+            TestMixins.register(ModifyVariableNamedStoreTestMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1329,7 +1331,7 @@ class FrameworkReliabilityTest {
         @DisplayName("Redirect LOAD 应在真实局部变量表中只替换 second 读取")
         fun redirectLoadNameSecondInTestClassOnlyChangesReturnRead() {
             // Given
-            AsmRegistry.register(RedirectTestLoadSecondNameMixin::class.java)
+            TestMixins.register(RedirectTestLoadSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1345,7 +1347,7 @@ class FrameworkReliabilityTest {
         @DisplayName("Redirect STORE 应在真实局部变量表中只替换 second 写入")
         fun redirectStoreNameSecondInTestClassOnlyChangesStoredValue() {
             // Given
-            AsmRegistry.register(RedirectTestStoreSecondNameMixin::class.java)
+            TestMixins.register(RedirectTestStoreSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1361,7 +1363,7 @@ class FrameworkReliabilityTest {
         @DisplayName("WrapOperation LOAD 应在真实局部变量表中包裹 second 读取")
         fun wrapOperationLoadNameSecondInTestClassCanCallOriginalRead() {
             // Given
-            AsmRegistry.register(WrapOperationTestLoadSecondNameMixin::class.java)
+            TestMixins.register(WrapOperationTestLoadSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1377,7 +1379,7 @@ class FrameworkReliabilityTest {
         @DisplayName("WrapOperation STORE 应在真实局部变量表中包裹 second 写入")
         fun wrapOperationStoreNameSecondInTestClassCanCallOriginalStore() {
             // Given
-            AsmRegistry.register(WrapOperationTestStoreSecondNameMixin::class.java)
+            TestMixins.register(WrapOperationTestStoreSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1393,7 +1395,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@ModifyConstant 应在真实静态方法中只替换目标字符串常量")
         fun modifyConstantInTestB0RewritesStaticFinalStringLiteralOnly() {
             // Given
-            AsmRegistry.register(TestStaticFinalStringModifyConstantMixin::class.java)
+            TestMixins.register(TestStaticFinalStringModifyConstantMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -1415,7 +1417,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@ModifyConstant Slice 应在真实综合方法中只改写边界内分隔符")
         fun modifyConstantSliceInComprehensiveTestOnlyRewritesSeparatorsBetweenParentAndDefaultCalls() {
             // Given
-            AsmRegistry.register(TestComprehensiveModifyConstantSliceMixin::class.java)
+            TestMixins.register(TestComprehensiveModifyConstantSliceMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1436,7 +1438,7 @@ class FrameworkReliabilityTest {
         fun asmInjectInvokeStringInComprehensiveTestOnlyObservesLiteralInterfaceCall() {
             // Given
             TestComprehensiveInvokeStringObserverMixin.reset()
-            AsmRegistry.register(TestComprehensiveInvokeStringObserverMixin::class.java)
+            TestMixins.register(TestComprehensiveInvokeStringObserverMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1455,7 +1457,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@ModifyArg(INVOKE) 应在真实综合方法中只替换接口调用实参")
         fun modifyArgInvokeInComprehensiveTestReplacesLiteralInterfaceArgument() {
             // Given
-            AsmRegistry.register(TestComprehensiveModifyArgInvokeMixin::class.java)
+            TestMixins.register(TestComprehensiveModifyArgInvokeMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1473,7 +1475,7 @@ class FrameworkReliabilityTest {
         fun modifyArgsInvokeInComprehensiveTestReplacesLiteralInterfaceArgumentGroup() {
             // Given
             TestComprehensiveModifyArgsInvokeMixin.reset()
-            AsmRegistry.register(TestComprehensiveModifyArgsInvokeMixin::class.java)
+            TestMixins.register(TestComprehensiveModifyArgsInvokeMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1496,7 +1498,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@ModifyArg(INVOKE) 应改写真实闭包 invokedynamic 捕获参数")
         fun modifyArgInvokeDynamicInClosureTestRewritesCapturedBase() {
             // Given
-            AsmRegistry.register(TestClosureModifyArgInvokeDynamicMixin::class.java)
+            TestMixins.register(TestClosureModifyArgInvokeDynamicMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1517,7 +1519,7 @@ class FrameworkReliabilityTest {
         fun modifyArgsInvokeDynamicInClosureTestRewritesCapturedBaseGroup() {
             // Given
             TestClosureModifyArgsInvokeDynamicMixin.reset()
-            AsmRegistry.register(TestClosureModifyArgsInvokeDynamicMixin::class.java)
+            TestMixins.register(TestClosureModifyArgsInvokeDynamicMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1540,7 +1542,7 @@ class FrameworkReliabilityTest {
         fun wrapOperationInvokeDynamicInClosureTestReplacesRealLambdaFactory() {
             // Given
             TestClosureWrapOperationInvokeDynamicMixin.reset()
-            AsmRegistry.register(TestClosureWrapOperationInvokeDynamicMixin::class.java)
+            TestMixins.register(TestClosureWrapOperationInvokeDynamicMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1563,7 +1565,7 @@ class FrameworkReliabilityTest {
         fun modifyExpressionValueInvokeAssignInComprehensiveTestRewritesLiteralInterfaceReturnValue() {
             // Given
             TestComprehensiveModifyExpressionValueInvokeAssignMixin.reset()
-            AsmRegistry.register(TestComprehensiveModifyExpressionValueInvokeAssignMixin::class.java)
+            TestMixins.register(TestComprehensiveModifyExpressionValueInvokeAssignMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1584,7 +1586,7 @@ class FrameworkReliabilityTest {
         fun wrapWithConditionInvokeAssignInComprehensiveTestKeepsCallAndDefaultsLiteralInterfaceReturnValue() {
             // Given
             TestComprehensiveWrapConditionInvokeAssignMixin.reset()
-            AsmRegistry.register(TestComprehensiveWrapConditionInvokeAssignMixin::class.java)
+            TestMixins.register(TestComprehensiveWrapConditionInvokeAssignMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1608,7 +1610,7 @@ class FrameworkReliabilityTest {
         fun modifyReceiverInvokeInComprehensiveTestUsesReplacementReceiverForTestA0Only() {
             // Given
             TestComprehensiveModifyReceiverInvokeMixin.reset()
-            AsmRegistry.register(TestComprehensiveModifyReceiverInvokeMixin::class.java)
+            TestMixins.register(TestComprehensiveModifyReceiverInvokeMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val original = clazz.getDeclaredConstructor(String::class.java).newInstance("OriginalReceiver")
             try {
@@ -1637,7 +1639,7 @@ class FrameworkReliabilityTest {
         fun redirectFieldInTestA0ReplacesPrivateFieldReadWithoutMutatingState() {
             // Given
             TestDynamicStringFieldRedirectMixin.reset()
-            AsmRegistry.register(TestDynamicStringFieldRedirectMixin::class.java)
+            TestMixins.register(TestDynamicStringFieldRedirectMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor(String::class.java).newInstance("OriginalField")
 
@@ -1662,7 +1664,7 @@ class FrameworkReliabilityTest {
         fun wrapOperationFieldInPrivateMethodCallsOriginalReadThroughReflectionPath() {
             // Given
             TestPrivateMethodFieldWrapOperationMixin.reset()
-            AsmRegistry.register(TestPrivateMethodFieldWrapOperationMixin::class.java)
+            TestMixins.register(TestPrivateMethodFieldWrapOperationMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor(String::class.java).newInstance("PrivateField")
 
@@ -1683,7 +1685,7 @@ class FrameworkReliabilityTest {
         fun modifyExpressionValueFieldAssignInStringConstructorRewritesFinalDynamicStringWriteOnly() {
             // Given
             TestStringConstructorDynamicStringAssignMixin.reset()
-            AsmRegistry.register(TestStringConstructorDynamicStringAssignMixin::class.java)
+            TestMixins.register(TestStringConstructorDynamicStringAssignMixin::class.java)
             val clazz = transformAndLoadTestFixture()
 
             // When
@@ -1708,7 +1710,7 @@ class FrameworkReliabilityTest {
         fun wrapWithConditionNewInComprehensiveTestObservesStaticInnerConstruction() {
             // Given
             TestStaticInnerNewWrapConditionMixin.reset()
-            AsmRegistry.register(TestStaticInnerNewWrapConditionMixin::class.java)
+            TestMixins.register(TestStaticInnerNewWrapConditionMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1731,7 +1733,7 @@ class FrameworkReliabilityTest {
         fun redirectNewInComprehensiveTestRebindsInnerClassToReplacementOuterInstance() {
             // Given
             TestInnerClassNewRedirectMixin.reset()
-            AsmRegistry.register(TestInnerClassNewRedirectMixin::class.java)
+            TestMixins.register(TestInnerClassNewRedirectMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1755,7 +1757,7 @@ class FrameworkReliabilityTest {
         fun modifyExpressionValueCastInLambdaTestRewritesOnlySelectedFunctionResult() {
             // Given
             TestLambdaCastModifyExpressionValueMixin.reset()
-            AsmRegistry.register(TestLambdaCastModifyExpressionValueMixin::class.java)
+            TestMixins.register(TestLambdaCastModifyExpressionValueMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1777,7 +1779,7 @@ class FrameworkReliabilityTest {
         fun redirectCastInReflectionTestReplacesReflectedPrivateMethodResult() {
             // Given
             TestReflectionCastRedirectMixin.reset()
-            AsmRegistry.register(TestReflectionCastRedirectMixin::class.java)
+            TestMixins.register(TestReflectionCastRedirectMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor(String::class.java).newInstance("ReflectField")
 
@@ -1798,7 +1800,7 @@ class FrameworkReliabilityTest {
         fun wrapOperationCastInLambdaStreamTestCallsOriginalCastAndRewritesResult() {
             // Given
             TestLambdaStreamCastWrapOperationMixin.reset()
-            AsmRegistry.register(TestLambdaStreamCastWrapOperationMixin::class.java)
+            TestMixins.register(TestLambdaStreamCastWrapOperationMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1824,7 +1826,7 @@ class FrameworkReliabilityTest {
         fun wrapOperationInstanceofInTestClassCanCallOriginalCheckWithReplacementValue() {
             // Given
             TestInstanceofWrapOperationMixin.reset()
-            AsmRegistry.register(TestInstanceofWrapOperationMixin::class.java)
+            TestMixins.register(TestInstanceofWrapOperationMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1850,7 +1852,7 @@ class FrameworkReliabilityTest {
         fun redirectSwitchInDenseSwitchTestRewritesTableSwitchSelector() {
             // Given
             TestDenseSwitchRedirectMixin.reset()
-            AsmRegistry.register(TestDenseSwitchRedirectMixin::class.java)
+            TestMixins.register(TestDenseSwitchRedirectMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1879,7 +1881,7 @@ class FrameworkReliabilityTest {
         fun wrapOperationSwitchInSparseSwitchTestCallsOriginalAndRewritesLookupSelector() {
             // Given
             TestSparseSwitchWrapOperationMixin.reset()
-            AsmRegistry.register(TestSparseSwitchWrapOperationMixin::class.java)
+            TestMixins.register(TestSparseSwitchWrapOperationMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1908,7 +1910,7 @@ class FrameworkReliabilityTest {
         fun modifyExpressionValueArrayLengthInTestClassRewritesBareArrayLengthResult() {
             // Given
             TestArrayLengthModifyExpressionValueMixin.reset()
-            AsmRegistry.register(TestArrayLengthModifyExpressionValueMixin::class.java)
+            TestMixins.register(TestArrayLengthModifyExpressionValueMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1934,7 +1936,7 @@ class FrameworkReliabilityTest {
         fun redirectArrayLengthInTestClassReceivesArrayReferenceAndTargetParameters() {
             // Given
             TestArrayLengthRedirectMixin.reset()
-            AsmRegistry.register(TestArrayLengthRedirectMixin::class.java)
+            TestMixins.register(TestArrayLengthRedirectMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1960,7 +1962,7 @@ class FrameworkReliabilityTest {
         fun wrapWithConditionArrayLengthInTestClassCanDropBareArrayLengthResultToDefaultZero() {
             // Given
             TestArrayLengthWrapConditionMixin.reset()
-            AsmRegistry.register(TestArrayLengthWrapConditionMixin::class.java)
+            TestMixins.register(TestArrayLengthWrapConditionMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -1986,7 +1988,7 @@ class FrameworkReliabilityTest {
         fun wrapMethodVarargsInTestClassPreservesReflectionContractAndCallsOriginal() {
             // Given
             TestVarArgsWrapMethodMixin.reset()
-            AsmRegistry.register(TestVarArgsWrapMethodMixin::class.java)
+            TestMixins.register(TestVarArgsWrapMethodMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("varArgsMethod", Array<String>::class.java)
@@ -2014,7 +2016,7 @@ class FrameworkReliabilityTest {
         fun wrapMethodOverloadedMethodInTestClassMatchesDescriptorOnly() {
             // Given
             TestOverloadedTwoArgWrapMethodMixin.reset()
-            AsmRegistry.register(TestOverloadedTwoArgWrapMethodMixin::class.java)
+            TestMixins.register(TestOverloadedTwoArgWrapMethodMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -2049,7 +2051,7 @@ class FrameworkReliabilityTest {
         fun wrapOperationDefaultMethodInvokeInComprehensiveTestRewritesDefaultMethodOnly() {
             // Given
             TestDefaultMethodWrapOperationMixin.reset()
-            AsmRegistry.register(TestDefaultMethodWrapOperationMixin::class.java)
+            TestMixins.register(TestDefaultMethodWrapOperationMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -2078,7 +2080,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@RedirectAllMethods 应在真实综合方法中重定向所有匹配调用")
         fun redirectAllMethodsInComprehensiveTestRewritesEveryMatchingOrdinaryMethodCall() {
             // Given
-            AsmRegistry.register(TestComprehensiveRedirectAllMethodsMixin::class.java)
+            TestMixins.register(TestComprehensiveRedirectAllMethodsMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -2095,7 +2097,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@WrapMethod 应在真实异常方法中保留原 catch 契约")
         fun wrapMethodExceptionTestPreservesCaughtExceptionContractWhenCallingOriginal() {
             // Given
-            AsmRegistry.register(TestExceptionWrapMethodMixin::class.java)
+            TestMixins.register(TestExceptionWrapMethodMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -2116,7 +2118,7 @@ class FrameworkReliabilityTest {
         fun wrapWithConditionThrowInTestClassSkipsCustomExceptionAndKeepsFinallySideEffect() {
             // Given
             TestExceptionWrapConditionThrowMixin.reset()
-            AsmRegistry.register(TestExceptionWrapConditionThrowMixin::class.java)
+            TestMixins.register(TestExceptionWrapConditionThrowMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
             lateinit var result: String
 
@@ -2146,7 +2148,7 @@ class FrameworkReliabilityTest {
         fun redirectThrowInTestClassReplacesCustomExceptionAndKeepsCatchFinallyContract() {
             // Given
             TestExceptionRedirectThrowMixin.reset()
-            AsmRegistry.register(TestExceptionRedirectThrowMixin::class.java)
+            TestMixins.register(TestExceptionRedirectThrowMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
             lateinit var result: String
 
@@ -2173,7 +2175,7 @@ class FrameworkReliabilityTest {
         fun wrapOperationThrowInTestClassCallsOriginalAndKeepsCatchFinallyContract() {
             // Given
             TestExceptionWrapOperationThrowMixin.reset()
-            AsmRegistry.register(TestExceptionWrapOperationThrowMixin::class.java)
+            TestMixins.register(TestExceptionWrapOperationThrowMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
             lateinit var result: String
 
@@ -2205,7 +2207,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@ModifyReturnValue 应在真实方法中只改返回值并保留原副作用")
         fun modifyReturnValueInTestClassPreservesOriginalMethodSideEffect() {
             // Given
-            AsmRegistry.register(TestModifyReturnValueTestC0Mixin::class.java)
+            TestMixins.register(TestModifyReturnValueTestC0Mixin::class.java)
             val instance = newTransformedTestFixtureInstance()
             lateinit var result: String
 
@@ -2228,7 +2230,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@RemoveSynchronized 应移除真实同步方法标志并保留业务状态推进")
         fun removeSynchronizedInTestClassRemovesFlagsAndKeepsBusinessState() {
             // Given
-            AsmRegistry.register(TestRemoveSynchronizedMixin::class.java)
+            TestMixins.register(TestRemoveSynchronizedMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor().newInstance()
             val instanceMethod = clazz.getMethod("synchronizedMethod")
@@ -2257,7 +2259,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@Accessor 与 @Invoker 应桥接真实私有字段和私有方法")
         fun accessorAndInvokerBridgePrivateMembersInTestClass() {
             // Given
-            AsmRegistry.register(TestPrivateMemberBridgeMixin::class.java)
+            TestMixins.register(TestPrivateMemberBridgeMixin::class.java)
             val clazz = transformAndLoadTestFixture()
             val instance = clazz.getDeclaredConstructor(String::class.java).newInstance("Original")
             val getter = clazz.getMethod("getDynamicString")
@@ -2299,7 +2301,7 @@ class FrameworkReliabilityTest {
         fun asmInjectReturnCanCaptureLocalByNameInTestClassWithoutModifyingReturn() {
             // Given
             TestReturnLocalSecondNameMixin.reset()
-            AsmRegistry.register(TestReturnLocalSecondNameMixin::class.java)
+            TestMixins.register(TestReturnLocalSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -2325,7 +2327,7 @@ class FrameworkReliabilityTest {
         fun asmInjectReturnCanCaptureLocalByIndexInTestClassWithoutNameFilter() {
             // Given
             TestReturnLocalSecondIndexMixin.reset()
-            AsmRegistry.register(TestReturnLocalSecondIndexMixin::class.java)
+            TestMixins.register(TestReturnLocalSecondIndexMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -2344,7 +2346,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@AsmInject RETURN 捕获缺失局部变量名时应快速失败")
         fun asmInjectReturnLocalNameMissingInTestClassFailsFast() {
             // Given
-            AsmRegistry.register(TestReturnMissingLocalNameMixin::class.java)
+            TestMixins.register(TestReturnMissingLocalNameMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
@@ -2359,7 +2361,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@AsmInject RETURN 按类型捕获存在多个同类型变量时应快速失败")
         fun asmInjectReturnLocalWithoutDiscriminatorRejectsAmbiguousType() {
             // Given
-            AsmRegistry.register(TestReturnLocalWithoutDiscriminatorMixin::class.java)
+            TestMixins.register(TestReturnLocalWithoutDiscriminatorMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
@@ -2375,7 +2377,7 @@ class FrameworkReliabilityTest {
         @DisplayName("@AsmInject RETURN 捕获局部变量类型不兼容时应快速失败")
         fun asmInjectReturnLocalTypeMismatchInTestClassFailsFast() {
             // Given
-            AsmRegistry.register(TestReturnLocalSecondWrongTypeMixin::class.java)
+            TestMixins.register(TestReturnLocalSecondWrongTypeMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
@@ -2392,7 +2394,7 @@ class FrameworkReliabilityTest {
         fun asmInjectTailCanCaptureLocalByNameInTestClassWithoutModifyingReturn() {
             // Given
             TestTailLocalSecondNameMixin.reset()
-            AsmRegistry.register(TestTailLocalSecondNameMixin::class.java)
+            TestMixins.register(TestTailLocalSecondNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -2415,7 +2417,7 @@ class FrameworkReliabilityTest {
         fun asmInjectLoadPointCanCaptureLocalByNameInTestClassWithoutModifyingRead() {
             // Given
             TestLoadPointLocalFirstNameMixin.reset()
-            AsmRegistry.register(TestLoadPointLocalFirstNameMixin::class.java)
+            TestMixins.register(TestLoadPointLocalFirstNameMixin::class.java)
             val instance = newTransformedTestFixtureInstance()
 
             // When
@@ -3031,10 +3033,10 @@ class FrameworkReliabilityTest {
     @DisplayName("RemoveSynchronized 应同时移除方法标志和代码块监视器指令")
     fun removeSynchronizedRemovesMethodAccessFlagAndBlockMonitorInstructions() {
         // Given
-        AsmRegistry.register(RemoveBlockSynchronizedMixin::class.java)
+        TestMixins.register(RemoveBlockSynchronizedMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("SyncTarget", syncTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SyncTarget", syncTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "blockSync" }
         val monitorOpcodes = method.instructions.toArray().filter { it.opcode == Opcodes.MONITORENTER || it.opcode == Opcodes.MONITOREXIT }
@@ -3057,52 +3059,52 @@ class FrameworkReliabilityTest {
 
     @Test
     fun registryOrdersExactMixinsByPriorityBeforeRegistrationOrder() {
-        AsmRegistry.register(LowPriorityExactMixin::class.java)
-        AsmRegistry.register(HighPriorityExactMixin::class.java)
+        TestMixins.register(LowPriorityExactMixin::class.java)
+        TestMixins.register(HighPriorityExactMixin::class.java)
 
-        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass }
+        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass.name }
 
-        assertEquals(listOf(HighPriorityExactMixin::class.java, LowPriorityExactMixin::class.java), mixins)
+        assertEquals(listOf(HighPriorityExactMixin::class.java, LowPriorityExactMixin::class.java).map { it.name }, mixins)
     }
 
     @Test
     fun registryKeepsRegistrationOrderWhenPriorityTies() {
-        AsmRegistry.register(FirstTiePriorityMixin::class.java)
-        AsmRegistry.register(SecondTiePriorityMixin::class.java)
+        TestMixins.register(FirstTiePriorityMixin::class.java)
+        TestMixins.register(SecondTiePriorityMixin::class.java)
 
-        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass }
+        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass.name }
 
-        assertEquals(listOf(FirstTiePriorityMixin::class.java, SecondTiePriorityMixin::class.java), mixins)
+        assertEquals(listOf(FirstTiePriorityMixin::class.java, SecondTiePriorityMixin::class.java).map { it.name }, mixins)
     }
 
     @Test
     fun registryOrdersPathMatcherMixinsByPriorityWithinPathGroup() {
-        AsmRegistry.registerWithPathMatcher(LowPriorityPathMixin::class.java) { it == "PriorityTarget" }
-        AsmRegistry.registerWithPathMatcher(HighPriorityPathMixin::class.java) { it == "PriorityTarget" }
+        TestMixins.registerWithPathMatcher(LowPriorityPathMixin::class.java) { it == "PriorityTarget" }
+        TestMixins.registerWithPathMatcher(HighPriorityPathMixin::class.java) { it == "PriorityTarget" }
 
-        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass }
+        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass.name }
 
-        assertEquals(listOf(HighPriorityPathMixin::class.java, LowPriorityPathMixin::class.java), mixins)
+        assertEquals(listOf(HighPriorityPathMixin::class.java, LowPriorityPathMixin::class.java).map { it.name }, mixins)
     }
 
     @Test
     fun registryKeepsPathGroupBeforeExactGroupEvenWhenExactPriorityIsHigher() {
-        AsmRegistry.registerWithPathMatcher(LowPriorityPathMixin::class.java) { it == "PriorityTarget" }
-        AsmRegistry.register(HighPriorityExactMixin::class.java)
+        TestMixins.registerWithPathMatcher(LowPriorityPathMixin::class.java) { it == "PriorityTarget" }
+        TestMixins.register(HighPriorityExactMixin::class.java)
 
-        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass }
+        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass.name }
 
-        assertEquals(listOf(LowPriorityPathMixin::class.java, HighPriorityExactMixin::class.java), mixins)
+        assertEquals(listOf(LowPriorityPathMixin::class.java, HighPriorityExactMixin::class.java).map { it.name }, mixins)
     }
 
     @Test
     fun pathMatcherWithoutAsmMixinUsesDefaultPriority() {
-        AsmRegistry.registerWithPathMatcher(LowPriorityPathMixin::class.java) { it == "PriorityTarget" }
-        AsmRegistry.registerWithPathMatcher(UnannotatedPathMixin::class.java) { it == "PriorityTarget" }
+        TestMixins.registerWithPathMatcher(LowPriorityPathMixin::class.java) { it == "PriorityTarget" }
+        TestMixins.registerWithPathMatcher(UnannotatedPathMixin::class.java) { it == "PriorityTarget" }
 
-        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass }
+        val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass.name }
 
-        assertEquals(listOf(UnannotatedPathMixin::class.java, LowPriorityPathMixin::class.java), mixins)
+        assertEquals(listOf(UnannotatedPathMixin::class.java, LowPriorityPathMixin::class.java).map { it.name }, mixins)
     }
 
     @Test
@@ -3141,29 +3143,29 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectWithInvalidHandlerSignatureFailsDuringTransform() {
-        AsmRegistry.register(InvalidRedirectHandlerMixin::class.java)
+        TestMixins.register(InvalidRedirectHandlerMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun redirectWithTooManyTargetMethodParametersFailsDuringTransform() {
-        AsmRegistry.register(TooManyRedirectTargetParametersMixin::class.java)
+        TestMixins.register(TooManyRedirectTargetParametersMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun redirectVoidMethodCallWithNonVoidHandlerFailsDuringTransform() {
-        AsmRegistry.register(NonVoidRedirectForVoidCallMixin::class.java)
+        TestMixins.register(NonVoidRedirectForVoidCallMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -3204,28 +3206,28 @@ class FrameworkReliabilityTest {
 
     @Test
     fun overwriteWithIncompatibleReturnTypeFailsDuringTransform() {
-        AsmRegistry.register(IncompatibleOverwriteMixin::class.java)
+        TestMixins.register(IncompatibleOverwriteMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun copyWithIncompatibleReturnTypeFailsDuringTransform() {
-        AsmRegistry.register(IncompatibleCopyMixin::class.java)
+        TestMixins.register(IncompatibleCopyMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     @DisplayName("inline handler 内部 try/catch 应只拦截 handler 自身异常并继续执行目标方法")
     fun inlineMethodWithTryCatchKeepsHandlerExceptionLocal() {
-        AsmRegistry.register(InlineTryCatchMixin::class.java)
+        TestMixins.register(InlineTryCatchMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -3236,9 +3238,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun inlineHeadIntoNonVoidTargetDoesNotInlineHandlerReturnInstruction() {
-        AsmRegistry.register(InlineVoidHeadReturnTargetMixin::class.java)
+        TestMixins.register(InlineVoidHeadReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3248,9 +3250,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun inlineHeadWithReturningHandlerDoesNotReturnFromTarget() {
-        AsmRegistry.register(InlineStringHeadReturnTargetMixin::class.java)
+        TestMixins.register(InlineStringHeadReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3260,9 +3262,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun inlineReturnInjectionDoesNotReturnFromTarget() {
-        AsmRegistry.register(InlineStringReturnTargetMixin::class.java)
+        TestMixins.register(InlineStringReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3272,9 +3274,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun tailInjectionWithClassMixinClonesLabelsSafely() {
-        AsmRegistry.register(ClassTailInjectMixin::class.java)
+        TestMixins.register(ClassTailInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3284,9 +3286,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun nonCancellableHeadCancelFailsDuringInvocation() {
-        AsmRegistry.register(NonCancellableHeadCancelMixin::class.java)
+        TestMixins.register(NonCancellableHeadCancelMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val exception =
@@ -3300,9 +3302,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun cancellableHeadCancelReturnsCallbackValue() {
-        AsmRegistry.register(CancellableHeadCancelReturnMixin::class.java)
+        TestMixins.register(CancellableHeadCancelReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3312,9 +3314,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun cancellableHeadSetReturnValueReturnsCallbackValue() {
-        AsmRegistry.register(CancellableHeadSetReturnValueMixin::class.java)
+        TestMixins.register(CancellableHeadSetReturnValueMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3324,9 +3326,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun cancellableHeadSupportsCallbackInfoReturnable() {
-        AsmRegistry.register(CancellableHeadCallbackInfoReturnableMixin::class.java)
+        TestMixins.register(CancellableHeadCallbackInfoReturnableMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3336,9 +3338,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun returnInjectionCanReplaceReferenceReturnValueWithNull() {
-        AsmRegistry.register(ReturnSetNullMixin::class.java)
+        TestMixins.register(ReturnSetNullMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3348,9 +3350,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun returnInjectionSupportsCallbackInfoReturnable() {
-        AsmRegistry.register(ReturnCallbackInfoReturnableMixin::class.java)
+        TestMixins.register(ReturnCallbackInfoReturnableMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3360,9 +3362,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun tailInjectionSupportsCallbackInfoReturnable() {
-        AsmRegistry.register(TailCallbackInfoReturnableMixin::class.java)
+        TestMixins.register(TailCallbackInfoReturnableMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3372,9 +3374,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun cancellableTailSetReturnValueReturnsCallbackValue() {
-        AsmRegistry.register(CancellableTailSetReturnValueMixin::class.java)
+        TestMixins.register(CancellableTailSetReturnValueMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3428,9 +3430,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectInlineInstanceTargetPreservesObjectReceiverForHelperCall() {
-        AsmRegistry.register(ObjectInstanceInlineMixin::class.java)
+        TestMixins.register(ObjectInstanceInlineMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InlineTarget", inlineTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InlineTarget", inlineTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InlineTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -3439,9 +3441,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectInlineStaticTargetPreservesObjectReceiverForHelperCall() {
-        AsmRegistry.register(ObjectInstanceStaticInlineMixin::class.java)
+        TestMixins.register(ObjectInstanceStaticInlineMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticHeadTarget", staticHeadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticHeadTarget", staticHeadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticHeadTarget", transformed)
 
         clazz.getMethod("run").invoke(null)
@@ -3449,18 +3451,18 @@ class FrameworkReliabilityTest {
 
     @Test
     fun injectWithUnmappableHandlerParameterFailsDuringTransform() {
-        AsmRegistry.register(UnmappableInjectParameterMixin::class.java)
+        TestMixins.register(UnmappableInjectParameterMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun modifyReturnValueAcceptsObjectHandlerParameter() {
-        AsmRegistry.register(ModifyReturnValueObjectParameterMixin::class.java)
+        TestMixins.register(ModifyReturnValueObjectParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3470,9 +3472,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueAcceptsAssignableParentParameter() {
-        AsmRegistry.register(ModifyReturnValueAssignableParentMixin::class.java)
+        TestMixins.register(ModifyReturnValueAssignableParentMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3482,12 +3484,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueAcceptsAssignableObjectReturnType() {
-        AsmRegistry.register(ModifyReturnValueAssignableReturnMixin::class.java)
+        TestMixins.register(ModifyReturnValueAssignableReturnMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "CharSequenceReturnTarget",
             charSequenceReturnTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("CharSequenceReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -3498,9 +3500,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(ModifyReturnValueGenericReturnMixin::class.java)
+        TestMixins.register(ModifyReturnValueGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3510,9 +3512,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueAcceptsZeroParameterInstanceHandler() {
-        AsmRegistry.register(ModifyReturnValueZeroParameterInstanceMixin::class.java)
+        TestMixins.register(ModifyReturnValueZeroParameterInstanceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3522,9 +3524,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyReturnValueWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyReturnValueWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 4)
@@ -3534,9 +3536,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredModifyReturnValueMixin::class.java)
+        TestMixins.register(InferredModifyReturnValueMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3546,12 +3548,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueInfersTargetFromOrdinalCandidateWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredOrdinalModifyReturnValueMixin::class.java)
+        TestMixins.register(InferredOrdinalModifyReturnValueMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "OrdinalReturnInferenceTarget",
             ordinalReturnInferenceTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("OrdinalReturnInferenceTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -3563,18 +3565,18 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueWithTooManyHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(TooManyModifyReturnParametersMixin::class.java)
+        TestMixins.register(TooManyModifyReturnParametersMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun returnInjectionBoxesCharReturnValueWithCharacterWrapper() {
-        AsmRegistry.register(CharReturnCallbackMixin::class.java)
+        TestMixins.register(CharReturnCallbackMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CharReturnTarget", charReturnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CharReturnTarget", charReturnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("CharReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3584,9 +3586,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun returnInjectOrdinalSelectsSingleMatchedReturnPoint() {
-        AsmRegistry.register(ReturnOrdinalMixin::class.java)
+        TestMixins.register(ReturnOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "value" && it.desc == "(Z)Ljava/lang/String;" }
         val instructions = method.instructions.toArray()
@@ -3614,9 +3616,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueOrdinalSelectsSingleMatchedReturnPoint() {
-        AsmRegistry.register(ModifyReturnValueOrdinalMixin::class.java)
+        TestMixins.register(ModifyReturnValueOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -3626,9 +3628,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueSliceLimitsReturnsBetweenFromAndTo() {
-        AsmRegistry.register(ModifyReturnValueSliceMixin::class.java)
+        TestMixins.register(ModifyReturnValueSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceReturnValueTarget", sliceReturnValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceReturnValueTarget", sliceReturnValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceReturnValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("value", Int::class.javaPrimitiveType)
@@ -3640,13 +3642,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(ModifyReturnValueInvokeDynamicSliceMixin::class.java)
+        TestMixins.register(ModifyReturnValueInvokeDynamicSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceReturnValueTarget",
                 invokeDynamicSliceReturnValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceReturnValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -3668,11 +3670,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeModifyReturnValueMixin::class.java)
+        TestMixins.register(RequireThreeModifyReturnValueMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -3683,11 +3685,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneModifyReturnValueMixin::class.java)
+        TestMixins.register(AllowOneModifyReturnValueMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -3698,14 +3700,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReturnValueExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeModifyReturnValueMixin::class.java)
+        TestMixins.register(ExpectThreeModifyReturnValueMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -3719,11 +3721,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeReturnInjectMixin::class.java)
+        TestMixins.register(RequireThreeReturnInjectMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -3734,11 +3736,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneReturnInjectMixin::class.java)
+        TestMixins.register(AllowOneReturnInjectMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -3749,14 +3751,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeReturnInjectMixin::class.java)
+        TestMixins.register(ExpectThreeReturnInjectMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiReturnTarget", multiReturnTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -3770,18 +3772,18 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeReplaceWithIncompatibleReturnTypeFailsDuringTransform() {
-        AsmRegistry.register(IncompatibleInvokeReplaceMixin::class.java)
+        TestMixins.register(IncompatibleInvokeReplaceMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun invokeReplaceAtMethodCallReplacesCall() {
-        AsmRegistry.register(InvokeReplaceTrimMixin::class.java)
+        TestMixins.register(InvokeReplaceTrimMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -3791,9 +3793,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeBeforeInjectionDropsUnusedHandlerReturnValue() {
-        AsmRegistry.register(InvokeBeforeReturningHandlerMixin::class.java)
+        TestMixins.register(InvokeBeforeReturningHandlerMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "call" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(InvokeBeforeReturningHandlerMixin::class.java)
@@ -3808,9 +3810,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeAfterInjectionDropsWideUnusedHandlerReturnValue() {
-        AsmRegistry.register(InvokeAfterWideReturningHandlerMixin::class.java)
+        TestMixins.register(InvokeAfterWideReturningHandlerMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "call" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(InvokeAfterWideReturningHandlerMixin::class.java)
@@ -3825,9 +3827,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeAfterInjectionPreservesCallReturnValueWhenUsingCallbackInfo() {
-        AsmRegistry.register(InvokeAfterCallbackInfoMixin::class.java)
+        TestMixins.register(InvokeAfterCallbackInfoMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -3837,9 +3839,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun cancellableInvokeBeforeReturnsCallbackValue() {
-        AsmRegistry.register(CancellableInvokeBeforeMixin::class.java)
+        TestMixins.register(CancellableInvokeBeforeMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -3849,9 +3851,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun cancellableInvokeAssignAfterReturnsCallbackValue() {
-        AsmRegistry.register(CancellableInvokeAssignAfterMixin::class.java)
+        TestMixins.register(CancellableInvokeAssignAfterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -3861,9 +3863,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun headInjectionDropsWideUnusedHandlerReturnValueOnVoidTarget() {
-        AsmRegistry.register(HeadWideReturningHandlerMixin::class.java)
+        TestMixins.register(HeadWideReturningHandlerMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StrictTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -3872,9 +3874,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun tailInjectionDropsWideUnusedHandlerReturnValueOnVoidTarget() {
-        AsmRegistry.register(TailWideReturningHandlerMixin::class.java)
+        TestMixins.register(TailWideReturningHandlerMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StrictTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -3883,9 +3885,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun returnInjectionDropsWideUnusedHandlerReturnValueOnVoidTarget() {
-        AsmRegistry.register(ReturnWideReturningHandlerMixin::class.java)
+        TestMixins.register(ReturnWideReturningHandlerMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StrictTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -3894,9 +3896,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun headInjectionDropsUnusedHandlerReturnValueOnNonVoidTarget() {
-        AsmRegistry.register(HeadReturningHandlerOnReturnTargetMixin::class.java)
+        TestMixins.register(HeadReturningHandlerOnReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3906,9 +3908,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun headInjectionEmitsPopForUnusedHandlerReturnValueOnNonVoidTarget() {
-        AsmRegistry.register(HeadReturningHandlerOnReturnTargetMixin::class.java)
+        TestMixins.register(HeadReturningHandlerOnReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val method = readClass(transformed).methods.single { it.name == "value" && it.desc == "()Ljava/lang/String;" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(HeadReturningHandlerOnReturnTargetMixin::class.java)
         val instructions = method.instructions.toArray()
@@ -3922,9 +3924,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun tailInjectionDropsUnusedHandlerReturnValueOnNonVoidTarget() {
-        AsmRegistry.register(TailReturningHandlerOnReturnTargetMixin::class.java)
+        TestMixins.register(TailReturningHandlerOnReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3934,9 +3936,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun returnInjectionDropsUnusedHandlerReturnValueOnNonVoidTarget() {
-        AsmRegistry.register(ReturnReturningHandlerOnReturnTargetMixin::class.java)
+        TestMixins.register(ReturnReturningHandlerOnReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3946,9 +3948,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun returnInjectionEmitsPopForUnusedHandlerReturnValueOnNonVoidTarget() {
-        AsmRegistry.register(ReturnReturningHandlerOnReturnTargetMixin::class.java)
+        TestMixins.register(ReturnReturningHandlerOnReturnTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val method = readClass(transformed).methods.single { it.name == "value" && it.desc == "()Ljava/lang/String;" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(ReturnReturningHandlerOnReturnTargetMixin::class.java)
         val instructions = method.instructions.toArray()
@@ -3962,9 +3964,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeBeforeInjectionMapsStaticCallArguments() {
-        AsmRegistry.register(InvokeBeforeStaticCallArgumentMixin::class.java)
+        TestMixins.register(InvokeBeforeStaticCallArgumentMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticInvokeArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3974,9 +3976,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeAfterInjectionMapsStaticCallArguments() {
-        AsmRegistry.register(InvokeAfterStaticCallArgumentMixin::class.java)
+        TestMixins.register(InvokeAfterStaticCallArgumentMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticInvokeArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -3986,9 +3988,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeBeforeInjectionCanUseTargetMethodParametersAfterCallArguments() {
-        AsmRegistry.register(InvokeBeforeWithTargetParamsMixin::class.java)
+        TestMixins.register(InvokeBeforeWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticRedirectParamTarget", transformed)
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(null, "suffix", 4)
 
@@ -3997,9 +3999,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeAfterInjectionCanUseTargetMethodParametersWithCallbackInfo() {
-        AsmRegistry.register(InvokeAfterWithCallbackAndTargetParamsMixin::class.java)
+        TestMixins.register(InvokeAfterWithCallbackAndTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticRedirectParamTarget", transformed)
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(null, "suffix", 5)
 
@@ -4008,9 +4010,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeInjectionCanUseTargetMethodParametersWithoutCallArguments() {
-        AsmRegistry.register(InvokeWithTargetParamsWithoutCallArgumentsMixin::class.java)
+        TestMixins.register(InvokeWithTargetParamsWithoutCallArgumentsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 6)
@@ -4020,18 +4022,18 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeInjectionWithTooManyTargetMethodParametersFailsDuringTransform() {
-        AsmRegistry.register(TooManyInvokeTargetParametersMixin::class.java)
+        TestMixins.register(TooManyInvokeTargetParametersMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun invokeBeforeInjectionDoesNotOverlapWideCallArgumentLocals() {
-        AsmRegistry.register(InvokeBeforeWideStaticCallArgumentMixin::class.java)
+        TestMixins.register(InvokeBeforeWideStaticCallArgumentMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WideInvokeArgTarget", wideInvokeArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WideInvokeArgTarget", wideInvokeArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WideInvokeArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4041,9 +4043,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeBeforeInjectionAcceptsAssignableCallArgumentType() {
-        AsmRegistry.register(InvokeBeforeAssignableCallArgumentMixin::class.java)
+        TestMixins.register(InvokeBeforeAssignableCallArgumentMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4053,10 +4055,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgWithTooManyHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(TooManyModifyArgParametersMixin::class.java)
+        TestMixins.register(TooManyModifyArgParametersMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("ArgTarget", argTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ArgTarget", argTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
@@ -4071,9 +4073,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgCanUseTargetMethodParametersAtMethodStart() {
-        AsmRegistry.register(ModifyArgWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyArgWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArgTarget", argTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArgTarget", argTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -4083,9 +4085,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredModifyArgTargetMixin::class.java)
+        TestMixins.register(InferredModifyArgTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArgTarget", argTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArgTarget", argTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -4095,9 +4097,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtMethodStartInfersIndexWhenSingleParameterMatches() {
-        AsmRegistry.register(InferredModifyArgIndexMixin::class.java)
+        TestMixins.register(InferredModifyArgIndexMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedArgTarget", mixedArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedArgTarget", mixedArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz
@@ -4109,9 +4111,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtMethodStartAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(ModifyArgGenericReturnMixin::class.java)
+        TestMixins.register(ModifyArgGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArgTarget", argTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArgTarget", argTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -4121,9 +4123,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgCanUseStaticTargetMethodParametersAtMethodStart() {
-        AsmRegistry.register(StaticModifyArgWithTargetParamsMixin::class.java)
+        TestMixins.register(StaticModifyArgWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticArgTarget", staticArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticArgTarget", staticArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticArgTarget", transformed)
         val result = clazz.getMethod("echo", String::class.java).invoke(null, "value")
 
@@ -4132,9 +4134,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeRewritesSelectedCallArgument() {
-        AsmRegistry.register(InvokeModifyArgMixin::class.java)
+        TestMixins.register(InvokeModifyArgMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4146,10 +4148,10 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyArg INVOKE 应接受 name(desc) ownerless selector")
     fun modifyArgInvokeSelectorParsesNameDescriptorWithoutOwnerContract() {
         // Given
-        AsmRegistry.register(ModifyArgNameDescriptorTargetMixin::class.java)
+        TestMixins.register(ModifyArgNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4162,9 +4164,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeInfersCallTargetByHandlerSignature() {
-        AsmRegistry.register(InferredInvokeModifyArgMixin::class.java)
+        TestMixins.register(InferredInvokeModifyArgMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4174,9 +4176,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeInfersIndexWhenSingleCallParameterMatches() {
-        AsmRegistry.register(InferredInvokeModifyArgIndexMixin::class.java)
+        TestMixins.register(InferredInvokeModifyArgIndexMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4186,9 +4188,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeInfersMethodAndCallTargetByHandlerSignature() {
-        AsmRegistry.register(InferredMethodAndInvokeModifyArgMixin::class.java)
+        TestMixins.register(InferredMethodAndInvokeModifyArgMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4198,9 +4200,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeAcceptsObjectHandlerParameter() {
-        AsmRegistry.register(InvokeModifyArgObjectParameterMixin::class.java)
+        TestMixins.register(InvokeModifyArgObjectParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4210,9 +4212,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeAcceptsAssignableParentParameter() {
-        AsmRegistry.register(InvokeModifyArgParentParameterMixin::class.java)
+        TestMixins.register(InvokeModifyArgParentParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4222,9 +4224,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeAcceptsAssignableObjectReturnType() {
-        AsmRegistry.register(InvokeModifyArgAssignableReturnMixin::class.java)
+        TestMixins.register(InvokeModifyArgAssignableReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4234,9 +4236,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(InvokeModifyArgGenericReturnMixin::class.java)
+        TestMixins.register(InvokeModifyArgGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4246,12 +4248,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeCanUseTargetMethodParameters() {
-        AsmRegistry.register(InvokeModifyArgWithTargetParamsMixin::class.java)
+        TestMixins.register(InvokeModifyArgWithTargetParamsMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "InvokeModifyArgParamTarget",
             invokeModifyArgParamTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("InvokeModifyArgParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -4262,10 +4264,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtInvokeRewritesInvokeDynamicArgument() {
-        AsmRegistry.register(InvokeDynamicModifyArgMixin::class.java)
+        TestMixins.register(InvokeDynamicModifyArgMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -4275,9 +4277,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgOrdinalSelectsSingleInvokeCallArgument() {
-        AsmRegistry.register(InvokeModifyArgOrdinalMixin::class.java)
+        TestMixins.register(InvokeModifyArgOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiInvokeModifyArgTarget", multiInvokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiInvokeModifyArgTarget", multiInvokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiInvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4288,10 +4290,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@ModifyArg(INVOKE) 可按直接字符串实参过滤调用点")
     fun modifyArgAtInvokeArgsLdcFiltersDirectStringCallArgument() {
-        AsmRegistry.register(ModifyArgStringLiteralFilterMixin::class.java)
+        TestMixins.register(ModifyArgStringLiteralFilterMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StringFilteredModifyArgTarget", stringFilteredModifyArgTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StringFilteredModifyArgTarget", stringFilteredModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StringFilteredModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4304,10 +4306,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@ModifyArg(INVOKE) 拒绝无法识别的字符串过滤参数")
     fun modifyArgAtInvokeArgsRejectsUnsupportedStringFilter() {
-        AsmRegistry.register(InvalidModifyArgStringFilterMixin::class.java)
+        TestMixins.register(InvalidModifyArgStringFilterMixin::class.java)
 
         assertThatThrownBy {
-            AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeModifyArgTarget", invokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 错误的 At.args 不能被静默忽略，否则关键参数补丁会误命中调用点")
             .isInstanceOf(AsmTransformException::class.java)
@@ -4318,11 +4320,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeModifyArgMixin::class.java)
+        TestMixins.register(RequireThreeModifyArgMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyArgContractTarget", modifyArgContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyArgContractTarget", modifyArgContractTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -4333,11 +4335,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneModifyArgMixin::class.java)
+        TestMixins.register(AllowOneModifyArgMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyArgContractTarget", modifyArgContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyArgContractTarget", modifyArgContractTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -4348,14 +4350,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeModifyArgMixin::class.java)
+        TestMixins.register(ExpectThreeModifyArgMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("ModifyArgContractTarget", modifyArgContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyArgContractTarget", modifyArgContractTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -4369,9 +4371,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgSliceLimitsInvokeCallArgumentMatchesBetweenFromAndTo() {
-        AsmRegistry.register(InvokeModifyArgSliceMixin::class.java)
+        TestMixins.register(InvokeModifyArgSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceInvokeModifyArgTarget", sliceInvokeModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceInvokeModifyArgTarget", sliceInvokeModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceInvokeModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4381,13 +4383,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(InvokeDynamicSliceModifyArgMixin::class.java)
+        TestMixins.register(InvokeDynamicSliceModifyArgMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceModifyArgTarget",
                 invokeDynamicSliceModifyArgTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -4398,9 +4400,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgAtConstructorInvokeRewritesSelectedArgument() {
-        AsmRegistry.register(ConstructorModifyArgMixin::class.java)
+        TestMixins.register(ConstructorModifyArgMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstructorModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4419,11 +4421,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeModifyArgsMixin::class.java)
+        TestMixins.register(RequireThreeModifyArgsMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -4434,11 +4436,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneModifyArgsMixin::class.java)
+        TestMixins.register(AllowOneModifyArgsMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -4449,14 +4451,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeModifyArgsMixin::class.java)
+        TestMixins.register(ExpectThreeModifyArgsMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -4470,9 +4472,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAtInvokeRewritesMultipleCallArguments() {
-        AsmRegistry.register(ModifyArgsReplaceMixin::class.java)
+        TestMixins.register(ModifyArgsReplaceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4484,10 +4486,10 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyArgs INVOKE 应接受 name(desc) ownerless selector")
     fun modifyArgsInvokeSelectorParsesNameDescriptorWithoutOwnerContract() {
         // Given
-        AsmRegistry.register(ModifyArgsNameDescriptorTargetMixin::class.java)
+        TestMixins.register(ModifyArgsNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4500,9 +4502,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsSupportsKotlinIndexedAccess() {
-        AsmRegistry.register(ModifyArgsIndexedAccessMixin::class.java)
+        TestMixins.register(ModifyArgsIndexedAccessMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4512,9 +4514,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsSupportsKotlinSizePropertyAndIteration() {
-        AsmRegistry.register(ModifyArgsIterationMixin::class.java)
+        TestMixins.register(ModifyArgsIterationMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4524,9 +4526,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsSupportsIterableExtensions() {
-        AsmRegistry.register(ModifyArgsIterableExtensionMixin::class.java)
+        TestMixins.register(ModifyArgsIterableExtensionMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4536,9 +4538,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsSupportsSetAll() {
-        AsmRegistry.register(ModifyArgsSetAllMixin::class.java)
+        TestMixins.register(ModifyArgsSetAllMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4548,9 +4550,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAtInvokeInfersCallTargetByHandlerSignature() {
-        AsmRegistry.register(InferredInvokeModifyArgsMixin::class.java)
+        TestMixins.register(InferredInvokeModifyArgsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4560,9 +4562,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAtInvokeInfersMethodAndCallTargetByHandlerSignature() {
-        AsmRegistry.register(InferredMethodAndInvokeModifyArgsMixin::class.java)
+        TestMixins.register(InferredMethodAndInvokeModifyArgsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4572,9 +4574,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredModifyArgsTargetMixin::class.java)
+        TestMixins.register(InferredModifyArgsTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4584,9 +4586,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAtInvokeCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyArgsWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyArgsWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsParamTarget", modifyArgsParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsParamTarget", modifyArgsParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 7)
@@ -4596,9 +4598,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAtInvokeAcceptsAssignableTargetParameter() {
-        AsmRegistry.register(ModifyArgsParentTargetParamsMixin::class.java)
+        TestMixins.register(ModifyArgsParentTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyArgsParamTarget", modifyArgsParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyArgsParamTarget", modifyArgsParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyArgsParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 7)
@@ -4608,9 +4610,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAtConstructorInvokeRewritesConstructorArguments() {
-        AsmRegistry.register(ConstructorModifyArgsMixin::class.java)
+        TestMixins.register(ConstructorModifyArgsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ConstructorModifyArgsTarget", constructorModifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ConstructorModifyArgsTarget", constructorModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstructorModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4620,10 +4622,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsAtInvokeRewritesInvokeDynamicArguments() {
-        AsmRegistry.register(InvokeDynamicModifyArgsMixin::class.java)
+        TestMixins.register(InvokeDynamicModifyArgsMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -4633,9 +4635,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsOrdinalSelectsSingleInvokeCall() {
-        AsmRegistry.register(ModifyArgsOrdinalMixin::class.java)
+        TestMixins.register(ModifyArgsOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiModifyArgsTarget", multiModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4646,10 +4648,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@ModifyArgs(INVOKE) 可按直接字符串实参过滤调用点")
     fun modifyArgsAtInvokeArgsStringFiltersDirectStringCall() {
-        AsmRegistry.register(ModifyArgsStringLiteralFilterMixin::class.java)
+        TestMixins.register(ModifyArgsStringLiteralFilterMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StringFilteredModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4662,10 +4664,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@ModifyArgs(INVOKE) 拒绝无法识别的字符串过滤参数")
     fun modifyArgsAtInvokeArgsRejectsUnsupportedStringFilter() {
-        AsmRegistry.register(InvalidModifyArgsStringFilterMixin::class.java)
+        TestMixins.register(InvalidModifyArgsStringFilterMixin::class.java)
 
         assertThatThrownBy {
-            AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 错误的 At.args 不能被静默忽略，否则参数组补丁会误命中调用点")
             .isInstanceOf(AsmTransformException::class.java)
@@ -4676,9 +4678,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsSliceLimitsInvokeCallMatchesBetweenFromAndTo() {
-        AsmRegistry.register(ModifyArgsSliceMixin::class.java)
+        TestMixins.register(ModifyArgsSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceModifyArgsTarget", sliceModifyArgsTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceModifyArgsTarget", sliceModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -4688,13 +4690,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(ModifyArgsInvokeDynamicSliceMixin::class.java)
+        TestMixins.register(ModifyArgsInvokeDynamicSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceModifyArgsTarget",
                 invokeDynamicSliceModifyArgsTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -4705,11 +4707,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyArgsWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyArgsParametersMixin::class.java)
+        TestMixins.register(MismatchedModifyArgsParametersMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyArgsTarget", modifyArgsTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -4720,9 +4722,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeSkipsStaticVoidCallWhenFalse() {
-        AsmRegistry.register(WrapConditionStaticDenyMixin::class.java)
+        TestMixins.register(WrapConditionStaticDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionStaticTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4733,10 +4735,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapWithCondition INVOKE 应接受 name(desc) ownerless selector")
     fun wrapWithConditionInvokeSelectorParsesNameDescriptorWithoutOwnerContract() {
         // Given
-        AsmRegistry.register(WrapConditionNameDescriptorTargetMixin::class.java)
+        TestMixins.register(WrapConditionNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionStaticTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4748,9 +4750,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredWrapConditionStaticTargetMixin::class.java)
+        TestMixins.register(InferredWrapConditionStaticTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionStaticTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4759,9 +4761,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeAllowsStaticVoidCallWhenTrue() {
-        AsmRegistry.register(WrapConditionStaticAllowMixin::class.java)
+        TestMixins.register(WrapConditionStaticAllowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionStaticTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4770,13 +4772,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeInfersTargetByCompatibleVoidSignature() {
-        AsmRegistry.register(WrapConditionInferredInvokeTargetMixin::class.java)
+        TestMixins.register(WrapConditionInferredInvokeTargetMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "MixedWrapConditionTarget",
                 mixedWrapConditionTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("MixedWrapConditionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -4788,9 +4790,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAcceptsAssignableParentCallParameter() {
-        AsmRegistry.register(WrapConditionAssignableParentParameterMixin::class.java)
+        TestMixins.register(WrapConditionAssignableParentParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionStaticTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4799,10 +4801,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeControlsInvokeDynamicVoidCall() {
-        AsmRegistry.register(WrapConditionInvokeDynamicMixin::class.java)
+        TestMixins.register(WrapConditionInvokeDynamicMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("WrapConditionInvokeDynamicTarget", wrapConditionInvokeDynamicTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("WrapConditionInvokeDynamicTarget", wrapConditionInvokeDynamicTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionInvokeDynamicTarget", transformed)
         val method = clazz.getMethod("run", String::class.java, Int::class.javaPrimitiveType)
 
@@ -4812,10 +4814,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeUsesDefaultReturnForNonVoidInvokeDynamicCall() {
-        AsmRegistry.register(WrapConditionNonVoidInvokeDynamicMixin::class.java)
+        TestMixins.register(WrapConditionNonVoidInvokeDynamicMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -4825,9 +4827,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeReceivesInstanceReceiverAndCallArguments() {
-        AsmRegistry.register(WrapConditionInstanceCallMixin::class.java)
+        TestMixins.register(WrapConditionInstanceCallMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapConditionInstanceTarget", wrapConditionInstanceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapConditionInstanceTarget", wrapConditionInstanceTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionInstanceTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("run").invoke(instance)
@@ -4837,9 +4839,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapConditionWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapConditionWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapConditionParamTarget", wrapConditionParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapConditionParamTarget", wrapConditionParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapConditionParamTarget", transformed)
         val result = clazz.getMethod("run", String::class.java, Int::class.javaPrimitiveType).invoke(null, "suffix", 7)
 
@@ -4848,10 +4850,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeUsesDefaultReturnForNonVoidCallInTestClass() {
-        AsmRegistry.register(WrapConditionNonVoidTestCallMixin::class.java)
+        TestMixins.register(WrapConditionNonVoidTestCallMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface", "TestFunctionalInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -4876,9 +4878,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionOrdinalSelectsSingleInvokeCall() {
-        AsmRegistry.register(WrapConditionOrdinalMixin::class.java)
+        TestMixins.register(WrapConditionOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiWrapConditionTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4888,9 +4890,9 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@WrapWithCondition(INVOKE) 可先按直接字符串实参过滤再计算 ordinal")
     fun wrapWithConditionAtInvokeArgsLdcFiltersDirectStringCallBeforeOrdinal() {
-        AsmRegistry.register(WrapConditionStringLiteralFilterMixin::class.java)
+        TestMixins.register(WrapConditionStringLiteralFilterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiWrapConditionTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4910,11 +4912,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeWrapConditionMixin::class.java)
+        TestMixins.register(RequireThreeWrapConditionMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -4925,11 +4927,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneWrapConditionMixin::class.java)
+        TestMixins.register(AllowOneWrapConditionMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -4940,14 +4942,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeWrapConditionMixin::class.java)
+        TestMixins.register(ExpectThreeWrapConditionMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiWrapConditionTarget", multiWrapConditionTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -4961,9 +4963,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionSliceLimitsInvokeCallMatchesBetweenFromAndTo() {
-        AsmRegistry.register(WrapConditionSliceMixin::class.java)
+        TestMixins.register(WrapConditionSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceWrapConditionTarget", sliceWrapConditionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceWrapConditionTarget", sliceWrapConditionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceWrapConditionTarget", transformed)
         val result = clazz.getMethod("run").invoke(null)
 
@@ -4972,10 +4974,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionFieldAssignSliceLimitsWritesBetweenFromAndTo() {
-        AsmRegistry.register(WrapConditionFieldAssignSliceMixin::class.java)
+        TestMixins.register(WrapConditionFieldAssignSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceWrapConditionFieldTarget", sliceWrapConditionFieldTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceWrapConditionFieldTarget", sliceWrapConditionFieldTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceWrapConditionFieldTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("writeSelected").invoke(instance)
@@ -4985,10 +4987,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionArrayWriteSliceLimitsStoresBetweenFromAndTo() {
-        AsmRegistry.register(WrapConditionArrayWriteSliceMixin::class.java)
+        TestMixins.register(WrapConditionArrayWriteSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceWrapConditionArrayTarget", sliceWrapConditionArrayTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceWrapConditionArrayTarget", sliceWrapConditionArrayTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceWrapConditionArrayTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("writeSelected").invoke(instance)
@@ -4998,10 +5000,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionLoadSliceLimitsLocalLoadsBetweenFromAndTo() {
-        AsmRegistry.register(WrapConditionLoadSliceMixin::class.java)
+        TestMixins.register(WrapConditionLoadSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceLoadVariableTarget", sliceLoadVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceLoadVariableTarget", sliceLoadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5011,9 +5013,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtConstantUsesDefaultValueWhenFalse() {
-        AsmRegistry.register(WrapConditionConstantDenyMixin::class.java)
+        TestMixins.register(WrapConditionConstantDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstantParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 3)
@@ -5023,9 +5025,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtConstantKeepsOriginalValueWhenTrue() {
-        AsmRegistry.register(WrapConditionConstantAllowMixin::class.java)
+        TestMixins.register(WrapConditionConstantAllowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstantParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 3)
@@ -5037,10 +5039,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapWithCondition CONSTANT 应支持 slice 只替换边界内常量默认值")
     fun wrapWithConditionAtConstantSliceUsesDefaultOnlyInsideBoundary() {
         // Given
-        AsmRegistry.register(WrapConditionConstantSliceDenyMixin::class.java)
+        TestMixins.register(WrapConditionConstantSliceDenyMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5054,10 +5056,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapWithCondition CONSTANT 应支持 CONSTANT Slice 边界")
     fun wrapWithConditionAtConstantBoundaryUsesDefaultOnlyInsideBoundary() {
         // Given
-        AsmRegistry.register(WrapConditionConstantBoundarySliceDenyMixin::class.java)
+        TestMixins.register(WrapConditionConstantBoundarySliceDenyMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5069,10 +5071,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtConstantInfersBooleanWhenTargetOmitted() {
-        AsmRegistry.register(WrapConditionConstantBooleanDenyMixin::class.java)
+        TestMixins.register(WrapConditionConstantBooleanDenyMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("TrueBooleanConstantTarget", trueBooleanConstantTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("TrueBooleanConstantTarget", trueBooleanConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("TrueBooleanConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5082,9 +5084,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtInvokeUsesDefaultReturnForNonVoidCall() {
-        AsmRegistry.register(WrapConditionNonVoidCallMixin::class.java)
+        TestMixins.register(WrapConditionNonVoidCallMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5094,11 +5096,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionRejectsConstructorInvokeCall() {
-        AsmRegistry.register(WrapConditionConstructorCallMixin::class.java)
+        TestMixins.register(WrapConditionConstructorCallMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -5109,11 +5111,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionWithNonBooleanHandlerFailsDuringTransform() {
-        AsmRegistry.register(WrapConditionNonBooleanHandlerMixin::class.java)
+        TestMixins.register(WrapConditionNonBooleanHandlerMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -5124,9 +5126,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtFieldUsesDefaultValueWhenFalse() {
-        AsmRegistry.register(WrapConditionFieldReadDenyMixin::class.java)
+        TestMixins.register(WrapConditionFieldReadDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5138,9 +5140,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtFieldKeepsOriginalValueWhenTrue() {
-        AsmRegistry.register(WrapConditionFieldReadAllowMixin::class.java)
+        TestMixins.register(WrapConditionFieldReadAllowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5152,10 +5154,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtFieldPrimitiveUsesDefaultValueWhenFalse() {
-        AsmRegistry.register(WrapConditionPrimitiveFieldReadDenyMixin::class.java)
+        TestMixins.register(WrapConditionPrimitiveFieldReadDenyMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("PrimitiveFieldPointTarget", primitiveFieldPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("PrimitiveFieldPointTarget", primitiveFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("PrimitiveFieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5167,9 +5169,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtFieldAssignSkipsPutFieldWhenFalse() {
-        AsmRegistry.register(WrapConditionFieldAssignDenyMixin::class.java)
+        TestMixins.register(WrapConditionFieldAssignDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5181,10 +5183,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtFieldAssignInfersTargetInTestClassConstructor() {
-        AsmRegistry.register(WrapConditionInferredTestFieldAssignMixin::class.java)
+        TestMixins.register(WrapConditionInferredTestFieldAssignMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -5208,9 +5210,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtFieldAssignAllowsPutFieldWhenTrue() {
-        AsmRegistry.register(WrapConditionFieldAssignAllowMixin::class.java)
+        TestMixins.register(WrapConditionFieldAssignAllowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5222,9 +5224,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtStaticFieldAssignSkipsPutStaticWhenFalse() {
-        AsmRegistry.register(WrapConditionStaticFieldAssignDenyMixin::class.java)
+        TestMixins.register(WrapConditionStaticFieldAssignDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java).invoke(null, "blocked")
@@ -5235,9 +5237,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtFieldAssignCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapConditionFieldAssignWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapConditionFieldAssignWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5251,12 +5253,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionFieldAssignOrdinalSelectsSingleWrite() {
-        AsmRegistry.register(WrapConditionFieldAssignOrdinalMixin::class.java)
+        TestMixins.register(WrapConditionFieldAssignOrdinalMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "FieldAssignOrdinalTarget",
             fieldAssignOrdinalTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("FieldAssignOrdinalTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -5269,11 +5271,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionFieldAssignWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(WrapConditionFieldAssignMismatchedParametersMixin::class.java)
+        TestMixins.register(WrapConditionFieldAssignMismatchedParametersMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -5284,9 +5286,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayWriteSkipsObjectArrayStoreWhenFalse() {
-        AsmRegistry.register(WrapConditionArrayWriteDenyMixin::class.java)
+        TestMixins.register(WrapConditionArrayWriteDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5298,9 +5300,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayWriteAllowsObjectArrayStoreWhenTrue() {
-        AsmRegistry.register(WrapConditionArrayWriteAllowMixin::class.java)
+        TestMixins.register(WrapConditionArrayWriteAllowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5312,13 +5314,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayWriteSkipsPrimitiveArrayStoreWhenFalse() {
-        AsmRegistry.register(WrapConditionPrimitiveArrayWriteDenyMixin::class.java)
+        TestMixins.register(WrapConditionPrimitiveArrayWriteDenyMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "PrimitiveArrayAccessTarget",
                 primitiveArrayAccessTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("PrimitiveArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -5332,9 +5334,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayReadUsesDefaultValueWhenFalse() {
-        AsmRegistry.register(WrapConditionArrayReadDenyMixin::class.java)
+        TestMixins.register(WrapConditionArrayReadDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -5344,9 +5346,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayReadKeepsOriginalValueWhenTrue() {
-        AsmRegistry.register(WrapConditionArrayReadAllowMixin::class.java)
+        TestMixins.register(WrapConditionArrayReadAllowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -5356,13 +5358,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayReadPrimitiveUsesDefaultValueWhenFalse() {
-        AsmRegistry.register(WrapConditionPrimitiveArrayReadDenyMixin::class.java)
+        TestMixins.register(WrapConditionPrimitiveArrayReadDenyMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "PrimitiveArrayAccessTarget",
                 primitiveArrayAccessTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("PrimitiveArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -5373,9 +5375,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayLengthUsesDefaultValueWhenFalse() {
-        AsmRegistry.register(WrapConditionArrayLengthDenyMixin::class.java)
+        TestMixins.register(WrapConditionArrayLengthDenyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("nameCount").invoke(instance)
@@ -5385,9 +5387,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtArrayWriteCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapConditionArrayWriteWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapConditionArrayWriteWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -5401,10 +5403,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtStoreSkipsLocalWriteWhenFalse() {
-        AsmRegistry.register(WrapConditionStoreDenyMixin::class.java)
+        TestMixins.register(WrapConditionStoreDenyMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConditionalStoreTarget", conditionalStoreTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConditionalStoreTarget", conditionalStoreTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConditionalStoreTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5414,10 +5416,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtStoreArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(WrapConditionStoreNameMixin::class.java)
+        TestMixins.register(WrapConditionStoreNameMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("NamedConditionalStoreTarget", namedConditionalStoreTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedConditionalStoreTarget", namedConditionalStoreTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedConditionalStoreTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5427,10 +5429,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtStoreCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapConditionStoreWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapConditionStoreWithTargetParamsMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConditionalStoreParamTarget", conditionalStoreParamTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConditionalStoreParamTarget", conditionalStoreParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConditionalStoreParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java).invoke(instance, "allow")
@@ -5440,10 +5442,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtLoadSkipsLocalReadWhenFalse() {
-        AsmRegistry.register(WrapConditionLoadDenyMixin::class.java)
+        TestMixins.register(WrapConditionLoadDenyMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface", "TestFunctionalInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -5467,9 +5469,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtLoadIndexUsesCurrentLocalVariableScopeWhenSlotIsReused() {
-        AsmRegistry.register(WrapConditionLoadReusedSlotMixin::class.java)
+        TestMixins.register(WrapConditionLoadReusedSlotMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReusedLoadSlotTarget", reusedLoadSlotTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReusedLoadSlotTarget", reusedLoadSlotTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReusedLoadSlotTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5487,7 +5489,7 @@ class FrameworkReliabilityTest {
         expectedMessage: String,
     ) {
         // Given
-        AsmRegistry.register(mixinClass)
+        TestMixins.register(mixinClass)
         val targetBytes =
             when (targetClassName) {
                 "LoadExpressionValueTarget" -> loadExpressionValueTargetBytes()
@@ -5497,7 +5499,7 @@ class FrameworkReliabilityTest {
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform(targetClassName, targetBytes, javaClass.classLoader)
+            AsmProcessor().transform(targetClassName, targetBytes, TestMixins.source(javaClass))
         }
             .`as`("Then: $caseName 应暴露用户配置错误，不能静默扩大或丢弃局部变量过滤条件")
             .isInstanceOf(AsmTransformException::class.java)
@@ -5506,11 +5508,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionArrayWriteWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(WrapConditionArrayWriteMismatchedParametersMixin::class.java)
+        TestMixins.register(WrapConditionArrayWriteMismatchedParametersMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -5521,9 +5523,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtJumpSkipsOriginalBranchWhenFalse() {
-        AsmRegistry.register(WrapConditionJumpMixin::class.java)
+        TestMixins.register(WrapConditionJumpMixin::class.java)
 
-        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("JumpOperationTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -5535,11 +5537,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionRejectsUnconditionalJumpTarget() {
-        AsmRegistry.register(WrapConditionGotoMixin::class.java)
+        TestMixins.register(WrapConditionGotoMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -5550,10 +5552,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapWithConditionAtThrowSkipsOriginalThrowWhenFalse() {
-        AsmRegistry.register(WrapConditionThrowMixin::class.java)
+        TestMixins.register(WrapConditionThrowMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConditionalThrowTarget", conditionalThrowTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConditionalThrowTarget", conditionalThrowTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConditionalThrowTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method =
@@ -5577,9 +5579,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeRewritesCallReturnValue() {
-        AsmRegistry.register(ModifyExpressionValueTrimMixin::class.java)
+        TestMixins.register(ModifyExpressionValueTrimMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5591,10 +5593,10 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue INVOKE 应接受 name(desc) ownerless selector")
     fun modifyExpressionValueInvokeSelectorParsesNameDescriptorWithoutOwnerContract() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueNameDescriptorTargetMixin::class.java)
+        TestMixins.register(ModifyExpressionValueNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5608,10 +5610,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@ModifyExpressionValue(INVOKE) 可先按直接字符串实参过滤再计算 ordinal")
     fun modifyExpressionValueAtInvokeArgsStringFiltersDirectStringCallBeforeOrdinal() {
-        AsmRegistry.register(ModifyExpressionValueStringLiteralFilterMixin::class.java)
+        TestMixins.register(ModifyExpressionValueStringLiteralFilterMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StringFilteredModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5624,10 +5626,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@ModifyExpressionValue(INVOKE_ASSIGN) 可复用直接字符串实参过滤")
     fun modifyExpressionValueAtInvokeAssignArgsStringFiltersDirectStringCallBeforeOrdinal() {
-        AsmRegistry.register(ModifyExpressionValueInvokeAssignStringLiteralFilterMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInvokeAssignStringLiteralFilterMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StringFilteredModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5639,13 +5641,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeInfersTargetByCompatibleReturnType() {
-        AsmRegistry.register(ModifyExpressionValueInferredInvokeTargetMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInferredInvokeTargetMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InferredInvokeExpressionValueTarget",
                 inferredInvokeExpressionValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InferredInvokeExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -5656,9 +5658,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredModifyExpressionValueTargetMixin::class.java)
+        TestMixins.register(InferredModifyExpressionValueTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5668,9 +5670,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeAcceptsObjectHandlerParameter() {
-        AsmRegistry.register(ModifyExpressionValueObjectParamMixin::class.java)
+        TestMixins.register(ModifyExpressionValueObjectParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5680,9 +5682,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeAcceptsAssignableParentParameter() {
-        AsmRegistry.register(ModifyExpressionValueParentParamMixin::class.java)
+        TestMixins.register(ModifyExpressionValueParentParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5692,12 +5694,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeAcceptsAssignableObjectReturnType() {
-        AsmRegistry.register(ModifyExpressionValueAssignableReturnMixin::class.java)
+        TestMixins.register(ModifyExpressionValueAssignableReturnMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "CharSequenceExpressionValueTarget",
             charSequenceExpressionValueTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("CharSequenceExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -5708,9 +5710,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(ModifyExpressionValueGenericReturnMixin::class.java)
+        TestMixins.register(ModifyExpressionValueGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5720,10 +5722,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueWithTargetParamsMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ExpressionValueParamTarget", expressionValueParamTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ExpressionValueParamTarget", expressionValueParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ExpressionValueParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "prefix", 7)
@@ -5733,10 +5735,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtLoadRewritesSingleReadWithoutWritingBackSlot() {
-        AsmRegistry.register(ModifyExpressionValueLoadMixin::class.java)
+        TestMixins.register(ModifyExpressionValueLoadMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("LoadExpressionValueTarget", loadExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LoadExpressionValueTarget", loadExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5746,10 +5748,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtStoreRewritesStoredExpressionValue() {
-        AsmRegistry.register(ModifyExpressionValueStoreMixin::class.java)
+        TestMixins.register(ModifyExpressionValueStoreMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StoreExpressionValueTarget", storeExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StoreExpressionValueTarget", storeExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5759,10 +5761,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtLoadArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(ModifyExpressionValueLoadNameMixin::class.java)
+        TestMixins.register(ModifyExpressionValueLoadNameMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5772,10 +5774,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtStoreArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(ModifyExpressionValueStoreNameMixin::class.java)
+        TestMixins.register(ModifyExpressionValueStoreNameMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedStoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5785,10 +5787,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtLoadRewritesSingleReadWithoutWritingBackSlot() {
-        AsmRegistry.register(RedirectLoadMixin::class.java)
+        TestMixins.register(RedirectLoadMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("LoadExpressionValueTarget", loadExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LoadExpressionValueTarget", loadExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5798,10 +5800,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtStoreRewritesStoredExpressionValue() {
-        AsmRegistry.register(RedirectStoreMixin::class.java)
+        TestMixins.register(RedirectStoreMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StoreExpressionValueTarget", storeExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StoreExpressionValueTarget", storeExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5811,10 +5813,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtLoadArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(RedirectLoadNameMixin::class.java)
+        TestMixins.register(RedirectLoadNameMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5824,10 +5826,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtStoreArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(RedirectStoreNameMixin::class.java)
+        TestMixins.register(RedirectStoreNameMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedStoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5837,10 +5839,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInvokeRewritesInvokeDynamicReturnValue() {
-        AsmRegistry.register(ModifyExpressionValueInvokeDynamicMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInvokeDynamicMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -5850,10 +5852,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueOrdinalSelectsSingleInvokeReturnValue() {
-        AsmRegistry.register(ModifyExpressionValueOrdinalMixin::class.java)
+        TestMixins.register(ModifyExpressionValueOrdinalMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5872,11 +5874,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeModifyExpressionValueMixin::class.java)
+        TestMixins.register(RequireThreeModifyExpressionValueMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -5887,11 +5889,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneModifyExpressionValueMixin::class.java)
+        TestMixins.register(AllowOneModifyExpressionValueMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -5902,14 +5904,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeModifyExpressionValueMixin::class.java)
+        TestMixins.register(ExpectThreeModifyExpressionValueMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiExpressionValueTarget", multiExpressionValueTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -5923,10 +5925,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueSliceLimitsInvokeReturnValueMatchesBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceExpressionValueTarget", sliceExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceExpressionValueTarget", sliceExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -5936,13 +5938,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(ModifyExpressionValueInvokeDynamicSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInvokeDynamicSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceExpressionValueTarget",
                 invokeDynamicSliceExpressionValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -5955,11 +5957,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue 显式 INVOKE 空 Slice 边界应快速失败")
     fun modifyExpressionValueEmptyInvokeSliceBoundaryFailsFast() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueEmptyInvokeSliceBoundaryMixin::class.java)
+        TestMixins.register(ModifyExpressionValueEmptyInvokeSliceBoundaryMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("SliceExpressionValueTarget", sliceExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceExpressionValueTarget", sliceExpressionValueTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 显式声明 Slice INVOKE 边界但遗漏 target 时，应暴露配置错误而不是扩大到全方法")
             .isInstanceOf(AsmTransformException::class.java)
@@ -5972,11 +5974,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue FIELD Slice 边界缺字段名时应快速失败")
     fun modifyExpressionValueFieldSliceBoundaryWithoutFieldNameFailsFast() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueFieldBoundaryWithoutNameMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldBoundaryWithoutNameMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: FIELD 边界必须提供字段名，不能只靠 descriptor 把切片锚到错误字段")
             .isInstanceOf(AsmTransformException::class.java)
@@ -5987,9 +5989,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueFieldSliceLimitsFieldReadsBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueFieldSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldReadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6001,9 +6003,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueFieldAssignSliceLimitsFieldWritesBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueFieldAssignSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldAssignSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldAssignTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6015,10 +6017,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueNewSliceLimitsConstructionsBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueNewSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueNewSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceNewExpressionValueTarget", sliceNewExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceNewExpressionValueTarget", sliceNewExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceNewExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("createSelected").invoke(instance).toString()
@@ -6028,10 +6030,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueCastSliceLimitsCheckcastsBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueCastSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueCastSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceCastInstructionTarget", sliceCastInstructionTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceCastInstructionTarget", sliceCastInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceCastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("castSelected", Any::class.java).invoke(instance, "raw")
@@ -6041,13 +6043,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueInstanceofSliceLimitsChecksBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueInstanceofSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInstanceofSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "SliceInstanceofExpressionValueTarget",
                 sliceInstanceofExpressionValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("SliceInstanceofExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -6058,11 +6060,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyExpressionValueMixin::class.java)
+        TestMixins.register(MismatchedModifyExpressionValueMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ExpressionValueTarget", expressionValueTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -6073,9 +6075,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtFieldRewritesGetFieldValue() {
-        AsmRegistry.register(ModifyExpressionValueFieldReadMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldReadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6087,13 +6089,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtFieldInfersTargetByCompatibleValueType() {
-        AsmRegistry.register(ModifyExpressionValueInferredFieldReadMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInferredFieldReadMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "MixedFieldExpressionValueTarget",
                 mixedFieldExpressionValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("MixedFieldExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -6107,9 +6109,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueFieldMatchesNameOnlyTarget() {
-        AsmRegistry.register(ModifyExpressionValueFieldNameOnlyMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldNameOnlyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6121,9 +6123,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtStaticFieldRewritesGetStaticValue() {
-        AsmRegistry.register(ModifyExpressionValueStaticFieldReadMixin::class.java)
+        TestMixins.register(ModifyExpressionValueStaticFieldReadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java).invoke(null, "raw")
@@ -6134,9 +6136,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtFieldAssignRewritesPutFieldValue() {
-        AsmRegistry.register(ModifyExpressionValueFieldAssignMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldAssignMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6148,9 +6150,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtStaticFieldAssignRewritesPutStaticValue() {
-        AsmRegistry.register(ModifyExpressionValueStaticFieldAssignMixin::class.java)
+        TestMixins.register(ModifyExpressionValueStaticFieldAssignMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java).invoke(null, "raw")
@@ -6161,9 +6163,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtPrimitiveFieldAssignRewritesPutFieldValue() {
-        AsmRegistry.register(ModifyExpressionValuePrimitiveFieldAssignMixin::class.java)
+        TestMixins.register(ModifyExpressionValuePrimitiveFieldAssignMixin::class.java)
 
-        val transformed = AsmProcessor().transform("PrimitiveFieldPointTarget", primitiveFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("PrimitiveFieldPointTarget", primitiveFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("PrimitiveFieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6175,9 +6177,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtFieldCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueFieldWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6190,9 +6192,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueFieldOrdinalSelectsSingleRead() {
-        AsmRegistry.register(ModifyExpressionValueFieldOrdinalMixin::class.java)
+        TestMixins.register(ModifyExpressionValueFieldOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiFieldReadTarget", multiFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiFieldReadTarget", multiFieldReadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiFieldReadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6204,11 +6206,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueFieldWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyExpressionValueFieldMixin::class.java)
+        TestMixins.register(MismatchedModifyExpressionValueFieldMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -6219,9 +6221,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayReadRewritesObjectArrayElementValue() {
-        AsmRegistry.register(ModifyExpressionValueArrayReadMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayReadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -6231,10 +6233,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayReadRewritesPrimitiveArrayElementValue() {
-        AsmRegistry.register(ModifyExpressionValuePrimitiveArrayReadMixin::class.java)
+        TestMixins.register(ModifyExpressionValuePrimitiveArrayReadMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("PrimitiveArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readScore", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -6244,9 +6246,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayReadCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueArrayReadWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayReadWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType, String::class.java).invoke(instance, 0, "suffix")
@@ -6256,9 +6258,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayLengthRewritesArrayLengthValue() {
-        AsmRegistry.register(ModifyExpressionValueArrayLengthMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayLengthMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("nameCount").invoke(instance)
@@ -6270,11 +6272,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue 应能直接改写局部数组 ARRAYLENGTH 结果")
     fun modifyExpressionValueAtArrayLengthInstructionRewritesLocalArrayLength() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueArrayLengthInstructionMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayLengthInstructionMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6288,11 +6290,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue 改写 ARRAYLENGTH 时应能接收目标方法参数")
     fun modifyExpressionValueAtArrayLengthInstructionCanUseTargetMethodParameters() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueArrayLengthInstructionWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayLengthInstructionWithTargetParamsMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6307,11 +6309,11 @@ class FrameworkReliabilityTest {
     fun asmInjectAtArrayLengthInstructionObservesLocalArrayLengthWithoutChangingResult() {
         // Given
         AsmInjectArrayLengthInstructionMixin.reset()
-        AsmRegistry.register(AsmInjectArrayLengthInstructionMixin::class.java)
+        TestMixins.register(AsmInjectArrayLengthInstructionMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6336,11 +6338,11 @@ class FrameworkReliabilityTest {
         expectedRootCauseMessage: String,
     ) {
         // Given
-        AsmRegistry.register(mixinClass)
+        TestMixins.register(mixinClass)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         }.`as`(
             "Then: 普通 @AsmInject(ARRAY_LENGTH) 的 $locatorName 不应被静默忽略，字段来源数组长度必须继续使用 FIELD + array=length",
         )
@@ -6352,11 +6354,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue ARRAY_LENGTH 声明 at.target 时应快速失败")
     fun modifyExpressionValueAtArrayLengthInstructionRejectsTarget() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueArrayLengthInstructionWithTargetMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayLengthInstructionWithTargetMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         }.`as`("Then: ARRAY_LENGTH 不应静默忽略 at.target，字段来源数组长度应继续使用 FIELD + array=length")
             .isInstanceOf(AsmTransformException::class.java)
             .hasRootCauseMessage(
@@ -6373,11 +6375,11 @@ class FrameworkReliabilityTest {
         expectedRootCauseMessage: String,
     ) {
         // Given
-        AsmRegistry.register(mixinClass)
+        TestMixins.register(mixinClass)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         }.`as`(
             "Then: $annotationName 直接 ARRAY_LENGTH 不应消费 at.args；字段来源数组长度必须继续使用 FIELD + array=length",
         )
@@ -6389,11 +6391,11 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect 应能直接替换局部数组 ARRAYLENGTH")
     fun redirectAtArrayLengthInstructionReplacesLocalArrayLength() {
         // Given
-        AsmRegistry.register(RedirectArrayLengthInstructionMixin::class.java)
+        TestMixins.register(RedirectArrayLengthInstructionMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6407,11 +6409,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation 应能包裹局部数组 ARRAYLENGTH 并调用原长度")
     fun wrapOperationAtArrayLengthInstructionCanCallOriginalArrayLength() {
         // Given
-        AsmRegistry.register(WrapOperationArrayLengthInstructionMixin::class.java)
+        TestMixins.register(WrapOperationArrayLengthInstructionMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6425,11 +6427,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapWithCondition 应能条件保留局部数组 ARRAYLENGTH 结果")
     fun wrapWithConditionAtArrayLengthInstructionCanDropLocalArrayLengthResult() {
         // Given
-        AsmRegistry.register(WrapWithConditionArrayLengthInstructionMixin::class.java)
+        TestMixins.register(WrapWithConditionArrayLengthInstructionMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6443,11 +6445,11 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect ARRAY_LENGTH 声明 at.target 时应快速失败")
     fun redirectAtArrayLengthInstructionRejectsTarget() {
         // Given
-        AsmRegistry.register(RedirectArrayLengthInstructionWithTargetMixin::class.java)
+        TestMixins.register(RedirectArrayLengthInstructionWithTargetMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         }.`as`("Then: Redirect ARRAY_LENGTH 不应静默忽略 at.target，字段来源数组长度应继续使用 FIELD + array=length")
             .isInstanceOf(AsmTransformException::class.java)
             .hasRootCauseMessage(
@@ -6459,11 +6461,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation ARRAY_LENGTH 声明 at.target 时应快速失败")
     fun wrapOperationAtArrayLengthInstructionRejectsTarget() {
         // Given
-        AsmRegistry.register(WrapOperationArrayLengthInstructionWithTargetMixin::class.java)
+        TestMixins.register(WrapOperationArrayLengthInstructionWithTargetMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         }.`as`("Then: WrapOperation ARRAY_LENGTH 不应静默忽略 at.target，字段来源数组长度应继续使用 FIELD + array=length")
             .isInstanceOf(AsmTransformException::class.java)
             .hasRootCauseMessage(
@@ -6475,11 +6477,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapWithCondition ARRAY_LENGTH 声明 at.target 时应快速失败")
     fun wrapWithConditionAtArrayLengthInstructionRejectsTarget() {
         // Given
-        AsmRegistry.register(WrapWithConditionArrayLengthInstructionWithTargetMixin::class.java)
+        TestMixins.register(WrapWithConditionArrayLengthInstructionWithTargetMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LocalArrayLengthTarget", localArrayLengthTargetBytes(), TestMixins.source(javaClass))
         }.`as`("Then: WrapWithCondition ARRAY_LENGTH 不应静默忽略 at.target，字段来源数组长度应继续使用 FIELD + array=length")
             .isInstanceOf(AsmTransformException::class.java)
             .hasRootCauseMessage(
@@ -6491,11 +6493,11 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect ARRAY_LENGTH 应支持 slice 限定裸数组长度")
     fun redirectAtArrayLengthInstructionSliceLimitsBareLengthsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(RedirectArrayLengthInstructionSliceMixin::class.java)
+        TestMixins.register(RedirectArrayLengthInstructionSliceMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceLocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6509,11 +6511,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation ARRAY_LENGTH 应支持 slice 限定裸数组长度")
     fun wrapOperationAtArrayLengthInstructionSliceLimitsBareLengthsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(WrapOperationArrayLengthInstructionSliceMixin::class.java)
+        TestMixins.register(WrapOperationArrayLengthInstructionSliceMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceLocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6527,11 +6529,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapWithCondition ARRAY_LENGTH 应支持 slice 限定裸数组长度")
     fun wrapWithConditionAtArrayLengthInstructionSliceLimitsBareLengthsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(WrapWithConditionArrayLengthInstructionSliceMixin::class.java)
+        TestMixins.register(WrapWithConditionArrayLengthInstructionSliceMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceLocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6545,11 +6547,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue ARRAY_LENGTH 应支持 slice 限定裸数组长度")
     fun modifyExpressionValueAtArrayLengthInstructionSliceLimitsBareLengthsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueArrayLengthInstructionSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayLengthInstructionSliceMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceLocalArrayLengthTarget", sliceLocalArrayLengthTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceLocalArrayLengthTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6561,9 +6563,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayLengthCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueArrayLengthWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayLengthWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("nameCount", Int::class.javaPrimitiveType).invoke(instance, 3)
@@ -6573,9 +6575,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayWriteRewritesObjectArrayElementValue() {
-        AsmRegistry.register(ModifyExpressionValueArrayWriteMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayWriteMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6587,10 +6589,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayWriteRewritesPrimitiveArrayElementValue() {
-        AsmRegistry.register(ModifyExpressionValuePrimitiveArrayWriteMixin::class.java)
+        TestMixins.register(ModifyExpressionValuePrimitiveArrayWriteMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("PrimitiveArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6602,9 +6604,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtArrayWriteCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueArrayWriteWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayWriteWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6618,10 +6620,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueArrayReadSliceLimitsReadsBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueArrayReadSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayReadSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceArrayExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readSelected", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -6631,10 +6633,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueArrayLengthSliceLimitsLengthsBetweenFromAndTo() {
-        AsmRegistry.register(ModifyExpressionValueArrayLengthSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueArrayLengthSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceArrayExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("countSelected").invoke(instance)
@@ -6644,11 +6646,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueArrayLengthWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyExpressionValueArrayLengthMixin::class.java)
+        TestMixins.register(MismatchedModifyExpressionValueArrayLengthMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -6659,11 +6661,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueArrayReadWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyExpressionValueArrayReadMixin::class.java)
+        TestMixins.register(MismatchedModifyExpressionValueArrayReadMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -6674,12 +6676,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtNewRewritesConstructedObject() {
-        AsmRegistry.register(ModifyExpressionValueNewMixin::class.java)
+        TestMixins.register(ModifyExpressionValueNewMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "NewInstructionTarget",
             newInstructionTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("NewInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -6690,9 +6692,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtNewCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueNewWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueNewWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NewParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("create", String::class.java, Int::class.javaPrimitiveType)
@@ -6704,12 +6706,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueNewWithInferredTargetSkipsIncompatibleConstructions() {
-        AsmRegistry.register(ModifyExpressionValueNewInferredTargetMixin::class.java)
+        TestMixins.register(ModifyExpressionValueNewInferredTargetMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "MixedNewExpressionValueTarget",
             mixedNewExpressionValueTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("MixedNewExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -6720,9 +6722,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueNewOrdinalSelectsSingleConstruction() {
-        AsmRegistry.register(ModifyExpressionValueNewOrdinalMixin::class.java)
+        TestMixins.register(ModifyExpressionValueNewOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiNewTarget", multiNewTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiNewTarget", multiNewTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiNewTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -6732,14 +6734,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueNewWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyExpressionValueNewMixin::class.java)
+        TestMixins.register(MismatchedModifyExpressionValueNewMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
                 AsmProcessor().transform(
                     "NewInstructionTarget",
                     newInstructionTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
 
@@ -6751,9 +6753,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtCastRewritesCheckcastValue() {
-        AsmRegistry.register(ModifyExpressionValueCastMixin::class.java)
+        TestMixins.register(ModifyExpressionValueCastMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("CastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("cast", Any::class.java).invoke(instance, "raw")
@@ -6763,9 +6765,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtCastCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueCastWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueCastWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("CastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("cast", Any::class.java).invoke(instance, "raw")
@@ -6775,9 +6777,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtCastWithoutTargetSkipsIncompatibleCheckcasts() {
-        AsmRegistry.register(AnyCastModifyExpressionValueMixin::class.java)
+        TestMixins.register(AnyCastModifyExpressionValueMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiCastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("cast", Any::class.java, Any::class.java)
@@ -6787,14 +6789,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueCastWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyExpressionValueCastMixin::class.java)
+        TestMixins.register(MismatchedModifyExpressionValueCastMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
                 AsmProcessor().transform(
                     "CastInstructionTarget",
                     castInstructionTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
 
@@ -6806,9 +6808,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtInstanceofRewritesBooleanResult() {
-        AsmRegistry.register(ModifyExpressionValueInstanceofMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInstanceofMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InstanceofTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6820,10 +6822,10 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue INSTANCEOF 省略 target 时应改写全部兼容类型判断")
     fun modifyExpressionValueAtInstanceofWithoutTargetRewritesCompatibleChecks() {
         // Given
-        AsmRegistry.register(AnyInstanceofModifyExpressionValueMixin::class.java)
+        TestMixins.register(AnyInstanceofModifyExpressionValueMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiInstanceofTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("isString", Any::class.java, Any::class.java)
@@ -6839,9 +6841,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtThrowRewritesThrownException() {
-        AsmRegistry.register(ModifyExpressionValueThrowMixin::class.java)
+        TestMixins.register(ModifyExpressionValueThrowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ThrowPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val exception =
@@ -6855,9 +6857,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtConstantRewritesConstantExpression() {
-        AsmRegistry.register(ModifyExpressionValueConstantMixin::class.java)
+        TestMixins.register(ModifyExpressionValueConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -6867,9 +6869,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtConstantInfersTargetByCompatibleConstantType() {
-        AsmRegistry.register(ModifyExpressionValueInferredConstantMixin::class.java)
+        TestMixins.register(ModifyExpressionValueInferredConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -6881,10 +6883,10 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue CONSTANT 应支持 slice 限定常量表达式")
     fun modifyExpressionValueAtConstantSliceLimitsConstantsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueConstantSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueConstantSliceMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6898,10 +6900,10 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue CONSTANT 应支持 CONSTANT Slice 边界")
     fun modifyExpressionValueAtConstantBoundaryLimitsConstantsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(ModifyExpressionValueConstantBoundarySliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueConstantBoundarySliceMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6915,10 +6917,10 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect CONSTANT 应支持 CONSTANT Slice 边界")
     fun redirectAtConstantBoundaryLimitsConstantsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(RedirectConstantBoundarySliceMixin::class.java)
+        TestMixins.register(RedirectConstantBoundarySliceMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -6930,9 +6932,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtConstantReplacesConstantExpression() {
-        AsmRegistry.register(RedirectConstantMixin::class.java)
+        TestMixins.register(RedirectConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -6942,9 +6944,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtConstantInfersTargetByCompatibleConstantType() {
-        AsmRegistry.register(RedirectInferredConstantMixin::class.java)
+        TestMixins.register(RedirectInferredConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -6954,10 +6956,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtJumpRewritesBranchDecisionInTestClass() {
-        AsmRegistry.register(ModifyExpressionValueJumpMixin::class.java)
+        TestMixins.register(ModifyExpressionValueJumpMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -6980,9 +6982,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtSwitchRewritesTableSwitchSelector() {
-        AsmRegistry.register(ModifyExpressionValueSwitchMixin::class.java)
+        TestMixins.register(ModifyExpressionValueSwitchMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SwitchSelectorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -6995,13 +6997,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtSwitchRewritesLookupSwitchSelector() {
-        AsmRegistry.register(ModifyExpressionValueLookupSwitchMixin::class.java)
+        TestMixins.register(ModifyExpressionValueLookupSwitchMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "LookupSwitchSelectorTarget",
                 lookupSwitchSelectorTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("LookupSwitchSelectorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7017,11 +7019,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyExpressionValue SWITCH 声明 target 时应快速失败")
     fun modifyExpressionValueAtSwitchRejectsTargetFilter() {
         // Given
-        AsmRegistry.register(TargetedModifyExpressionValueSwitchMixin::class.java)
+        TestMixins.register(TargetedModifyExpressionValueSwitchMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
         }.`as`("Then: SWITCH selector 表达式改写不应接受 target 过滤，避免把 case 值误当成指令目标")
             .isInstanceOf(AsmTransformException::class.java)
             .hasRootCauseMessage("@ModifyExpressionValue SWITCH does not support at.target")
@@ -7029,9 +7031,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtSwitchWrapsTableSwitchSelector() {
-        AsmRegistry.register(WrapOperationSwitchMixin::class.java)
+        TestMixins.register(WrapOperationSwitchMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SwitchSelectorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -7043,13 +7045,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtSwitchWrapsLookupSwitchSelector() {
-        AsmRegistry.register(WrapOperationLookupSwitchMixin::class.java)
+        TestMixins.register(WrapOperationLookupSwitchMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "LookupSwitchSelectorTarget",
                 lookupSwitchSelectorTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("LookupSwitchSelectorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7064,14 +7066,14 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation SWITCH 应支持 slice 限定边界内 selector")
     fun wrapOperationAtSwitchSliceLimitsSelectorsBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(WrapOperationSwitchSliceMixin::class.java)
+        TestMixins.register(WrapOperationSwitchSliceMixin::class.java)
 
         // When
         val transformed =
             AsmProcessor().transform(
                 "SliceSwitchSelectorTarget",
                 sliceSwitchSelectorTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("SliceSwitchSelectorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7091,9 +7093,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtSwitchReplacesTableSwitchSelector() {
-        AsmRegistry.register(RedirectSwitchMixin::class.java)
+        TestMixins.register(RedirectSwitchMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SwitchSelectorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -7105,13 +7107,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtSwitchReplacesLookupSwitchSelector() {
-        AsmRegistry.register(RedirectLookupSwitchMixin::class.java)
+        TestMixins.register(RedirectLookupSwitchMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "LookupSwitchSelectorTarget",
                 lookupSwitchSelectorTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("LookupSwitchSelectorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7126,11 +7128,11 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect SWITCH 声明 target 时应快速失败")
     fun redirectAtSwitchRejectsTargetFilter() {
         // Given
-        AsmRegistry.register(TargetedRedirectSwitchMixin::class.java)
+        TestMixins.register(TargetedRedirectSwitchMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
         }.`as`("Then: SWITCH selector 重定向不应接受 target 过滤，避免把 switch case 值误当成指令目标")
             .isInstanceOf(AsmTransformException::class.java)
             .hasRootCauseMessage("Redirect SWITCH does not support target")
@@ -7138,9 +7140,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtThrowCanReplaceThrowable() {
-        AsmRegistry.register(RedirectThrowMixin::class.java)
+        TestMixins.register(RedirectThrowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ThrowPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val exception =
@@ -7156,11 +7158,11 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect THROW 应支持 target 与 slice 同时限定直接构造异常")
     fun redirectAtThrowSliceFiltersDirectlyConstructedThrowableAfterFrom() {
         // Given
-        AsmRegistry.register(RedirectThrowSliceMixin::class.java)
+        TestMixins.register(RedirectThrowSliceMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceThrowInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -7177,9 +7179,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtThrowAcceptsSpecificThrowableReturnType() {
-        AsmRegistry.register(ModifyExpressionValueSpecificThrowableMixin::class.java)
+        TestMixins.register(ModifyExpressionValueSpecificThrowableMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ThrowPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val exception =
@@ -7193,10 +7195,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueThrowTargetFiltersDirectlyConstructedThrowable() {
-        AsmRegistry.register(ModifyExpressionValueTargetedThrowMixin::class.java)
+        TestMixins.register(ModifyExpressionValueTargetedThrowMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("TargetedThrowPointTarget", targetedThrowPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("TargetedThrowPointTarget", targetedThrowPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("TargetedThrowPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("fail", Boolean::class.javaPrimitiveType)
@@ -7217,9 +7219,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueAtThrowCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyExpressionValueThrowWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyExpressionValueThrowWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ThrowPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val exception =
@@ -7234,9 +7236,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtThrowCanReplaceThrowableAndCallOriginalOperation() {
-        AsmRegistry.register(WrapOperationThrowMixin::class.java)
+        TestMixins.register(WrapOperationThrowMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ThrowPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val exception =
@@ -7250,10 +7252,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationThrowTargetFiltersDirectlyConstructedThrowable() {
-        AsmRegistry.register(WrapOperationTargetedThrowMixin::class.java)
+        TestMixins.register(WrapOperationTargetedThrowMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("TargetedThrowPointTarget", targetedThrowPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("TargetedThrowPointTarget", targetedThrowPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("TargetedThrowPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("fail", Boolean::class.javaPrimitiveType)
@@ -7274,10 +7276,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyExpressionValueThrowSliceLimitsThrowsAfterFrom() {
-        AsmRegistry.register(ModifyExpressionValueThrowSliceMixin::class.java)
+        TestMixins.register(ModifyExpressionValueThrowSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceThrowInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val exception =
@@ -7293,11 +7295,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation THROW 应支持 target 与 slice 同时限定直接构造异常")
     fun wrapOperationAtThrowSliceFiltersDirectlyConstructedThrowableAfterFrom() {
         // Given
-        AsmRegistry.register(WrapOperationThrowSliceMixin::class.java)
+        TestMixins.register(WrapOperationThrowSliceMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceThrowInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -7314,9 +7316,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtInvokeReplacesInstanceCallReceiver() {
-        AsmRegistry.register(ModifyReceiverConcatMixin::class.java)
+        TestMixins.register(ModifyReceiverConcatMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7328,10 +7330,10 @@ class FrameworkReliabilityTest {
     @DisplayName("ModifyReceiver INVOKE 应接受 name(desc) ownerless selector")
     fun modifyReceiverInvokeSelectorParsesNameDescriptorWithoutOwnerContract() {
         // Given
-        AsmRegistry.register(ModifyReceiverNameDescriptorTargetMixin::class.java)
+        TestMixins.register(ModifyReceiverNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7344,9 +7346,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredModifyReceiverTargetMixin::class.java)
+        TestMixins.register(InferredModifyReceiverTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7356,13 +7358,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtInvokeInfersTargetByCompatibleReceiverType() {
-        AsmRegistry.register(ModifyReceiverInferredInvokeTargetMixin::class.java)
+        TestMixins.register(ModifyReceiverInferredInvokeTargetMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "MixedModifyReceiverTarget",
                 mixedModifyReceiverTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("MixedModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7375,14 +7377,14 @@ class FrameworkReliabilityTest {
     @DisplayName("省略 method 与 INVOKE target 时应按兼容 receiver 推断唯一业务调用")
     fun modifyReceiverInfersMethodAndInvokeTargetByCompatibleReceiverType() {
         // Given
-        AsmRegistry.register(ModifyReceiverInferredMethodAndInvokeTargetMixin::class.java)
+        TestMixins.register(ModifyReceiverInferredMethodAndInvokeTargetMixin::class.java)
 
         // When
         val transformed =
             AsmProcessor().transform(
                 "MixedModifyReceiverTarget",
                 mixedModifyReceiverTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("MixedModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7396,9 +7398,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtInvokeAcceptsAssignableParentParameter() {
-        AsmRegistry.register(ModifyReceiverParentParamMixin::class.java)
+        TestMixins.register(ModifyReceiverParentParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7408,10 +7410,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtInvokeCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyReceiverWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyReceiverWithTargetParamsMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ModifyReceiverParamTarget", modifyReceiverParamTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ModifyReceiverParamTarget", modifyReceiverParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "prefix", 7)
@@ -7421,10 +7423,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverOrdinalSelectsSingleInvokeReceiver() {
-        AsmRegistry.register(ModifyReceiverOrdinalMixin::class.java)
+        TestMixins.register(ModifyReceiverOrdinalMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7436,11 +7438,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyReceiver(INVOKE) 可按直接字符串实参过滤调用点")
     fun modifyReceiverAtInvokeFiltersByDirectStringArgument() {
         // Given
-        AsmRegistry.register(ModifyReceiverStringLiteralFilterMixin::class.java)
+        TestMixins.register(ModifyReceiverStringLiteralFilterMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7455,11 +7457,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyReceiver(INVOKE) 支持 string= 作为直接字符串实参过滤别名")
     fun modifyReceiverAtInvokeStringAliasFiltersByDirectStringArgument() {
         // Given
-        AsmRegistry.register(ModifyReceiverStringAliasFilterMixin::class.java)
+        TestMixins.register(ModifyReceiverStringAliasFilterMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7474,11 +7476,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyReceiver(INVOKE) 字符串过滤不匹配 receiver 自身的直接常量")
     fun modifyReceiverAtInvokeStringFilterDoesNotMatchReceiverLiteral() {
         // Given
-        AsmRegistry.register(ModifyReceiverReceiverLiteralFilterMixin::class.java)
+        TestMixins.register(ModifyReceiverReceiverLiteralFilterMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7493,11 +7495,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyReceiver(INVOKE) 省略调用目标时仍可按直接字符串实参过滤兼容调用点")
     fun modifyReceiverAtInvokeInfersTargetWithDirectStringArgumentFilter() {
         // Given
-        AsmRegistry.register(ModifyReceiverInferredStringLiteralFilterMixin::class.java)
+        TestMixins.register(ModifyReceiverInferredStringLiteralFilterMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7512,11 +7514,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyReceiver(INVOKE) 拒绝无法识别的字符串过滤参数")
     fun modifyReceiverAtInvokeArgsRejectsUnsupportedStringFilter() {
         // Given
-        AsmRegistry.register(InvalidModifyReceiverStringFilterMixin::class.java)
+        TestMixins.register(InvalidModifyReceiverStringFilterMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 错误的 At.args 不能被静默忽略，否则 receiver 补丁会误命中调用点")
             .isInstanceOf(AsmTransformException::class.java)
@@ -7529,11 +7531,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyReceiver(FIELD) 拒绝直接字符串实参过滤参数")
     fun modifyReceiverFieldReadRejectsStringLiteralFilterArgs() {
         // Given
-        AsmRegistry.register(InvalidModifyReceiverFieldReadStringFilterMixin::class.java)
+        TestMixins.register(InvalidModifyReceiverFieldReadStringFilterMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: FIELD receiver 没有调用实参，不能静默忽略 At.args 后继续改写字段读取 receiver")
             .isInstanceOf(AsmTransformException::class.java)
@@ -7546,11 +7548,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyReceiver(FIELD_ASSIGN) 拒绝直接字符串实参过滤参数")
     fun modifyReceiverFieldAssignRejectsStringLiteralFilterArgs() {
         // Given
-        AsmRegistry.register(InvalidModifyReceiverFieldAssignStringFilterMixin::class.java)
+        TestMixins.register(InvalidModifyReceiverFieldAssignStringFilterMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: FIELD_ASSIGN receiver 没有调用实参，不能静默忽略 At.args 后继续改写字段写入 receiver")
             .isInstanceOf(AsmTransformException::class.java)
@@ -7570,11 +7572,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeModifyReceiverMixin::class.java)
+        TestMixins.register(RequireThreeModifyReceiverMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -7585,11 +7587,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneModifyReceiverMixin::class.java)
+        TestMixins.register(AllowOneModifyReceiverMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -7600,14 +7602,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeModifyReceiverMixin::class.java)
+        TestMixins.register(ExpectThreeModifyReceiverMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -7621,10 +7623,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverSliceLimitsInvokeReceiverMatchesBetweenFromAndTo() {
-        AsmRegistry.register(ModifyReceiverSliceMixin::class.java)
+        TestMixins.register(ModifyReceiverSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceModifyReceiverTarget", sliceModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceModifyReceiverTarget", sliceModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7634,13 +7636,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(ModifyReceiverInvokeDynamicSliceMixin::class.java)
+        TestMixins.register(ModifyReceiverInvokeDynamicSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceModifyReceiverTarget",
                 invokeDynamicSliceModifyReceiverTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7651,13 +7653,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverFieldSliceLimitsFieldReadReceiversBetweenFromAndTo() {
-        AsmRegistry.register(ModifyReceiverFieldReadSliceMixin::class.java)
+        TestMixins.register(ModifyReceiverFieldReadSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "SliceModifyReceiverFieldTarget",
                 sliceModifyReceiverFieldTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("SliceModifyReceiverFieldTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7668,13 +7670,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverFieldAssignSliceLimitsFieldWriteReceiversBetweenFromAndTo() {
-        AsmRegistry.register(ModifyReceiverFieldAssignSliceMixin::class.java)
+        TestMixins.register(ModifyReceiverFieldAssignSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "SliceModifyReceiverFieldTarget",
                 sliceModifyReceiverFieldTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("SliceModifyReceiverFieldTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -7685,11 +7687,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverRejectsStaticInvokeCall() {
-        AsmRegistry.register(ModifyReceiverStaticCallMixin::class.java)
+        TestMixins.register(ModifyReceiverStaticCallMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -7700,11 +7702,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedModifyReceiverMixin::class.java)
+        TestMixins.register(MismatchedModifyReceiverMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -7715,11 +7717,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverWithIncompatibleReturnTypeFailsDuringTransform() {
-        AsmRegistry.register(IncompatibleModifyReceiverReturnMixin::class.java)
+        TestMixins.register(IncompatibleModifyReceiverReturnMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -7731,9 +7733,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtFieldReadReplacesGetFieldReceiver() {
-        AsmRegistry.register(ModifyReceiverFieldReadMixin::class.java)
+        TestMixins.register(ModifyReceiverFieldReadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val original = clazz.getDeclaredConstructor().newInstance()
         val replacement = clazz.getDeclaredConstructor().newInstance()
@@ -7753,10 +7755,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtFieldReadInfersTargetInTestClass() {
-        AsmRegistry.register(ModifyReceiverInferredTestFieldReadMixin::class.java)
+        TestMixins.register(ModifyReceiverInferredTestFieldReadMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -7787,10 +7789,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverInfersMethodAndFieldReadTargetInTestClass() {
-        AsmRegistry.register(ModifyReceiverInferredMethodAndTestFieldReadMixin::class.java)
+        TestMixins.register(ModifyReceiverInferredMethodAndTestFieldReadMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -7823,8 +7825,8 @@ class FrameworkReliabilityTest {
     @DisplayName("省略 method 与 FIELD target 时应按兼容 receiver 推断字段读取")
     fun modifyReceiverInfersMethodAndFieldReadTargetByCompatibleReceiverType() {
         // Given
-        AsmRegistry.register(ModifyReceiverInferredMethodAndFieldReadMixin::class.java)
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        TestMixins.register(ModifyReceiverInferredMethodAndFieldReadMixin::class.java)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val original = clazz.getDeclaredConstructor().newInstance()
         val replacement = clazz.getDeclaredConstructor().newInstance()
@@ -7848,9 +7850,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtFieldReadCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyReceiverFieldReadWithTargetParamsMixin::class.java)
+        TestMixins.register(ModifyReceiverFieldReadWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldParamTarget", transformed)
         val original = clazz.getDeclaredConstructor().newInstance()
         val replacement = clazz.getDeclaredConstructor().newInstance()
@@ -7873,9 +7875,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtFieldAssignReplacesPutFieldReceiver() {
-        AsmRegistry.register(ModifyReceiverFieldAssignMixin::class.java)
+        TestMixins.register(ModifyReceiverFieldAssignMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val original = clazz.getDeclaredConstructor().newInstance()
         val replacement = clazz.getDeclaredConstructor().newInstance()
@@ -7894,10 +7896,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverAtFieldAssignInfersTargetInTestClassConstructor() {
-        AsmRegistry.register(ModifyReceiverInferredTestFieldAssignMixin::class.java)
+        TestMixins.register(ModifyReceiverInferredTestFieldAssignMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -7932,8 +7934,8 @@ class FrameworkReliabilityTest {
     @DisplayName("省略 method 与 FIELD_ASSIGN target 时应按兼容 receiver 推断字段写入")
     fun modifyReceiverInfersMethodAndFieldAssignTargetByCompatibleReceiverType() {
         // Given
-        AsmRegistry.register(ModifyReceiverInferredMethodAndFieldAssignMixin::class.java)
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        TestMixins.register(ModifyReceiverInferredMethodAndFieldAssignMixin::class.java)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val original = clazz.getDeclaredConstructor().newInstance()
         val replacement = clazz.getDeclaredConstructor().newInstance()
@@ -7962,11 +7964,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyReceiverRejectsStaticFieldRead() {
-        AsmRegistry.register(ModifyReceiverStaticFieldReadMixin::class.java)
+        TestMixins.register(ModifyReceiverStaticFieldReadMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -7977,9 +7979,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInvokeCanCallOriginalInstanceMethod() {
-        AsmRegistry.register(WrapOperationInstanceCallMixin::class.java)
+        TestMixins.register(WrapOperationInstanceCallMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -7991,10 +7993,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation INVOKE 应接受 owner.name(desc) selector")
     fun wrapOperationInvokeSelectorParsesOwnerNameDescriptorContract() {
         // Given
-        AsmRegistry.register(WrapOperationOwnerNameDescriptorTargetMixin::class.java)
+        TestMixins.register(WrapOperationOwnerNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -8009,10 +8011,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation INVOKE 应接受 name(desc) ownerless selector")
     fun wrapOperationInvokeSelectorParsesNameDescriptorWithoutOwnerContract() {
         // Given
-        AsmRegistry.register(WrapOperationNameDescriptorTargetMixin::class.java)
+        TestMixins.register(WrapOperationNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -8027,11 +8029,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation INVOKE 显式 selector 缺 descriptor 应快速失败")
     fun wrapOperationInvokeSelectorRejectsMissingDescriptor() {
         // Given
-        AsmRegistry.register(WrapOperationMissingDescriptorTargetMixin::class.java)
+        TestMixins.register(WrapOperationMissingDescriptorTargetMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 显式 WrapOperation INVOKE selector 缺 descriptor 时应暴露配置错误，而不是按名称宽匹配")
             .isInstanceOf(AsmTransformException::class.java)
@@ -8040,9 +8042,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationSupportsKotlinInvokeSyntax() {
-        AsmRegistry.register(WrapOperationInvokeSyntaxMixin::class.java)
+        TestMixins.register(WrapOperationInvokeSyntaxMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8052,9 +8054,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredWrapOperationTargetMixin::class.java)
+        TestMixins.register(InferredWrapOperationTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8064,13 +8066,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInvokeInfersTargetByCompatibleSignature() {
-        AsmRegistry.register(WrapOperationInferredInvokeTargetMixin::class.java)
+        TestMixins.register(WrapOperationInferredInvokeTargetMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InferredInvokeExpressionValueTarget",
                 inferredInvokeExpressionValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InferredInvokeExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -8081,9 +8083,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInvokeCanSkipOriginalCall() {
-        AsmRegistry.register(WrapOperationSkipCallMixin::class.java)
+        TestMixins.register(WrapOperationSkipCallMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8093,9 +8095,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInvokeCanCallOriginalMultipleTimes() {
-        AsmRegistry.register(WrapOperationMultipleCallsMixin::class.java)
+        TestMixins.register(WrapOperationMultipleCallsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8105,9 +8107,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtStaticInvokeCanCallOriginalMethod() {
-        AsmRegistry.register(WrapOperationStaticCallMixin::class.java)
+        TestMixins.register(WrapOperationStaticCallMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticInvokeArgTarget", staticInvokeArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticInvokeArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8117,10 +8119,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInvokeCanCallOriginalInvokeDynamic() {
-        AsmRegistry.register(WrapOperationInvokeDynamicMixin::class.java)
+        TestMixins.register(WrapOperationInvokeDynamicMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -8130,10 +8132,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtLoadCanCallOriginalReadWithoutWritingBackSlot() {
-        AsmRegistry.register(WrapOperationLoadMixin::class.java)
+        TestMixins.register(WrapOperationLoadMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("LoadExpressionValueTarget", loadExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LoadExpressionValueTarget", loadExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8143,10 +8145,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtStoreCanCallOriginalWriteValue() {
-        AsmRegistry.register(WrapOperationStoreMixin::class.java)
+        TestMixins.register(WrapOperationStoreMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StoreExpressionValueTarget", storeExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StoreExpressionValueTarget", storeExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8158,11 +8160,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation STORE 应支持 slice 限定局部变量写入")
     fun wrapOperationStoreSliceLimitsLocalStoresBetweenFromAndTo() {
         // Given
-        AsmRegistry.register(WrapOperationStoreSliceMixin::class.java)
+        TestMixins.register(WrapOperationStoreSliceMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("SliceStoreVariableTarget", sliceStoreVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceStoreVariableTarget", sliceStoreVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceStoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -8174,10 +8176,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtLoadArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(WrapOperationLoadNameMixin::class.java)
+        TestMixins.register(WrapOperationLoadNameMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8187,10 +8189,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtStoreArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(WrapOperationStoreNameMixin::class.java)
+        TestMixins.register(WrapOperationStoreNameMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedStoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8200,10 +8202,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInvokeCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapOperationWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapOperationWithTargetParamsMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ModifyReceiverParamTarget", modifyReceiverParamTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ModifyReceiverParamTarget", modifyReceiverParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "prefix", 7)
@@ -8213,9 +8215,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInvokeAcceptsAssignableParentParameter() {
-        AsmRegistry.register(WrapOperationParentParamMixin::class.java)
+        TestMixins.register(WrapOperationParentParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8225,9 +8227,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtCastCanCallOriginalCastWithChangedValue() {
-        AsmRegistry.register(WrapOperationCastMixin::class.java)
+        TestMixins.register(WrapOperationCastMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("CastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("cast", Any::class.java).invoke(instance, StringBuilder("raw"))
@@ -8237,9 +8239,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtCastWithoutTargetUsesHandlerTypeCompatibleCheckcast() {
-        AsmRegistry.register(AnyCastWrapOperationMixin::class.java)
+        TestMixins.register(AnyCastWrapOperationMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiCastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("cast", Any::class.java, Any::class.java)
@@ -8249,9 +8251,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInstanceofCanCallOriginalCheckWithChangedValue() {
-        AsmRegistry.register(WrapOperationInstanceofMixin::class.java)
+        TestMixins.register(WrapOperationInstanceofMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InstanceofTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -8261,9 +8263,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtInstanceofWithoutTargetWrapsTypeChecks() {
-        AsmRegistry.register(AnyInstanceofWrapOperationMixin::class.java)
+        TestMixins.register(AnyInstanceofWrapOperationMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiInstanceofTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("isString", Any::class.java, Any::class.java)
@@ -8274,9 +8276,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtConstantCanCallOriginalConstant() {
-        AsmRegistry.register(WrapOperationConstantMixin::class.java)
+        TestMixins.register(WrapOperationConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8286,9 +8288,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtConstantInfersTargetByCompatibleConstantType() {
-        AsmRegistry.register(WrapOperationInferredConstantMixin::class.java)
+        TestMixins.register(WrapOperationInferredConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8298,9 +8300,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtJumpCanCallOriginalBranchDecisionAndOverrideIt() {
-        AsmRegistry.register(WrapOperationJumpMixin::class.java)
+        TestMixins.register(WrapOperationJumpMixin::class.java)
 
-        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("JumpOperationTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -8325,10 +8327,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationOrdinalSelectsSingleInvokeCall() {
-        AsmRegistry.register(WrapOperationOrdinalMixin::class.java)
+        TestMixins.register(WrapOperationOrdinalMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MultiModifyReceiverTarget", multiModifyReceiverTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiModifyReceiverTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8339,10 +8341,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@WrapOperation(INVOKE) 可先按直接字符串实参过滤再计算 ordinal")
     fun wrapOperationAtInvokeArgsStringFiltersDirectStringCallBeforeOrdinal() {
-        AsmRegistry.register(WrapOperationStringLiteralFilterMixin::class.java)
+        TestMixins.register(WrapOperationStringLiteralFilterMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StringFilteredModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8374,9 +8376,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodCanCallOriginalStaticMethodWithChangedArguments() {
-        AsmRegistry.register(WrapMethodStaticTargetMixin::class.java)
+        TestMixins.register(WrapMethodStaticTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapMethodStaticTarget", transformed)
         val result =
             clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType)
@@ -8387,9 +8389,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodCanCallOriginalInstanceMethodWithChangedArguments() {
-        AsmRegistry.register(WrapMethodInstanceTargetMixin::class.java)
+        TestMixins.register(WrapMethodInstanceTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapMethodInstanceTarget", wrapMethodInstanceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapMethodInstanceTarget", wrapMethodInstanceTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapMethodInstanceTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result =
@@ -8403,14 +8405,14 @@ class FrameworkReliabilityTest {
     @DisplayName("@WrapMethod handler 不调用原方法时应跳过原方法副作用")
     fun wrapMethodCanSkipOriginalWithoutRunningSideEffects() {
         // Given
-        AsmRegistry.register(SkipOriginalWrapMethodMixin::class.java)
+        TestMixins.register(SkipOriginalWrapMethodMixin::class.java)
 
         // When
         val transformed =
             AsmProcessor().transform(
                 "WrapMethodSideEffectTarget",
                 wrapMethodSideEffectTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("WrapMethodSideEffectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -8430,14 +8432,14 @@ class FrameworkReliabilityTest {
     fun wrapMethodOperationCallReusesBoundReceiverAndDoesNotReenterWrapper() {
         // Given
         MultipleCallWrapMethodMixin.handlerCalls = 0
-        AsmRegistry.register(MultipleCallWrapMethodMixin::class.java)
+        TestMixins.register(MultipleCallWrapMethodMixin::class.java)
 
         // When
         val transformed =
             AsmProcessor().transform(
                 "WrapMethodSideEffectTarget",
                 wrapMethodSideEffectTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("WrapMethodSideEffectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -8459,14 +8461,14 @@ class FrameworkReliabilityTest {
     @DisplayName("@WrapMethod 应保留同步与可变参数目标方法的 JVM 契约")
     fun wrapMethodPreservesSynchronizedAndVarargsAccess() {
         // Given
-        AsmRegistry.register(SynchronizedVarargsWrapMethodMixin::class.java)
+        TestMixins.register(SynchronizedVarargsWrapMethodMixin::class.java)
 
         // When
         val transformed =
             AsmProcessor().transform(
                 "SynchronizedVarargsWrapMethodTarget",
                 synchronizedVarargsWrapMethodTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val classNode = readClass(transformed)
         val wrapperMethod =
@@ -8507,9 +8509,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodAcceptsAssignableTargetParameterType() {
-        AsmRegistry.register(WrapMethodAssignabilityTargetMixin::class.java)
+        TestMixins.register(WrapMethodAssignabilityTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapMethodAssignabilityTarget", wrapMethodAssignabilityTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapMethodAssignabilityTarget", wrapMethodAssignabilityTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapMethodAssignabilityTarget", transformed)
         val result = clazz.getMethod("value", String::class.java).invoke(null, "raw")
 
@@ -8518,9 +8520,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodInfersTargetWhenHandlerUsesAssignableParameterType() {
-        AsmRegistry.register(InferredWrapMethodAssignabilityTargetMixin::class.java)
+        TestMixins.register(InferredWrapMethodAssignabilityTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapMethodAssignabilityTarget", wrapMethodAssignabilityTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapMethodAssignabilityTarget", wrapMethodAssignabilityTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapMethodAssignabilityTarget", transformed)
         val result = clazz.getMethod("value", String::class.java).invoke(null, "raw")
 
@@ -8529,9 +8531,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodInfersTargetWhenHandlerUsesGenericReferenceReturn() {
-        AsmRegistry.register(InferredWrapMethodGenericReturnMixin::class.java)
+        TestMixins.register(InferredWrapMethodGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("WrapMethodAssignabilityTarget", wrapMethodAssignabilityTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("WrapMethodAssignabilityTarget", wrapMethodAssignabilityTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("WrapMethodAssignabilityTarget", transformed)
         val result = clazz.getMethod("value", String::class.java).invoke(null, "raw")
 
@@ -8540,14 +8542,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodInferenceFailsWhenCompatibleOverloadsAreAmbiguous() {
-        AsmRegistry.register(AmbiguousWrapMethodInferenceMixin::class.java)
+        TestMixins.register(AmbiguousWrapMethodInferenceMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
                 AsmProcessor().transform(
                     "AmbiguousWrapMethodTarget",
                     ambiguousWrapMethodTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
 
@@ -8563,11 +8565,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireTwoWrapMethodMixin::class.java)
+        TestMixins.register(RequireTwoWrapMethodMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -8578,11 +8580,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowZeroWrapMethodMixin::class.java)
+        TestMixins.register(AllowZeroWrapMethodMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -8593,14 +8595,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapMethodExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectTwoWrapMethodMixin::class.java)
+        TestMixins.register(ExpectTwoWrapMethodMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("WrapMethodStaticTarget", wrapMethodStaticTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -8614,11 +8616,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeWrapOperationMixin::class.java)
+        TestMixins.register(RequireThreeWrapOperationMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -8629,11 +8631,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneWrapOperationMixin::class.java)
+        TestMixins.register(AllowOneWrapOperationMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -8644,14 +8646,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeWrapOperationMixin::class.java)
+        TestMixins.register(ExpectThreeWrapOperationMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverContractTarget", modifyReceiverContractTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -8665,9 +8667,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationSliceLimitsInvokeCallMatchesBetweenFromAndTo() {
-        AsmRegistry.register(WrapOperationSliceMixin::class.java)
+        TestMixins.register(WrapOperationSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceWrapOperationTarget", sliceWrapOperationTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceWrapOperationTarget", sliceWrapOperationTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceWrapOperationTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8679,11 +8681,11 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation 显式 INVOKE 空 Slice 边界应快速失败")
     fun wrapOperationEmptyInvokeSliceBoundaryFailsFast() {
         // Given
-        AsmRegistry.register(WrapOperationEmptyInvokeSliceBoundaryMixin::class.java)
+        TestMixins.register(WrapOperationEmptyInvokeSliceBoundaryMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("SliceWrapOperationTarget", sliceWrapOperationTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceWrapOperationTarget", sliceWrapOperationTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 显式声明 WrapOperation Slice INVOKE 边界但遗漏 target 时，应暴露配置错误而不是扩大到全方法")
             .isInstanceOf(AsmTransformException::class.java)
@@ -8765,11 +8767,11 @@ class FrameworkReliabilityTest {
         cases.forEach { case ->
             // Given
             AsmRegistry.clear()
-            AsmRegistry.register(case.mixin)
+            TestMixins.register(case.mixin)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform(case.targetClass, case.targetBytes(), javaClass.classLoader)
+                AsmProcessor().transform(case.targetClass, case.targetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: ${case.context} 显式声明 INVOKE 边界但遗漏 target 时，应暴露配置错误")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -8852,11 +8854,11 @@ class FrameworkReliabilityTest {
         cases.forEach { case ->
             // Given
             AsmRegistry.clear()
-            AsmRegistry.register(case.mixin)
+            TestMixins.register(case.mixin)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform(case.targetClass, case.targetBytes(), javaClass.classLoader)
+                AsmProcessor().transform(case.targetClass, case.targetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: ${case.context} 自动推断目标方法时，也应保留显式空 INVOKE Slice 边界的配置错误")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -8868,9 +8870,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationFieldSliceLimitsFieldReadsBetweenFromAndTo() {
-        AsmRegistry.register(WrapOperationFieldReadSliceMixin::class.java)
+        TestMixins.register(WrapOperationFieldReadSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldReadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -8884,10 +8886,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation FIELD 应支持 FIELD Slice 边界")
     fun wrapOperationFieldBoundarySliceLimitsFieldReadsAfterFrom() {
         // Given
-        AsmRegistry.register(WrapOperationFieldBoundarySliceMixin::class.java)
+        TestMixins.register(WrapOperationFieldBoundarySliceMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldReadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         clazz.getMethod("writeName", String::class.java).invoke(instance, "raw")
@@ -8900,9 +8902,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationFieldAssignSliceLimitsFieldWritesBetweenFromAndTo() {
-        AsmRegistry.register(WrapOperationFieldAssignSliceMixin::class.java)
+        TestMixins.register(WrapOperationFieldAssignSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldAssignTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -8914,10 +8916,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationArrayReadSliceLimitsLoadsBetweenFromAndTo() {
-        AsmRegistry.register(WrapOperationArrayReadSliceMixin::class.java)
+        TestMixins.register(WrapOperationArrayReadSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceArrayExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readSelected", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -8927,10 +8929,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationArrayLengthSliceLimitsLengthsBetweenFromAndTo() {
-        AsmRegistry.register(WrapOperationArrayLengthSliceMixin::class.java)
+        TestMixins.register(WrapOperationArrayLengthSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceArrayExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("countSelected").invoke(instance)
@@ -8940,10 +8942,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationArrayWriteSliceLimitsStoresBetweenFromAndTo() {
-        AsmRegistry.register(WrapOperationArrayWriteSliceMixin::class.java)
+        TestMixins.register(WrapOperationArrayWriteSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceWrapConditionArrayTarget", sliceWrapConditionArrayTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceWrapConditionArrayTarget", sliceWrapConditionArrayTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceWrapConditionArrayTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("writeSelected").invoke(instance)
@@ -8953,11 +8955,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedWrapOperationMixin::class.java)
+        TestMixins.register(MismatchedWrapOperationMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ModifyReceiverTarget", modifyReceiverTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -8968,10 +8970,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtConstructorCanCallOriginalConstructorWithChangedArguments() {
-        AsmRegistry.register(WrapOperationConstructorMixin::class.java)
+        TestMixins.register(WrapOperationConstructorMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstructorModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8981,10 +8983,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtNewCanCallOriginalConstructorWithChangedArguments() {
-        AsmRegistry.register(WrapOperationNewConstructorMixin::class.java)
+        TestMixins.register(WrapOperationNewConstructorMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstructorModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -8994,9 +8996,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtConstructorCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapOperationConstructorWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapOperationConstructorWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NewParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("create", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "prefix", 7)
@@ -9006,11 +9008,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtConstructorWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedWrapOperationConstructorMixin::class.java)
+        TestMixins.register(MismatchedWrapOperationConstructorMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9021,9 +9023,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldCanCallOriginalGetField() {
-        AsmRegistry.register(WrapOperationFieldReadMixin::class.java)
+        TestMixins.register(WrapOperationFieldReadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9037,10 +9039,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation FIELD 应接受 field:desc selector")
     fun wrapOperationFieldSelectorAcceptsNameAndDescriptorTarget() {
         // Given
-        AsmRegistry.register(WrapOperationFieldReadNameAndDescriptorMixin::class.java)
+        TestMixins.register(WrapOperationFieldReadNameAndDescriptorMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         clazz.getMethod("writeName", String::class.java).invoke(instance, "raw")
@@ -9054,13 +9056,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldInfersTargetByCompatibleOperationType() {
-        AsmRegistry.register(WrapOperationInferredFieldReadMixin::class.java)
+        TestMixins.register(WrapOperationInferredFieldReadMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "MixedFieldExpressionValueTarget",
                 mixedFieldExpressionValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("MixedFieldExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -9074,13 +9076,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtPrimitiveFieldCanCallOriginalGetField() {
-        AsmRegistry.register(WrapOperationPrimitiveFieldReadMixin::class.java)
+        TestMixins.register(WrapOperationPrimitiveFieldReadMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "PrimitiveFieldPointTarget",
                 primitiveFieldPointTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("PrimitiveFieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -9093,9 +9095,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtStaticFieldCanCallOriginalGetStatic() {
-        AsmRegistry.register(WrapOperationStaticFieldReadMixin::class.java)
+        TestMixins.register(WrapOperationStaticFieldReadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java).invoke(null, "raw")
@@ -9106,9 +9108,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapOperationFieldWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapOperationFieldWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9121,9 +9123,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationFieldOrdinalSelectsSingleRead() {
-        AsmRegistry.register(WrapOperationFieldOrdinalMixin::class.java)
+        TestMixins.register(WrapOperationFieldOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiFieldReadTarget", multiFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiFieldReadTarget", multiFieldReadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiFieldReadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9135,11 +9137,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedWrapOperationFieldReadMixin::class.java)
+        TestMixins.register(MismatchedWrapOperationFieldReadMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9150,9 +9152,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldAssignCanCallOriginalPutFieldWithChangedValue() {
-        AsmRegistry.register(WrapOperationFieldAssignMixin::class.java)
+        TestMixins.register(WrapOperationFieldAssignMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9166,10 +9168,10 @@ class FrameworkReliabilityTest {
     @DisplayName("WrapOperation FIELD_ASSIGN 应接受 field:desc selector")
     fun wrapOperationFieldAssignSelectorAcceptsNameAndDescriptorTarget() {
         // Given
-        AsmRegistry.register(WrapOperationFieldAssignNameAndDescriptorMixin::class.java)
+        TestMixins.register(WrapOperationFieldAssignNameAndDescriptorMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         clazz.getMethod("writeName", String::class.java).invoke(instance, "raw")
@@ -9183,10 +9185,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldAssignInfersTargetInTestClassConstructor() {
-        AsmRegistry.register(WrapOperationInferredTestFieldAssignMixin::class.java)
+        TestMixins.register(WrapOperationInferredTestFieldAssignMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val clazz =
             loadClasses(
                 "Test",
@@ -9210,9 +9212,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldAssignCanSkipOriginalPutField() {
-        AsmRegistry.register(WrapOperationFieldAssignSkipMixin::class.java)
+        TestMixins.register(WrapOperationFieldAssignSkipMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9224,13 +9226,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtPrimitiveFieldAssignCanCallOriginalPutFieldWithChangedValue() {
-        AsmRegistry.register(WrapOperationPrimitiveFieldAssignMixin::class.java)
+        TestMixins.register(WrapOperationPrimitiveFieldAssignMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "PrimitiveFieldPointTarget",
                 primitiveFieldPointTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("PrimitiveFieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -9243,10 +9245,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtStaticFieldAssignCanCallOriginalPutStaticWithChangedValue() {
-        AsmRegistry.register(WrapOperationStaticFieldAssignMixin::class.java)
+        TestMixins.register(WrapOperationStaticFieldAssignMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java).invoke(null, "raw")
@@ -9257,9 +9259,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldAssignCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapOperationFieldAssignWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapOperationFieldAssignWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9273,10 +9275,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationFieldAssignOrdinalSelectsSingleWrite() {
-        AsmRegistry.register(WrapOperationFieldAssignOrdinalMixin::class.java)
+        TestMixins.register(WrapOperationFieldAssignOrdinalMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("FieldAssignOrdinalTarget", fieldAssignOrdinalTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldAssignOrdinalTarget", fieldAssignOrdinalTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldAssignOrdinalTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9288,11 +9290,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtFieldAssignWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedWrapOperationFieldAssignMixin::class.java)
+        TestMixins.register(MismatchedWrapOperationFieldAssignMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9303,9 +9305,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayReadCanCallOriginalObjectArrayLoad() {
-        AsmRegistry.register(WrapOperationArrayReadMixin::class.java)
+        TestMixins.register(WrapOperationArrayReadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -9315,9 +9317,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationArrayReadAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(WrapOperationArrayReadObjectReturnMixin::class.java)
+        TestMixins.register(WrapOperationArrayReadObjectReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -9327,13 +9329,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayReadCanCallOriginalPrimitiveArrayLoad() {
-        AsmRegistry.register(WrapOperationPrimitiveArrayReadMixin::class.java)
+        TestMixins.register(WrapOperationPrimitiveArrayReadMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "PrimitiveArrayAccessTarget",
                 primitiveArrayAccessTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("PrimitiveArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -9344,9 +9346,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayLengthCanCallOriginalArrayLength() {
-        AsmRegistry.register(WrapOperationArrayLengthMixin::class.java)
+        TestMixins.register(WrapOperationArrayLengthMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("nameCount").invoke(instance)
@@ -9356,9 +9358,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayLengthCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapOperationArrayLengthWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapOperationArrayLengthWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("nameCount", Int::class.javaPrimitiveType).invoke(instance, 4)
@@ -9368,11 +9370,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationArrayLengthWithMismatchedHandlerReturnFailsDuringTransform() {
-        AsmRegistry.register(MismatchedWrapOperationArrayLengthMixin::class.java)
+        TestMixins.register(MismatchedWrapOperationArrayLengthMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9383,9 +9385,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayWriteCanCallOriginalObjectArrayStoreWithChangedValue() {
-        AsmRegistry.register(WrapOperationArrayWriteMixin::class.java)
+        TestMixins.register(WrapOperationArrayWriteMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9397,9 +9399,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayWriteCanSkipOriginalObjectArrayStore() {
-        AsmRegistry.register(WrapOperationArrayWriteSkipMixin::class.java)
+        TestMixins.register(WrapOperationArrayWriteSkipMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9411,9 +9413,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayWriteCanUseTargetMethodParameters() {
-        AsmRegistry.register(WrapOperationArrayWriteWithTargetParamsMixin::class.java)
+        TestMixins.register(WrapOperationArrayWriteWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -9427,11 +9429,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationAtArrayAccessWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedWrapOperationArrayReadMixin::class.java)
+        TestMixins.register(MismatchedWrapOperationArrayReadMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9442,11 +9444,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun wrapOperationArrayReadWithIncompatibleReturnTypeFailsDuringTransform() {
-        AsmRegistry.register(IncompatibleWrapOperationArrayReadReturnMixin::class.java)
+        TestMixins.register(IncompatibleWrapOperationArrayReadReturnMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9457,10 +9459,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantWithIncompatibleReturnTypeFailsDuringTransform() {
-        AsmRegistry.register(IncompatibleModifyConstantMixin::class.java)
+        TestMixins.register(IncompatibleModifyConstantMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
@@ -9485,11 +9487,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeModifyConstantMixin::class.java)
+        TestMixins.register(RequireThreeModifyConstantMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9500,11 +9502,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneModifyConstantMixin::class.java)
+        TestMixins.register(AllowOneModifyConstantMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -9515,14 +9517,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeModifyConstantMixin::class.java)
+        TestMixins.register(ExpectThreeModifyConstantMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -9536,9 +9538,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantWithoutExplicitValueSkipsOtherConstantTypes() {
-        AsmRegistry.register(StringOnlyModifyConstantMixin::class.java)
+        TestMixins.register(StringOnlyModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "value" }
         val constants = method.instructions.toArray().filterIsInstance<org.objectweb.asm.tree.LdcInsnNode>().map { it.cst }
@@ -9550,9 +9552,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantUsesOriginalConstantAsHandlerArgument() {
-        AsmRegistry.register(StringOnlyModifyConstantMixin::class.java)
+        TestMixins.register(StringOnlyModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -9562,9 +9564,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredModifyConstantTargetMixin::class.java)
+        TestMixins.register(InferredModifyConstantTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -9574,9 +9576,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantAcceptsGenericObjectReturnTypeForStringConstant() {
-        AsmRegistry.register(StringConstantGenericReturnMixin::class.java)
+        TestMixins.register(StringConstantGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MixedConstantTarget", mixedConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -9586,9 +9588,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantSliceLimitsConstantsBetweenFromAndTo() {
-        AsmRegistry.register(SliceModifyConstantMixin::class.java)
+        TestMixins.register(SliceModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceConstantTarget", sliceConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -9598,13 +9600,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(ModifyConstantInvokeDynamicSliceMixin::class.java)
+        TestMixins.register(ModifyConstantInvokeDynamicSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceConstantTarget",
                 invokeDynamicSliceConstantTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -9620,10 +9622,10 @@ class FrameworkReliabilityTest {
         @DisplayName("直接字符串实参应只命中包含 marker 的目标调用")
         fun directStringArgumentMatchesOnlyMarkedInvocation() {
             // Given
-            AsmRegistry.register(InvokeStringMarkerMixin::class.java)
+            TestMixins.register(InvokeStringMarkerMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), TestMixins.source(javaClass))
             val classNode = readClass(transformed)
             val method = classNode.methods.single { it.name == "run" && it.desc == "()V" }
             val instructions = method.instructions.toArray()
@@ -9689,13 +9691,13 @@ class FrameworkReliabilityTest {
         @DisplayName("slash owner 的 target 应命中直接字符串实参调用")
         fun slashOwnerTargetMatchesDirectStringArgumentInvocation() {
             // Given
-            AsmRegistry.register(InvokeStringSlashOwnerMixin::class.java)
+            TestMixins.register(InvokeStringSlashOwnerMixin::class.java)
 
             // When
             val transformed = AsmProcessor().transform(
                 "InvokeStringTarget",
                 invokeStringTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
             val method = readClass(transformed).methods.single { it.name == "run" && it.desc == "()V" }
             val mixinOwner = org.objectweb.asm.Type.getInternalName(InvokeStringSlashOwnerMixin::class.java)
@@ -9717,11 +9719,11 @@ class FrameworkReliabilityTest {
         @DisplayName("缺少 ldc 参数时应在转换阶段暴露配置错误")
         fun missingLdcArgumentFailsWithClearConfigurationError() {
             // Given
-            AsmRegistry.register(MissingInvokeStringArgumentMixin::class.java)
+            TestMixins.register(MissingInvokeStringArgumentMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: INVOKE_STRING 必须显式声明字符串实参过滤，避免退化成宽泛 INVOKE 匹配")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -9732,11 +9734,11 @@ class FrameworkReliabilityTest {
         @DisplayName("额外 args 参数应在转换阶段暴露配置错误")
         fun extraInvokeStringArgumentFailsWithClearConfigurationError() {
             // Given
-            AsmRegistry.register(ExtraInvokeStringArgumentMixin::class.java)
+            TestMixins.register(ExtraInvokeStringArgumentMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: INVOKE_STRING 只允许一个 ldc/string 过滤参数，避免误配置被静默忽略")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -9749,14 +9751,14 @@ class FrameworkReliabilityTest {
         @DisplayName("缺少直接 marker 字符串调用点时应按命中数契约失败")
         fun missingDirectMarkerArgumentFailsByInjectionCountContract() {
             // Given
-            AsmRegistry.register(InvokeStringMarkerMixin::class.java)
+            TestMixins.register(InvokeStringMarkerMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "InvokeStringTarget",
                     invokeStringTargetBytes(includeDirectMarker = false),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: INVOKE_STRING 只能匹配直接字符串常量，不能退回同值局部变量或普通 INVOKE")
@@ -9771,11 +9773,11 @@ class FrameworkReliabilityTest {
         @DisplayName("省略 owner 的 target 应在转换阶段暴露配置错误")
         fun ownerlessTargetFailsWithClearConfigurationError() {
             // Given
-            AsmRegistry.register(OwnerlessInvokeStringTargetMixin::class.java)
+            TestMixins.register(OwnerlessInvokeStringTargetMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("InvokeStringTarget", invokeStringTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: INVOKE_STRING 的目标调用必须精确到 owner，避免同名同签名调用误命中")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -9789,13 +9791,13 @@ class FrameworkReliabilityTest {
         @DisplayName("包含 long 参数的调用仍应命中直接字符串实参")
         fun longArgumentBeforeDirectStringArgumentStillMatches() {
             // Given
-            AsmRegistry.register(InvokeStringLongArgumentMixin::class.java)
+            TestMixins.register(InvokeStringLongArgumentMixin::class.java)
 
             // When
             val transformed = AsmProcessor().transform(
                 "InvokeStringLongArgumentTarget",
                 invokeStringLongArgumentTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
             val classNode = readClass(transformed)
             val method = classNode.methods.single { it.name == "run" && it.desc == "()V" }
@@ -9816,13 +9818,13 @@ class FrameworkReliabilityTest {
         @DisplayName("ldc 过滤值应保留前后空格精确匹配直接字符串")
         fun ldcArgumentPreservesSurroundingSpaces() {
             // Given
-            AsmRegistry.register(InvokeStringSpacedArgumentMixin::class.java)
+            TestMixins.register(InvokeStringSpacedArgumentMixin::class.java)
 
             // When
             val transformed = AsmProcessor().transform(
                 "InvokeStringSpacedArgumentTarget",
                 invokeStringSpacedArgumentTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
             val classNode = readClass(transformed)
             val method = classNode.methods.single { it.name == "run" && it.desc == "()V" }
@@ -9847,14 +9849,14 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 拒绝时应保留原调用副作用并替换返回表达式")
         fun wrapWithConditionAtInvokeAssignKeepsCallSideEffectAndUsesDefaultWhenFalse() {
             // Given
-            AsmRegistry.register(WrapConditionInvokeAssignByTargetParamsMixin::class.java)
+            TestMixins.register(WrapConditionInvokeAssignByTargetParamsMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "InvokeAssignConditionTarget",
                     invokeAssignConditionTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("InvokeAssignConditionTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -9874,14 +9876,14 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 放行时可使用目标方法参数前缀保留返回表达式")
         fun wrapWithConditionAtInvokeAssignCanUseTargetMethodParameters() {
             // Given
-            AsmRegistry.register(WrapConditionInvokeAssignByTargetParamsMixin::class.java)
+            TestMixins.register(WrapConditionInvokeAssignByTargetParamsMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "InvokeAssignConditionTarget",
                     invokeAssignConditionTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("InvokeAssignConditionTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -9901,14 +9903,14 @@ class FrameworkReliabilityTest {
         @DisplayName("省略 target 时应只包裹兼容的非 void 调用返回值")
         fun wrapWithConditionAtInvokeAssignWithoutTargetSkipsIncompatibleReturnTypes() {
             // Given
-            AsmRegistry.register(WrapConditionInvokeAssignInferredStringMixin::class.java)
+            TestMixins.register(WrapConditionInvokeAssignInferredStringMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "InferredInvokeExpressionValueTarget",
                     inferredInvokeExpressionValueTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "value" && it.desc == "()Ljava/lang/String;" }
@@ -9935,11 +9937,11 @@ class FrameworkReliabilityTest {
         @DisplayName("显式命中 void 调用时应暴露配置错误")
         fun wrapWithConditionAtInvokeAssignRejectsVoidCall() {
             // Given
-            AsmRegistry.register(WrapConditionInvokeAssignVoidCallMixin::class.java)
+            TestMixins.register(WrapConditionInvokeAssignVoidCallMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("WrapConditionStaticTarget", wrapConditionStaticTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: INVOKE_ASSIGN 表示调用返回表达式，不能用于没有返回值的 void 调用")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -9957,10 +9959,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 放行时应保留构造完成后的对象引用")
         fun wrapWithConditionAtNewKeepsConstructedObjectWhenTrue() {
             // Given
-            AsmRegistry.register(WrapConditionNewAllowMixin::class.java)
+            TestMixins.register(WrapConditionNewAllowMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("NewInstructionTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("create")
@@ -9979,10 +9981,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 拒绝时应把构造表达式替换为 null")
         fun wrapWithConditionAtNewUsesNullWhenHandlerReturnsFalse() {
             // Given
-            AsmRegistry.register(WrapConditionNewDenyMixin::class.java)
+            TestMixins.register(WrapConditionNewDenyMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("NewInstructionTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("create")
@@ -9997,10 +9999,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 可追加接收目标方法参数前缀")
         fun wrapWithConditionAtNewCanUseTargetMethodParameters() {
             // Given
-            AsmRegistry.register(WrapConditionNewTargetParamsMixin::class.java)
+            TestMixins.register(WrapConditionNewTargetParamsMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("NewParamTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("create", String::class.java, Int::class.javaPrimitiveType)
@@ -10018,14 +10020,14 @@ class FrameworkReliabilityTest {
         @DisplayName("省略 target 时应只包裹 handler 兼容的 NEW")
         fun wrapWithConditionAtNewWithoutTargetSkipsIncompatibleConstructions() {
             // Given
-            AsmRegistry.register(WrapConditionNewInferredAllowMixin::class.java)
+            TestMixins.register(WrapConditionNewInferredAllowMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "MixedNewExpressionValueTarget",
                     mixedNewExpressionValueTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "value" && it.desc == "()Ljava/lang/String;" }
@@ -10052,14 +10054,14 @@ class FrameworkReliabilityTest {
         @DisplayName("Slice 应只包裹边界内的构造表达式")
         fun wrapWithConditionAtNewRespectsSliceBoundary() {
             // Given
-            AsmRegistry.register(WrapConditionNewSliceDenyMixin::class.java)
+            TestMixins.register(WrapConditionNewSliceDenyMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "SliceNewExpressionValueTarget",
                     sliceNewExpressionValueTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "createSelected" && it.desc == "()Ljava/lang/StringBuilder;" }
@@ -10086,11 +10088,11 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 首参类型不兼容时应暴露签名错误")
         fun mismatchedWrapWithConditionAtNewFailsWithClearMessage() {
             // Given
-            AsmRegistry.register(MismatchedWrapConditionNewMixin::class.java)
+            TestMixins.register(MismatchedWrapConditionNewMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: NEW 条件包裹必须接收构造完成后的对象类型，不能用不兼容的类型误接")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -10108,10 +10110,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 放行时应保留 CHECKCAST 后的引用")
         fun wrapWithConditionAtCastKeepsCastedValueWhenTrue() {
             // Given
-            AsmRegistry.register(WrapConditionCastAllowMixin::class.java)
+            TestMixins.register(WrapConditionCastAllowMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("CastInstructionTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("cast", Any::class.java)
@@ -10126,10 +10128,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 拒绝时应把转换表达式替换为 null")
         fun wrapWithConditionAtCastUsesNullWhenHandlerReturnsFalse() {
             // Given
-            AsmRegistry.register(WrapConditionCastDenyMixin::class.java)
+            TestMixins.register(WrapConditionCastDenyMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("CastInstructionTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("cast", Any::class.java)
@@ -10144,10 +10146,10 @@ class FrameworkReliabilityTest {
         @DisplayName("省略 target 时应只包裹 handler 兼容的 CHECKCAST")
         fun wrapWithConditionAtCastWithoutTargetSkipsIncompatibleCheckcasts() {
             // Given
-            AsmRegistry.register(WrapConditionAnyCastDenyMixin::class.java)
+            TestMixins.register(WrapConditionAnyCastDenyMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), TestMixins.source(javaClass))
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "cast" && it.desc == "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/String;" }
             val mixinOwner = org.objectweb.asm.Type.getInternalName(WrapConditionAnyCastDenyMixin::class.java)
@@ -10173,14 +10175,14 @@ class FrameworkReliabilityTest {
         @DisplayName("Slice 应只包裹边界内的类型转换")
         fun wrapWithConditionAtCastRespectsSliceBoundary() {
             // Given
-            AsmRegistry.register(WrapConditionCastSliceDenyMixin::class.java)
+            TestMixins.register(WrapConditionCastSliceDenyMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "SliceCastInstructionTarget",
                     sliceCastInstructionTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "castSelected" && it.desc == "(Ljava/lang/Object;)Ljava/lang/String;" }
@@ -10207,11 +10209,11 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 首参类型不兼容时应暴露签名错误")
         fun mismatchedWrapWithConditionAtCastFailsWithClearMessage() {
             // Given
-            AsmRegistry.register(MismatchedWrapConditionCastMixin::class.java)
+            TestMixins.register(MismatchedWrapConditionCastMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: CAST 条件包裹必须接收转换后的引用类型，不能用不兼容的基本类型误接")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -10229,10 +10231,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 放行时应保留原始类型判断结果")
         fun wrapWithConditionAtInstanceofKeepsOriginalResultWhenTrue() {
             // Given
-            AsmRegistry.register(WrapConditionInstanceofAllowMixin::class.java)
+            TestMixins.register(WrapConditionInstanceofAllowMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("InstanceofTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("isString", Any::class.java, Boolean::class.javaPrimitiveType)
@@ -10250,10 +10252,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 拒绝时应把类型判断结果替换为 false")
         fun wrapWithConditionAtInstanceofForcesFalseWhenHandlerReturnsFalse() {
             // Given
-            AsmRegistry.register(WrapConditionInstanceofDenyMixin::class.java)
+            TestMixins.register(WrapConditionInstanceofDenyMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("InstanceofTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("isString", Any::class.java, Boolean::class.javaPrimitiveType)
@@ -10271,10 +10273,10 @@ class FrameworkReliabilityTest {
         @DisplayName("省略 target 时应匹配方法内兼容的类型判断")
         fun wrapWithConditionAtInstanceofWithoutTargetWrapsCompatibleChecks() {
             // Given
-            AsmRegistry.register(WrapConditionAnyInstanceofDenyMixin::class.java)
+            TestMixins.register(WrapConditionAnyInstanceofDenyMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), TestMixins.source(javaClass))
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "isString" && it.desc == "(Ljava/lang/Object;Ljava/lang/Object;)Z" }
             val mixinOwner = org.objectweb.asm.Type.getInternalName(WrapConditionAnyInstanceofDenyMixin::class.java)
@@ -10300,10 +10302,10 @@ class FrameworkReliabilityTest {
         @DisplayName("显式 target 应只包裹指定类型判断")
         fun wrapWithConditionAtInstanceofHonorsExplicitTargetFilter() {
             // Given
-            AsmRegistry.register(WrapConditionTargetedStringInstanceofDenyMixin::class.java)
+            TestMixins.register(WrapConditionTargetedStringInstanceofDenyMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), TestMixins.source(javaClass))
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "isString" && it.desc == "(Ljava/lang/Object;Ljava/lang/Object;)Z" }
             val mixinOwner = org.objectweb.asm.Type.getInternalName(WrapConditionTargetedStringInstanceofDenyMixin::class.java)
@@ -10329,10 +10331,10 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 可追加接收目标方法参数前缀")
         fun wrapWithConditionAtInstanceofCanUseTargetMethodParameters() {
             // Given
-            AsmRegistry.register(WrapConditionInstanceofTargetParamsMixin::class.java)
+            TestMixins.register(WrapConditionInstanceofTargetParamsMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("InstanceofTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("isString", Any::class.java, Boolean::class.javaPrimitiveType)
@@ -10353,13 +10355,13 @@ class FrameworkReliabilityTest {
         @DisplayName("Slice 应只包裹边界内的类型判断")
         fun wrapWithConditionAtInstanceofRespectsSliceBoundary() {
             // Given
-            AsmRegistry.register(WrapConditionInstanceofSliceDenyMixin::class.java)
+            TestMixins.register(WrapConditionInstanceofSliceDenyMixin::class.java)
 
             // When
             val transformed = AsmProcessor().transform(
                 "SliceInstanceofExpressionValueTarget",
                 sliceInstanceofExpressionValueTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "isSelected" && it.desc == "(Ljava/lang/Object;)Z" }
@@ -10386,11 +10388,11 @@ class FrameworkReliabilityTest {
         @DisplayName("handler 首参不是 boolean 时应暴露签名错误")
         fun mismatchedWrapWithConditionAtInstanceofFailsWithClearMessage() {
             // Given
-            AsmRegistry.register(MismatchedWrapConditionInstanceofMixin::class.java)
+            TestMixins.register(MismatchedWrapConditionInstanceofMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: INSTANCEOF 条件包裹必须显式接收原始 boolean 判断结果，避免误把待判断对象当首参")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -10408,10 +10410,10 @@ class FrameworkReliabilityTest {
         @DisplayName("table switch handler 放行时保留原 selector，拒绝时使用默认 selector")
         fun wrapWithConditionAtSwitchControlsTableSwitchSelector() {
             // Given
-            AsmRegistry.register(WrapConditionSwitchDenyMixin::class.java)
+            TestMixins.register(WrapConditionSwitchDenyMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("SwitchSelectorTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -10429,14 +10431,14 @@ class FrameworkReliabilityTest {
         @DisplayName("lookup switch handler 拒绝时默认 selector 应进入 fallback")
         fun wrapWithConditionAtSwitchControlsLookupSwitchSelector() {
             // Given
-            AsmRegistry.register(WrapConditionLookupSwitchDenyMixin::class.java)
+            TestMixins.register(WrapConditionLookupSwitchDenyMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "LookupSwitchSelectorTarget",
                     lookupSwitchSelectorTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("LookupSwitchSelectorTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -10455,14 +10457,14 @@ class FrameworkReliabilityTest {
         @DisplayName("Slice 应只包裹边界内的 switch selector")
         fun wrapWithConditionAtSwitchRespectsSliceBoundary() {
             // Given
-            AsmRegistry.register(WrapConditionSwitchSliceDenyMixin::class.java)
+            TestMixins.register(WrapConditionSwitchSliceDenyMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "SliceSwitchSelectorTarget",
                     sliceSwitchSelectorTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val classNode = readClass(transformed)
             val methodNode = classNode.methods.single { it.name == "choose" && it.desc == "(IZ)Ljava/lang/String;" }
@@ -10492,11 +10494,11 @@ class FrameworkReliabilityTest {
         @DisplayName("SWITCH 指令不允许声明 target")
         fun wrapWithConditionAtSwitchRejectsTargetFilter() {
             // Given
-            AsmRegistry.register(TargetedWrapConditionSwitchMixin::class.java)
+            TestMixins.register(TargetedWrapConditionSwitchMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: switch selector 没有 owner/name/desc，声明 target 应作为配置错误暴露")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -10511,14 +10513,14 @@ class FrameworkReliabilityTest {
         @DisplayName("常量边界应只修改业务片段内的目标常量")
         fun constantBoundaryLimitsBusinessSegment() {
             // Given
-            AsmRegistry.register(ConstantBoundaryModifyConstantMixin::class.java)
+            TestMixins.register(ConstantBoundaryModifyConstantMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "ConstantBoundarySliceConstantTarget",
                     constantBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("ConstantBoundarySliceConstantTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -10534,14 +10536,14 @@ class FrameworkReliabilityTest {
         @DisplayName("字段边界应只修改字段读取之间的目标常量")
         fun fieldBoundaryLimitsBusinessSegment() {
             // Given
-            AsmRegistry.register(FieldBoundaryModifyConstantMixin::class.java)
+            TestMixins.register(FieldBoundaryModifyConstantMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "FieldBoundarySliceConstantTarget",
                     fieldBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("FieldBoundarySliceConstantTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -10557,14 +10559,14 @@ class FrameworkReliabilityTest {
         @DisplayName("字段写入边界应只修改写入之间的目标常量")
         fun fieldAssignBoundaryLimitsBusinessSegment() {
             // Given
-            AsmRegistry.register(FieldAssignBoundaryModifyConstantMixin::class.java)
+            TestMixins.register(FieldAssignBoundaryModifyConstantMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "FieldAssignBoundarySliceConstantTarget",
                     fieldAssignBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("FieldAssignBoundarySliceConstantTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -10580,14 +10582,14 @@ class FrameworkReliabilityTest {
         @DisplayName("字段写入 to 边界前的写入值应按真实字节码位置参与常量修改")
         fun fieldAssignToBoundaryValueUsesBytecodePosition() {
             // Given
-            AsmRegistry.register(FieldAssignToValueBoundaryModifyConstantMixin::class.java)
+            TestMixins.register(FieldAssignToValueBoundaryModifyConstantMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "FieldAssignToValueBoundarySliceConstantTarget",
                     fieldAssignToValueBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("FieldAssignToValueBoundarySliceConstantTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -10610,14 +10612,14 @@ class FrameworkReliabilityTest {
         @DisplayName("常量边界缺失时应保持空切片并触发命中数契约")
         fun missingConstantBoundaryKeepsSliceEmpty() {
             // Given
-            AsmRegistry.register(MissingConstantBoundaryModifyConstantMixin::class.java)
+            TestMixins.register(MissingConstantBoundaryModifyConstantMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "ConstantBoundarySliceConstantTarget",
                     constantBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: 目标字节码漂移导致边界常量缺失时，不应退回全方法误改同值常量")
@@ -10632,14 +10634,14 @@ class FrameworkReliabilityTest {
         @DisplayName("空常量边界目标应直接报错避免退回全方法")
         fun emptyConstantBoundaryTargetFailsBeforeWholeMethodFallback() {
             // Given
-            AsmRegistry.register(EmptyConstantBoundaryModifyConstantMixin::class.java)
+            TestMixins.register(EmptyConstantBoundaryModifyConstantMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "ConstantBoundarySliceConstantTarget",
                     constantBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: 显式声明 CONSTANT 边界却遗漏 target 时，应暴露配置错误而不是扩大到全方法")
@@ -10653,14 +10655,14 @@ class FrameworkReliabilityTest {
         @DisplayName("省略目标方法推断时也应保留空边界配置错误")
         fun inferredMethodKeepsEmptyBoundaryConfigurationError() {
             // Given
-            AsmRegistry.register(InferredEmptyConstantBoundaryModifyConstantMixin::class.java)
+            TestMixins.register(InferredEmptyConstantBoundaryModifyConstantMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "ConstantBoundarySliceConstantTarget",
                     constantBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: method 省略时边界解析错误仍应向调用方暴露，避免被目标方法推断降级成 missing method")
@@ -10674,14 +10676,14 @@ class FrameworkReliabilityTest {
         @DisplayName("字段边界缺少字段名时应直接报错")
         fun fieldBoundaryWithoutNameFailsBeforeDescriptorWideMatch() {
             // Given
-            AsmRegistry.register(FieldBoundaryWithoutNameModifyConstantMixin::class.java)
+            TestMixins.register(FieldBoundaryWithoutNameModifyConstantMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "FieldBoundarySliceConstantTarget",
                     fieldBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: FIELD 边界不能只靠 descriptor 宽匹配，否则可能把切片锚到错误字段读取")
@@ -10695,14 +10697,14 @@ class FrameworkReliabilityTest {
         @DisplayName("字段写入边界缺少字段名时应直接报错")
         fun fieldAssignBoundaryWithoutNameFailsBeforeDescriptorWideMatch() {
             // Given
-            AsmRegistry.register(FieldAssignBoundaryWithoutNameModifyConstantMixin::class.java)
+            TestMixins.register(FieldAssignBoundaryWithoutNameModifyConstantMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "FieldAssignBoundarySliceConstantTarget",
                     fieldAssignBoundarySliceConstantTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: FIELD_ASSIGN 边界不能只靠 descriptor 宽匹配，否则可能把切片锚到错误字段写入")
@@ -10807,11 +10809,11 @@ class FrameworkReliabilityTest {
 
             cases.forEach { case ->
                 AsmRegistry.clear()
-                AsmRegistry.register(case.mixin)
+                TestMixins.register(case.mixin)
 
                 // When / Then
                 assertThatThrownBy {
-                    AsmProcessor().transform(case.targetClass, case.targetBytes(), javaClass.classLoader)
+                    AsmProcessor().transform(case.targetClass, case.targetBytes(), TestMixins.source(javaClass))
                 }
                     .`as`("Then: ${case.context} 的字段 slice 边界不能只靠 descriptor 宽匹配")
                     .isInstanceOf(AsmTransformException::class.java)
@@ -10827,7 +10829,7 @@ class FrameworkReliabilityTest {
         @DisplayName("多版本候选中至少一个命中时应允许同组候选未命中")
         fun groupedModifyConstantAllowsFallbackCandidate() {
             // Given
-            AsmRegistry.register(GroupedConstructorFallbackMixin::class.java)
+            TestMixins.register(GroupedConstructorFallbackMixin::class.java)
 
             // When
             val clazz = transformAndLoadTestFixture()
@@ -10844,7 +10846,7 @@ class FrameworkReliabilityTest {
         @DisplayName("同组候选全部未命中时应按组级最小命中数失败")
         fun groupedModifyConstantFailsWhenAllCandidatesMiss() {
             // Given
-            AsmRegistry.register(GroupedMissingConstructorConstantsMixin::class.java)
+            TestMixins.register(GroupedMissingConstructorConstantsMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
@@ -10861,7 +10863,7 @@ class FrameworkReliabilityTest {
         @DisplayName("同组候选显式声明 require 时应先执行单处理器命中数校验")
         fun groupedModifyConstantWithExplicitRequireStillFailsPerHandlerCount() {
             // Given
-            AsmRegistry.register(GroupedRequiredLegacyConstructorConstantMixin::class.java)
+            TestMixins.register(GroupedRequiredLegacyConstructorConstantMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
@@ -10879,7 +10881,7 @@ class FrameworkReliabilityTest {
         @DisplayName("同组候选同时命中超过上限时应按组级最大命中数失败")
         fun groupedModifyConstantFailsWhenMoreThanOneCandidateMatches() {
             // Given
-            AsmRegistry.register(GroupedTooManyRuntimeNamesMixin::class.java)
+            TestMixins.register(GroupedTooManyRuntimeNamesMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
@@ -10896,7 +10898,7 @@ class FrameworkReliabilityTest {
         @DisplayName("未分组处理器仍应保持默认必须命中的旧契约")
         fun ungroupedModifyConstantStillRequiresOwnMatch() {
             // Given
-            AsmRegistry.register(UngroupedMissingConstructorConstantMixin::class.java)
+            TestMixins.register(UngroupedMissingConstructorConstantMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
@@ -10914,11 +10916,11 @@ class FrameworkReliabilityTest {
         @DisplayName("未指定常量值的未分组处理器零命中时仍应失败")
         fun ungroupedEmptyModifyConstantStillRequiresOwnMatch() {
             // Given
-            AsmRegistry.register(UngroupedEmptyModifyConstantNoConstantTargetMixin::class.java)
+            TestMixins.register(UngroupedEmptyModifyConstantNoConstantTargetMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: 未指定 constant 只是表示匹配任意常量，不能让普通处理器在零命中时静默通过")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -10932,10 +10934,10 @@ class FrameworkReliabilityTest {
         @DisplayName("@AsmInject 同组候选跨 RETURN 与 HEAD 轮次命中后应统一校验")
         fun groupedAsmInjectCountsAcrossProcessingRounds() {
             // Given
-            AsmRegistry.register(GroupedReturnAndHeadInjectMixin::class.java)
+            TestMixins.register(GroupedReturnAndHeadInjectMixin::class.java)
 
             // When
-            val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+            val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("ReturnTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val result = clazz.getMethod("value").invoke(instance)
@@ -10950,11 +10952,11 @@ class FrameworkReliabilityTest {
         @DisplayName("@RedirectAllMethods 同组重定向超过上限时应按组级最大命中数失败")
         fun groupedRedirectAllMethodsFailsWhenMoreThanOneMethodMatches() {
             // Given
-            AsmRegistry.register(GroupedRedirectAllAllowOneTrimMixin::class.java)
+            TestMixins.register(GroupedRedirectAllAllowOneTrimMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("RedirectAllMultiTarget", redirectAllMultiTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("RedirectAllMultiTarget", redirectAllMultiTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: 全类重定向在多个方法同时命中时，应由 @Group(max = 1) 暴露多版本候选冲突")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -10967,14 +10969,14 @@ class FrameworkReliabilityTest {
         @DisplayName("@WrapMethod 多版本候选缺失时应允许同组回退命中")
         fun groupedWrapMethodAllowsExplicitMissingVersionCandidateWhenFallbackMatches() {
             // Given
-            AsmRegistry.register(GroupedWrapMethodFallbackMixin::class.java)
+            TestMixins.register(GroupedWrapMethodFallbackMixin::class.java)
 
             // When
             val transformed =
                 AsmProcessor().transform(
                     "GroupedWrapMethodTarget",
                     groupedWrapMethodTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             val clazz = loadClass("GroupedWrapMethodTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
@@ -10990,14 +10992,14 @@ class FrameworkReliabilityTest {
         @DisplayName("@WrapMethod 同组显式候选全部缺失时应按组级最小命中数失败")
         fun groupedWrapMethodAllExplicitCandidatesMissFailsWithGroupCount() {
             // Given
-            AsmRegistry.register(GroupedMissingWrapMethodCandidatesMixin::class.java)
+            TestMixins.register(GroupedMissingWrapMethodCandidatesMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "GroupedWrapMethodTarget",
                     groupedWrapMethodTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: 所有版本候选都缺失时，应暴露组级命中数失败而不是首个缺失方法")
@@ -11012,14 +11014,14 @@ class FrameworkReliabilityTest {
         @DisplayName("@WrapMethod 同组候选显式声明 require 时应先执行单处理器命中数校验")
         fun groupedWrapMethodWithExplicitRequireStillFailsPerHandlerCount() {
             // Given
-            AsmRegistry.register(GroupedRequiredLegacyWrapMethodMixin::class.java)
+            TestMixins.register(GroupedRequiredLegacyWrapMethodMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
                 AsmProcessor().transform(
                     "GroupedWrapMethodTarget",
                     groupedWrapMethodTargetBytes(),
-                    javaClass.classLoader,
+                    TestMixins.source(javaClass),
                 )
             }
                 .`as`("Then: @Group 只能放宽默认候选命中，不能覆盖 WrapMethod 自己声明的 require 契约")
@@ -11034,9 +11036,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantCanUseTargetMethodParameters() {
-        AsmRegistry.register(ConstantWithTargetParamsMixin::class.java)
+        TestMixins.register(ConstantWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstantParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 3)
@@ -11046,9 +11048,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantCanUseAssignableReferenceParameters() {
-        AsmRegistry.register(ConstantWithAssignableTargetParamsMixin::class.java)
+        TestMixins.register(ConstantWithAssignableTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstantParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 3)
@@ -11058,9 +11060,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantCanUseStaticTargetMethodParameters() {
-        AsmRegistry.register(StaticConstantWithTargetParamsMixin::class.java)
+        TestMixins.register(StaticConstantWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticConstantParamTarget", staticConstantParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticConstantParamTarget", staticConstantParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticConstantParamTarget", transformed)
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(null, "suffix", 4)
 
@@ -11069,9 +11071,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesExplicitNullConstant() {
-        AsmRegistry.register(NullModifyConstantMixin::class.java)
+        TestMixins.register(NullModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NullConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11081,9 +11083,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantAcceptsGenericObjectReturnTypeForTypedNullConstant() {
-        AsmRegistry.register(TypedNullConstantGenericReturnMixin::class.java)
+        TestMixins.register(TypedNullConstantGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("TypedNullConstantTarget", typedNullConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("TypedNullConstantTarget", typedNullConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("TypedNullConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11093,9 +11095,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantAcceptsAssignableObjectReturnTypeForNullConstant() {
-        AsmRegistry.register(NullConstantAssignableReturnMixin::class.java)
+        TestMixins.register(NullConstantAssignableReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NullConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11105,9 +11107,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantAcceptsTypedReferenceParameterForExplicitNullConstant() {
-        AsmRegistry.register(NullConstantTypedReferenceParameterMixin::class.java)
+        TestMixins.register(NullConstantTypedReferenceParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NullConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11117,9 +11119,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantWithoutExplicitValueAcceptsTypedReferenceParameterForNullConstant() {
-        AsmRegistry.register(NullConstantTypedReferenceParameterWithoutValueMixin::class.java)
+        TestMixins.register(NullConstantTypedReferenceParameterWithoutValueMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NullConstantTarget", nullConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NullConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11129,9 +11131,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesExplicitTrueBooleanConstant() {
-        AsmRegistry.register(TrueBooleanModifyConstantMixin::class.java)
+        TestMixins.register(TrueBooleanModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("TrueBooleanConstantTarget", trueBooleanConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("TrueBooleanConstantTarget", trueBooleanConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("TrueBooleanConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11141,10 +11143,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesExplicitFalseBooleanConstant() {
-        AsmRegistry.register(FalseBooleanModifyConstantMixin::class.java)
+        TestMixins.register(FalseBooleanModifyConstantMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("FalseBooleanConstantTarget", falseBooleanConstantTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FalseBooleanConstantTarget", falseBooleanConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FalseBooleanConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11154,10 +11156,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesClassLiteralConstant() {
-        AsmRegistry.register(ClassLiteralModifyConstantMixin::class.java)
+        TestMixins.register(ClassLiteralModifyConstantMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ClassLiteralConstantTarget", classLiteralConstantTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ClassLiteralConstantTarget", classLiteralConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ClassLiteralConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11167,10 +11169,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesMethodTypeConstant() {
-        AsmRegistry.register(MethodTypeModifyConstantMixin::class.java)
+        TestMixins.register(MethodTypeModifyConstantMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("MethodTypeConstantTarget", methodTypeConstantTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MethodTypeConstantTarget", methodTypeConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MethodTypeConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11180,10 +11182,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesMethodHandleConstant() {
-        AsmRegistry.register(MethodHandleModifyConstantMixin::class.java)
+        TestMixins.register(MethodHandleModifyConstantMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("MethodHandleConstantTarget", methodHandleConstantTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MethodHandleConstantTarget", methodHandleConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MethodHandleConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance) as java.lang.invoke.MethodHandle
@@ -11193,10 +11195,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesDynamicConstant() {
-        AsmRegistry.register(DynamicConstantModifyConstantMixin::class.java)
+        TestMixins.register(DynamicConstantModifyConstantMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("DynamicConstantTarget", dynamicConstantTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("DynamicConstantTarget", dynamicConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("DynamicConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11206,9 +11208,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesBipushIntConstant() {
-        AsmRegistry.register(BipushModifyConstantMixin::class.java)
+        TestMixins.register(BipushModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("BipushConstantTarget", bipushConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("BipushConstantTarget", bipushConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("BipushConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11218,9 +11220,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantMatchesSipushIntConstant() {
-        AsmRegistry.register(SipushModifyConstantMixin::class.java)
+        TestMixins.register(SipushModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SipushConstantTarget", sipushConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SipushConstantTarget", sipushConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SipushConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11230,9 +11232,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantOrdinalSelectsSingleMatchingConstant() {
-        AsmRegistry.register(OrdinalModifyConstantMixin::class.java)
+        TestMixins.register(OrdinalModifyConstantMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiIntConstantTarget", multiIntConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiIntConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11242,10 +11244,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantSkipsSameTextConstantWithIncompatibleJvmType() {
-        AsmRegistry.register(MixedNumericModifyConstantMixin::class.java)
+        TestMixins.register(MixedNumericModifyConstantMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("MixedNumericConstantTarget", mixedNumericConstantTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("MixedNumericConstantTarget", mixedNumericConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MixedNumericConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11255,9 +11257,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun shadowCanUseExplicitTargetNamesForOverwriteReferences() {
-        AsmRegistry.register(ShadowAliasOverwriteMixin::class.java)
+        TestMixins.register(ShadowAliasOverwriteMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ShadowAliasTarget", shadowAliasTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ShadowAliasTarget", shadowAliasTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ShadowAliasTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11267,38 +11269,38 @@ class FrameworkReliabilityTest {
 
     @Test
     fun shadowWithMissingFieldFailsDuringTransform() {
-        AsmRegistry.register(MissingShadowFieldMixin::class.java)
+        TestMixins.register(MissingShadowFieldMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun shadowWithMismatchedFieldTypeFailsDuringTransform() {
-        AsmRegistry.register(MismatchedShadowFieldMixin::class.java)
+        TestMixins.register(MismatchedShadowFieldMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun shadowCanReferenceInheritedField() {
-        AsmRegistry.register(InheritedShadowFieldMixin::class.java)
+        TestMixins.register(InheritedShadowFieldMixin::class.java)
 
-        AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+        AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
     }
 
     @Test
     @DisplayName("@Shadow 不应把跨包 package-private 父类字段当作可访问继承字段")
     fun shadowRejectsCrossPackagePackagePrivateParentField() {
         // Given
-        AsmRegistry.register(CrossPackagePackagePrivateFieldShadowMixin::class.java)
+        TestMixins.register(CrossPackagePackagePrivateFieldShadowMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 跨包 package-private 父类字段不应通过 @Shadow 校验")
             .isInstanceOf(AsmTransformException::class.java)
@@ -11307,20 +11309,20 @@ class FrameworkReliabilityTest {
 
     @Test
     fun shadowCanReferenceInheritedMethod() {
-        AsmRegistry.register(InheritedShadowMethodMixin::class.java)
+        TestMixins.register(InheritedShadowMethodMixin::class.java)
 
-        AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+        AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
     }
 
     @Test
     @DisplayName("@Shadow 不应把跨包 package-private 父类方法当作可访问继承方法")
     fun shadowRejectsCrossPackagePackagePrivateParentMethod() {
         // Given
-        AsmRegistry.register(CrossPackagePackagePrivateMethodShadowMixin::class.java)
+        TestMixins.register(CrossPackagePackagePrivateMethodShadowMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 跨包 package-private 父类方法不应通过 @Shadow 校验")
             .isInstanceOf(AsmTransformException::class.java)
@@ -11331,16 +11333,16 @@ class FrameworkReliabilityTest {
 
     @Test
     fun shadowCanReferenceInterfaceDefaultMethod() {
-        AsmRegistry.register(InterfaceDefaultShadowMethodMixin::class.java)
+        TestMixins.register(InterfaceDefaultShadowMethodMixin::class.java)
 
-        AsmProcessor().transform("InterfaceDefaultInvokerTarget", interfaceDefaultInvokerTargetBytes(), javaClass.classLoader)
+        AsmProcessor().transform("InterfaceDefaultInvokerTarget", interfaceDefaultInvokerTargetBytes(), TestMixins.source(javaClass))
     }
 
     @Test
     fun mutableFieldOnlyTransformWritesModifiedClassBytes() {
-        AsmRegistry.register(MutableFieldOnlyMixin::class.java)
+        TestMixins.register(MutableFieldOnlyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FinalFieldTarget", finalFieldTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FinalFieldTarget", finalFieldTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val field = classNode.fields.single { it.name == "name" }
 
@@ -11351,10 +11353,10 @@ class FrameworkReliabilityTest {
     @DisplayName("@Final 标记 Shadow 别名字段时应修改真实目标字段")
     fun finalShadowAliasAddsFinalToTargetField() {
         // Given
-        AsmRegistry.register(FinalShadowAliasFieldMixin::class.java)
+        TestMixins.register(FinalShadowAliasFieldMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val field = classNode.fields.single { it.name == "name" }
 
@@ -11368,10 +11370,10 @@ class FrameworkReliabilityTest {
     @DisplayName("@Final 标记 Shadow 前缀别名字段时应修改真实目标字段")
     fun finalShadowPrefixAliasAddsFinalToTargetField() {
         // Given
-        AsmRegistry.register(FinalShadowPrefixAliasFieldMixin::class.java)
+        TestMixins.register(FinalShadowPrefixAliasFieldMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val field = classNode.fields.single { it.name == "name" }
 
@@ -11388,9 +11390,9 @@ class FrameworkReliabilityTest {
         @DisplayName("实例字段 setter 应通过公共访问器更新目标对象状态")
         fun instanceFieldSetterUpdatesTargetState() {
             // Given
-            AsmRegistry.register(InstanceFieldSetterAccessorMixin::class.java)
+            TestMixins.register(InstanceFieldSetterAccessorMixin::class.java)
             val transformed =
-                AsmProcessor().transform("AccessorSetterTarget", accessorSetterTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("AccessorSetterTarget", accessorSetterTargetBytes(), TestMixins.source(javaClass))
             val clazz = loadClass("AccessorSetterTarget", transformed)
             val instance = clazz.getDeclaredConstructor().newInstance()
             val readName = clazz.getMethod("readName")
@@ -11413,11 +11415,11 @@ class FrameworkReliabilityTest {
         @DisplayName("final 字段 setter 缺少 @Mutable 时应在转换阶段失败")
         fun finalFieldSetterWithoutMutableFailsDuringTransform() {
             // Given
-            AsmRegistry.register(FinalFieldSetterWithoutMutableMixin::class.java)
+            TestMixins.register(FinalFieldSetterWithoutMutableMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: 未标 @Mutable 的 final 字段 setter 不能生成运行时才失败的写字段字节码")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -11428,11 +11430,11 @@ class FrameworkReliabilityTest {
         @DisplayName("同一 Mixin 先移除 final 后，未标 @Mutable 的 setter 仍应失败")
         fun finalFieldSetterWithoutMutableFailsAfterSameMixinMutableShadow() {
             // Given
-            AsmRegistry.register(FinalFieldShadowMutableThenSetterWithoutMutableMixin::class.java)
+            TestMixins.register(FinalFieldShadowMutableThenSetterWithoutMutableMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: setter 是否需要 @Mutable 应基于目标类原始 final 语义，而不是同一 Mixin 里已改写后的状态")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -11443,12 +11445,12 @@ class FrameworkReliabilityTest {
         @DisplayName("前置 Mixin 移除 final 后，后续未标 @Mutable 的 setter 仍应失败")
         fun finalFieldSetterWithoutMutableFailsAfterPreviousMixinMutableShadow() {
             // Given
-            AsmRegistry.register(HighPriorityFinalFieldMutableMixin::class.java)
-            AsmRegistry.register(LowPriorityFinalFieldSetterWithoutMutableMixin::class.java)
+            TestMixins.register(HighPriorityFinalFieldMutableMixin::class.java)
+            TestMixins.register(LowPriorityFinalFieldSetterWithoutMutableMixin::class.java)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: 多个 Mixin 顺序应用时，后续 setter 也必须遵守原始 final 字段的 @Mutable 契约")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -11459,11 +11461,11 @@ class FrameworkReliabilityTest {
         @DisplayName("@Mutable final 字段 setter 应移除 final 并更新对象状态")
         fun mutableFinalFieldSetterRemovesFinalAndUpdatesTargetState() {
             // Given
-            AsmRegistry.register(FinalFieldMutableSetterAccessorMixin::class.java)
+            TestMixins.register(FinalFieldMutableSetterAccessorMixin::class.java)
 
             // When
             val transformed =
-                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FinalAccessorSetterTarget", finalAccessorSetterTargetBytes(), TestMixins.source(javaClass))
             val classNode = readClass(transformed)
             val field = classNode.fields.single { it.name == "name" }
             val clazz = loadClass("FinalAccessorSetterTarget", transformed)
@@ -11485,27 +11487,27 @@ class FrameworkReliabilityTest {
 
     @Test
     fun shadowWithMissingMethodFailsDuringTransform() {
-        AsmRegistry.register(MissingShadowMethodMixin::class.java)
+        TestMixins.register(MissingShadowMethodMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun overwriteWithMissingTargetMethodFailsDuringTransform() {
-        AsmRegistry.register(MissingOverwriteTargetMixin::class.java)
+        TestMixins.register(MissingOverwriteTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun overwriteInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredOverwriteTargetMixin::class.java)
+        TestMixins.register(InferredOverwriteTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11515,9 +11517,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun overwriteCanReplaceMethodAfterReplaceAllMethodsInSameMixin() {
-        AsmRegistry.register(ReplaceAllThenOverwriteMixin::class.java)
+        TestMixins.register(ReplaceAllThenOverwriteMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11527,10 +11529,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun replaceAllMethodsUsesDefaultReturnValueProviderForReferenceReturn() {
-        AsmRegistry.register(ReplaceAllReferenceReturnMixin::class.java)
+        TestMixins.register(ReplaceAllReferenceReturnMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ReferenceReturnTarget", referenceReturnTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReferenceReturnTarget", referenceReturnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReferenceReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11543,11 +11545,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ReplaceAllMethods 应覆盖默认返回提供器的引用类型矩阵")
     fun replaceAllMethodsUsesDefaultReturnValueProviderMatrixForReferenceReturns() {
         // Given
-        AsmRegistry.register(ReplaceAllDefaultReturnMatrixMixin::class.java)
+        TestMixins.register(ReplaceAllDefaultReturnMatrixMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("DefaultReturnMatrixTarget", defaultReturnMatrixTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("DefaultReturnMatrixTarget", defaultReturnMatrixTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("DefaultReturnMatrixTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -11597,9 +11599,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun replaceAllMethodsUsesJvmDefaultForCharReturn() {
-        AsmRegistry.register(ReplaceAllCharReturnMixin::class.java)
+        TestMixins.register(ReplaceAllCharReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CharReturnTarget", charReturnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CharReturnTarget", charReturnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("CharReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -11611,11 +11613,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ReplaceAllMethods 应跳过类初始化器")
     fun replaceAllMethodsKeepsClassInitializer() {
         // Given
-        AsmRegistry.register(ReplaceAllClassInitializerMixin::class.java)
+        TestMixins.register(ReplaceAllClassInitializerMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("ReplaceAllClassInitializerTarget", replaceAllClassInitializerTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReplaceAllClassInitializerTarget", replaceAllClassInitializerTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReplaceAllClassInitializerTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -11632,11 +11634,11 @@ class FrameworkReliabilityTest {
     @DisplayName("ReplaceAllMethods 应跳过构造器访问级别")
     fun replaceAllMethodsKeepsConstructorAccess() {
         // Given
-        AsmRegistry.register(ReplaceAllPrivateConstructorMixin::class.java)
+        TestMixins.register(ReplaceAllPrivateConstructorMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("ReplaceAllPrivateConstructorTarget", replaceAllPrivateConstructorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReplaceAllPrivateConstructorTarget", replaceAllPrivateConstructorTargetBytes(), TestMixins.source(javaClass))
         val constructor =
             readClass(transformed)
                 .methods
@@ -11655,10 +11657,10 @@ class FrameworkReliabilityTest {
     @DisplayName("RemoveMethod 应移除显式指定的目标方法")
     fun removeMethodRemovesTargetMethod() {
         // Given
-        AsmRegistry.register(RemoveKeepMethodMixin::class.java)
+        TestMixins.register(RemoveKeepMethodMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         val methodSignatures = classNode.methods.map { "${it.name}${it.desc}" }
@@ -11674,10 +11676,10 @@ class FrameworkReliabilityTest {
     @DisplayName("RemoveMethod 应支持从 handler 签名推断目标方法")
     fun removeMethodInfersTargetMethodFromHandlerSignature() {
         // Given
-        AsmRegistry.register(InferredRemoveKeepMethodMixin::class.java)
+        TestMixins.register(InferredRemoveKeepMethodMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         val methodSignatures = classNode.methods.map { "${it.name}${it.desc}" }
@@ -11693,11 +11695,11 @@ class FrameworkReliabilityTest {
     @DisplayName("RemoveMethod 目标缺失时应暴露可诊断的转换失败")
     fun removeMethodWithMissingTargetFailsDuringTransform() {
         // Given
-        AsmRegistry.register(MissingRemoveMethodTargetMixin::class.java)
+        TestMixins.register(MissingRemoveMethodTargetMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11717,10 +11719,10 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 应移除显式指定的目标方法")
     fun asmDeleteRemovesExplicitTargetMethod() {
         // Given
-        AsmRegistry.register(AsmDeleteExplicitMethodMixin::class.java)
+        TestMixins.register(AsmDeleteExplicitMethodMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val targetClass = loadClass("StrictTarget", transformed)
         val instance = targetClass.getDeclaredConstructor().newInstance()
 
@@ -11737,10 +11739,10 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 应从 handler 签名推断目标方法")
     fun asmDeleteInfersTargetMethodFromHandlerSignature() {
         // Given
-        AsmRegistry.register(AsmDeleteInferredMethodMixin::class.java)
+        TestMixins.register(AsmDeleteInferredMethodMixin::class.java)
 
         // When
-        val classNode = readClass(AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader))
+        val classNode = readClass(AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass)))
 
         // Then
         assertThat(classNode.methods.map { "${it.name}${it.desc}" })
@@ -11753,10 +11755,10 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 应移除显式指定的目标字段")
     fun asmDeleteRemovesExplicitTargetField() {
         // Given
-        AsmRegistry.register(AsmDeleteFieldMixin::class.java)
+        TestMixins.register(AsmDeleteFieldMixin::class.java)
 
         // When
-        val classNode = readClass(AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader))
+        val classNode = readClass(AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass)))
 
         // Then
         assertThat(classNode.fields.map { it.name })
@@ -11768,10 +11770,10 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 应从 Mixin 字段声明推断目标字段")
     fun asmDeleteInfersTargetFieldFromFieldDeclaration() {
         // Given
-        AsmRegistry.register(AsmDeleteInferredFieldMixin::class.java)
+        TestMixins.register(AsmDeleteInferredFieldMixin::class.java)
 
         // When
-        val classNode = readClass(AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader))
+        val classNode = readClass(AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass)))
 
         // Then
         assertThat(classNode.fields.map { it.name })
@@ -11783,11 +11785,11 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 目标缺失时应暴露可诊断的转换失败")
     fun asmDeleteWithMissingTargetFailsDuringTransform() {
         // Given
-        AsmRegistry.register(MissingAsmDeleteTargetMixin::class.java)
+        TestMixins.register(MissingAsmDeleteTargetMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11804,11 +11806,11 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 字段目标缺失时应暴露可诊断的转换失败")
     fun asmDeleteWithMissingFieldFailsDuringTransform() {
         // Given
-        AsmRegistry.register(MissingAsmDeleteFieldMixin::class.java)
+        TestMixins.register(MissingAsmDeleteFieldMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11825,10 +11827,10 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 应在同一 Mixin 的就地方法改写后执行")
     fun asmDeleteRunsAfterInPlaceMethodTransformations() {
         // Given
-        AsmRegistry.register(AsmDeleteAfterInjectMixin::class.java)
+        TestMixins.register(AsmDeleteAfterInjectMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val targetClass = loadClass("StrictTarget", transformed)
 
         // Then
@@ -11841,17 +11843,17 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 类级和生命周期目标应快速失败")
     fun asmDeleteRejectsClassAndLifecycleTargets() {
         // Given / When / Then
-        AsmRegistry.register(ClassLevelAsmDeleteMixin::class.java)
+        TestMixins.register(ClassLevelAsmDeleteMixin::class.java)
         val classException = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
         assertThat(generateSequence<Throwable>(classException) { it.cause }.last().message)
             .contains("cannot delete target class StrictTarget")
 
         AsmRegistry.clear()
-        AsmRegistry.register(LifecycleAsmDeleteMixin::class.java)
+        TestMixins.register(LifecycleAsmDeleteMixin::class.java)
         val lifecycleException = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
         assertThat(generateSequence<Throwable>(lifecycleException) { it.cause }.last().message)
             .contains("Cannot remove lifecycle method <init>()V")
@@ -11861,9 +11863,9 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 与其他转换注解冲突时应快速失败")
     fun asmDeleteRejectsConflictingMethodAnnotations() {
         // Given / When / Then
-        AsmRegistry.register(ConflictingAsmDeleteMixin::class.java)
+        TestMixins.register(ConflictingAsmDeleteMixin::class.java)
         val conflictException = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
         assertThat(generateSequence<Throwable>(conflictException) { it.cause }.last().message)
             .contains("@AsmDelete cannot be combined")
@@ -11873,11 +11875,11 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 不应留下指向已删除字段的 Accessor")
     fun asmDeleteRejectsGeneratedMemberReferences() {
         // Given
-        AsmRegistry.register(ConflictingAsmDeleteAccessorMixin::class.java)
+        TestMixins.register(ConflictingAsmDeleteAccessorMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11889,11 +11891,11 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 重复删除同一目标时应快速失败")
     fun asmDeleteRejectsDuplicateTargets() {
         // Given
-        AsmRegistry.register(DuplicateAsmDeleteTargetMixin::class.java)
+        TestMixins.register(DuplicateAsmDeleteTargetMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11905,11 +11907,11 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 与独立 RemoveMethod 重复治理同一目标时应快速失败")
     fun asmDeleteRejectsIndependentRemoveMethodOverlap() {
         // Given
-        AsmRegistry.register(AsmDeleteRemoveMethodOverlapMixin::class.java)
+        TestMixins.register(AsmDeleteRemoveMethodOverlapMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11921,11 +11923,11 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 与 WrapMethod 命中同一目标时应快速失败")
     fun asmDeleteRejectsWrapMethodOverlap() {
         // Given
-        AsmRegistry.register(AsmDeleteWrapMethodOverlapMixin::class.java)
+        TestMixins.register(AsmDeleteWrapMethodOverlapMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11937,15 +11939,15 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmDelete 方法 value 必须是合法的完整 JVM 签名")
     fun asmDeleteRejectsIncompleteAndInvalidMethodSignatures() {
         // Given / When
-        AsmRegistry.register(IncompleteAsmDeleteSignatureMixin::class.java)
+        TestMixins.register(IncompleteAsmDeleteSignatureMixin::class.java)
         val incompleteException = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         AsmRegistry.clear()
-        AsmRegistry.register(InvalidAsmDeleteDescriptorMixin::class.java)
+        TestMixins.register(InvalidAsmDeleteDescriptorMixin::class.java)
         val invalidException = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -11957,9 +11959,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun removeFieldRemovesTargetField() {
-        AsmRegistry.register(RemoveFieldMixin::class.java)
+        TestMixins.register(RemoveFieldMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(false, classNode.fields.any { it.name == "name" })
@@ -11967,9 +11969,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun removeFieldOnMixinFieldUsesAnnotatedFieldName() {
-        AsmRegistry.register(RemoveFieldByFieldDeclarationMixin::class.java)
+        TestMixins.register(RemoveFieldByFieldDeclarationMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(false, classNode.fields.any { it.name == "name" })
@@ -11977,9 +11979,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun removeFieldInfersTargetFieldFromRemoveMethodName() {
-        AsmRegistry.register(RemoveFieldByRemoveMethodNameMixin::class.java)
+        TestMixins.register(RemoveFieldByRemoveMethodNameMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(false, classNode.fields.any { it.name == "name" })
@@ -11987,11 +11989,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun removeFieldInfersTargetFieldFromAccessorStyleMethodNames() {
-        AsmRegistry.register(RemoveFieldByGetterNameMixin::class.java)
-        AsmRegistry.register(RemoveFieldBySetterNameMixin::class.java)
-        AsmRegistry.register(RemoveFieldByBooleanGetterNameMixin::class.java)
+        TestMixins.register(RemoveFieldByGetterNameMixin::class.java)
+        TestMixins.register(RemoveFieldBySetterNameMixin::class.java)
+        TestMixins.register(RemoveFieldByBooleanGetterNameMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldInferenceTarget", fieldInferenceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldInferenceTarget", fieldInferenceTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(false, classNode.fields.any { it.name == "name" })
@@ -12001,18 +12003,18 @@ class FrameworkReliabilityTest {
 
     @Test
     fun removeFieldWithMissingTargetFailsDuringTransform() {
-        AsmRegistry.register(MissingRemoveFieldTargetMixin::class.java)
+        TestMixins.register(MissingRemoveFieldTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun addFieldAddsMissingFieldDeclaration() {
-        AsmRegistry.register(AddFieldMixin::class.java)
+        TestMixins.register(AddFieldMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val field = classNode.fields.single { it.name == "extraName" }
 
@@ -12022,9 +12024,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun addFieldUsesExplicitTargetName() {
-        AsmRegistry.register(AddRenamedFieldMixin::class.java)
+        TestMixins.register(AddRenamedFieldMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val field = classNode.fields.single { it.name == "renamedScore" }
 
@@ -12033,9 +12035,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun addFieldSkipsExistingFieldName() {
-        AsmRegistry.register(AddExistingFieldMixin::class.java)
+        TestMixins.register(AddExistingFieldMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldTarget", fieldTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(1, classNode.fields.count { it.name == "name" })
@@ -12050,9 +12052,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun uniqueCopyRenamesConflictingMethodAndRewritesCalls() {
-        AsmRegistry.register(UniqueCopyMixin::class.java)
+        TestMixins.register(UniqueCopyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("UniqueCopyTarget", uniqueCopyTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("UniqueCopyTarget", uniqueCopyTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val uniqueMethod =
             classNode.methods.single {
@@ -12071,9 +12073,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun uniqueCopyRewritesOverwriteCallsToRenamedMethod() {
-        AsmRegistry.register(UniqueCopyOverwriteMixin::class.java)
+        TestMixins.register(UniqueCopyOverwriteMixin::class.java)
 
-        val transformed = AsmProcessor().transform("UniqueCopyOverwriteTarget", uniqueCopyOverwriteTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("UniqueCopyOverwriteTarget", uniqueCopyOverwriteTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("UniqueCopyOverwriteTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("entry").invoke(instance)
@@ -12083,9 +12085,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun uniqueCopyRewritesInlineCallsToRenamedMethod() {
-        AsmRegistry.register(UniqueCopyInlineMixin::class.java)
+        TestMixins.register(UniqueCopyInlineMixin::class.java)
 
-        val transformed = AsmProcessor().transform("UniqueCopyInlineTarget", uniqueCopyInlineTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("UniqueCopyInlineTarget", uniqueCopyInlineTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("UniqueCopyInlineTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -12094,9 +12096,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun addInterfaceAddsMissingInterface() {
-        AsmRegistry.register(AddCloseableInterfaceMixin::class.java)
+        TestMixins.register(AddCloseableInterfaceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(true, classNode.interfaces.contains("java/io/Closeable"))
@@ -12104,9 +12106,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun addInterfaceDoesNotDuplicateExistingInterface() {
-        AsmRegistry.register(AddRunnableInterfaceMixin::class.java)
+        TestMixins.register(AddRunnableInterfaceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val runnableCount = classNode.interfaces.count { it == "java/lang/Runnable" }
 
@@ -12115,9 +12117,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun addInterfaceNormalizesBinaryNamesAndDeduplicatesInput() {
-        AsmRegistry.register(AddNormalizedInterfacesMixin::class.java)
+        TestMixins.register(AddNormalizedInterfacesMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(1, classNode.interfaces.count { it == "java/lang/Runnable" })
@@ -12129,11 +12131,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@AddInterface 空白接口名应快速失败")
     fun addInterfaceRejectsBlankInterfaceName() {
         // Given
-        AsmRegistry.register(BlankAddInterfaceMixin::class.java)
+        TestMixins.register(BlankAddInterfaceMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 空白接口名不能进入 ClassNode.interfaces，否则配置错误会退化成不可诊断的 classfile 问题")
             .isInstanceOf(AsmTransformException::class.java)
@@ -12142,9 +12144,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun removeInterfaceRemovesExistingInterface() {
-        AsmRegistry.register(RemoveRunnableInterfaceMixin::class.java)
+        TestMixins.register(RemoveRunnableInterfaceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(false, classNode.interfaces.contains("java/lang/Runnable"))
@@ -12152,9 +12154,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun removeInterfaceNormalizesBinaryNamesAndDeduplicatesInput() {
-        AsmRegistry.register(RemoveNormalizedInterfacesMixin::class.java)
+        TestMixins.register(RemoveNormalizedInterfacesMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiInterfaceTarget", multiInterfaceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiInterfaceTarget", multiInterfaceTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
 
         assertEquals(false, classNode.interfaces.contains("java/lang/Runnable"))
@@ -12166,11 +12168,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@RemoveInterface 空白接口名应快速失败")
     fun removeInterfaceRejectsBlankInterfaceName() {
         // Given
-        AsmRegistry.register(BlankRemoveInterfaceMixin::class.java)
+        TestMixins.register(BlankRemoveInterfaceMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InterfaceTarget", interfaceTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 空白移除目标是用户配置错误，不能静默当成未声明接口跳过")
             .isInstanceOf(AsmTransformException::class.java)
@@ -12236,11 +12238,11 @@ class FrameworkReliabilityTest {
     @DisplayName("RemoveSynchronized 目标缺失时应暴露可诊断的转换失败")
     fun removeSynchronizedWithMissingTargetFailsDuringTransform() {
         // Given
-        AsmRegistry.register(MissingRemoveSynchronizedTargetMixin::class.java)
+        TestMixins.register(MissingRemoveSynchronizedTargetMixin::class.java)
 
         // When
         val exception = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
 
         // Then
@@ -12258,90 +12260,90 @@ class FrameworkReliabilityTest {
 
     @Test
     fun injectWithMissingTargetMethodFailsDuringTransform() {
-        AsmRegistry.register(MissingInjectTargetMixin::class.java)
+        TestMixins.register(MissingInjectTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun modifyArgWithMissingTargetMethodFailsDuringTransform() {
-        AsmRegistry.register(MissingModifyArgTargetMixin::class.java)
+        TestMixins.register(MissingModifyArgTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun redirectWithMissingTargetMethodFailsDuringTransform() {
-        AsmRegistry.register(MissingRedirectTargetMixin::class.java)
+        TestMixins.register(MissingRedirectTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun modifyReturnValueWithMissingTargetMethodFailsDuringTransform() {
-        AsmRegistry.register(MissingModifyReturnTargetMixin::class.java)
+        TestMixins.register(MissingModifyReturnTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun modifyConstantWithMissingTargetMethodFailsDuringTransform() {
-        AsmRegistry.register(MissingModifyConstantTargetMixin::class.java)
+        TestMixins.register(MissingModifyConstantTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun invokeInjectWithMissingCallTargetFailsDuringTransform() {
-        AsmRegistry.register(MissingInvokeCallTargetMixin::class.java)
+        TestMixins.register(MissingInvokeCallTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun redirectWithMissingCallTargetFailsDuringTransform() {
-        AsmRegistry.register(MissingRedirectCallTargetMixin::class.java)
+        TestMixins.register(MissingRedirectCallTargetMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun modifyConstantWithMissingConstantFailsDuringTransform() {
-        AsmRegistry.register(MissingModifyConstantValueMixin::class.java)
+        TestMixins.register(MissingModifyConstantValueMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun modifyReturnValueOnVoidTargetFailsDuringTransform() {
-        AsmRegistry.register(VoidModifyReturnValueMixin::class.java)
+        TestMixins.register(VoidModifyReturnValueMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("StrictTarget", strictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StrictTarget", strictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun invokeInjectMatchesCallTargetWithoutOwner() {
-        AsmRegistry.register(InvokeWithoutOwnerTargetMixin::class.java)
+        TestMixins.register(InvokeWithoutOwnerTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "call" }
         val handlerCalls = method.instructions.toArray().filterIsInstance<org.objectweb.asm.tree.MethodInsnNode>().filter {
@@ -12353,12 +12355,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeInjectAtInvokeDynamicCanUseCallAndTargetMethodParameters() {
-        AsmRegistry.register(InvokeDynamicInjectMixin::class.java)
+        TestMixins.register(InvokeDynamicInjectMixin::class.java)
         InvokeDynamicInjectMixin.injectCount = 0
         InvokeDynamicInjectMixin.observed = ""
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -12370,10 +12372,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeReplaceAtInvokeDynamicReplacesCall() {
-        AsmRegistry.register(InvokeDynamicReplaceMixin::class.java)
+        TestMixins.register(InvokeDynamicReplaceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -12383,9 +12385,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeInjectInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredInvokeInjectTargetMixin::class.java)
+        TestMixins.register(InferredInvokeInjectTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "call" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(InferredInvokeInjectTargetMixin::class.java)
@@ -12398,9 +12400,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeInjectOrdinalSelectsSingleMatchedCall() {
-        AsmRegistry.register(InvokeOrdinalMixin::class.java)
+        TestMixins.register(InvokeOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiInvokeTarget", multiInvokeTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiInvokeTarget", multiInvokeTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "call" }
         val instructions = method.instructions.toArray()
@@ -12431,9 +12433,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectInvokeSliceLimitsMatchedCallsBetweenFromAndTo() {
-        AsmRegistry.register(InvokeSliceMixin::class.java)
+        TestMixins.register(InvokeSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceInvokeTarget", sliceInvokeTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceInvokeTarget", sliceInvokeTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "call" }
         val instructions = method.instructions.toArray()
@@ -12476,7 +12478,7 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeAssignInjectSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(InvokeAssignDynamicSliceMixin::class.java)
+        TestMixins.register(InvokeAssignDynamicSliceMixin::class.java)
         InvokeAssignDynamicSliceMixin.injectCount = 0
         InvokeAssignDynamicSliceMixin.observed = ""
 
@@ -12484,7 +12486,7 @@ class FrameworkReliabilityTest {
             AsmProcessor().transform(
                 "InvokeDynamicSliceModifyArgTarget",
                 invokeDynamicSliceModifyArgTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "value" && it.desc == "(Ljava/lang/String;)Ljava/lang/String;" }
@@ -12531,11 +12533,11 @@ class FrameworkReliabilityTest {
     @DisplayName("AsmInject INVOKE_ASSIGN 不支持非通用 Slice 边界时应保留上下文")
     fun invokeAssignUnsupportedSliceBoundaryErrorMentionsInvokeAssign() {
         // Given
-        AsmRegistry.register(InvokeAssignInvalidSliceBoundaryMixin::class.java)
+        TestMixins.register(InvokeAssignInvalidSliceBoundaryMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("SliceInvokeTarget", sliceInvokeTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceInvokeTarget", sliceInvokeTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 非通用 HEAD 边界仍应快速失败，并指出 INVOKE_ASSIGN 上下文")
             .isInstanceOf(AsmTransformException::class.java)
@@ -12549,10 +12551,10 @@ class FrameworkReliabilityTest {
     @DisplayName("RedirectAllMethods 应在生成夹具中省略 method 并改写匹配调用")
     fun redirectAllMethodsDoesNotRequireExplicitMethodTarget() {
         // Given
-        AsmRegistry.register(RedirectAllTrimMixin::class.java)
+        TestMixins.register(RedirectAllTrimMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("RedirectAllTarget", redirectAllTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectAllTarget", redirectAllTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectAllTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -12567,12 +12569,12 @@ class FrameworkReliabilityTest {
     @DisplayName("RedirectAllMethods 应按目标类总命中数校验 allow")
     fun redirectAllMethodsEnforcesRedirectCountContractAcrossTargetClass() {
         // Given
-        AsmRegistry.register(RedirectAllAllowOneTrimMixin::class.java)
+        TestMixins.register(RedirectAllAllowOneTrimMixin::class.java)
 
         // When
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("RedirectAllMultiTarget", redirectAllMultiTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("RedirectAllMultiTarget", redirectAllMultiTargetBytes(), TestMixins.source(javaClass))
             }
 
         // Then
@@ -12586,9 +12588,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectHandlerForStaticTargetUsesInstanceCallWhenNotJvmStatic() {
-        AsmRegistry.register(ObjectInstanceStaticHeadMixin::class.java)
+        TestMixins.register(ObjectInstanceStaticHeadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticHeadTarget", staticHeadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticHeadTarget", staticHeadTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "run" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(ObjectInstanceStaticHeadMixin::class.java)
@@ -12606,9 +12608,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectModifyArgHandlerForStaticTargetUsesInstanceCallWhenNotJvmStatic() {
-        AsmRegistry.register(ObjectInstanceStaticModifyArgMixin::class.java)
+        TestMixins.register(ObjectInstanceStaticModifyArgMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticArgTarget", staticArgTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticArgTarget", staticArgTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "echo" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(ObjectInstanceStaticModifyArgMixin::class.java)
@@ -12634,9 +12636,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadRewritesInstanceMethodParameterByLocalIndex() {
-        AsmRegistry.register(ModifyVariableInstanceParamMixin::class.java)
+        TestMixins.register(ModifyVariableInstanceParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("VariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -12646,9 +12648,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadAcceptsObjectHandlerParameterByLocalIndex() {
-        AsmRegistry.register(ModifyVariableObjectParameterMixin::class.java)
+        TestMixins.register(ModifyVariableObjectParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("VariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -12658,9 +12660,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadAcceptsAssignableObjectReturnType() {
-        AsmRegistry.register(ModifyVariableAssignableReturnMixin::class.java)
+        TestMixins.register(ModifyVariableAssignableReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CharSequenceVariableTarget", charSequenceVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CharSequenceVariableTarget", charSequenceVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("CharSequenceVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", CharSequence::class.java).invoke(instance, "value")
@@ -12670,9 +12672,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(ModifyVariableGenericReturnMixin::class.java)
+        TestMixins.register(ModifyVariableGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("VariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -12682,9 +12684,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadInfersSingleParameterByHandlerType() {
-        AsmRegistry.register(ModifyVariableInferredHeadParamMixin::class.java)
+        TestMixins.register(ModifyVariableInferredHeadParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("VariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -12694,9 +12696,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredModifyVariableTargetMixin::class.java)
+        TestMixins.register(InferredModifyVariableTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("VariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -12706,13 +12708,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtStoreInfersOverloadFromActualStoreCandidate() {
-        AsmRegistry.register(InferredStoreModifyVariableMixin::class.java)
+        TestMixins.register(InferredStoreModifyVariableMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "StoreVariableOverloadTarget",
                 storeVariableOverloadTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("StoreVariableOverloadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -12725,13 +12727,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtLoadInfersOverloadFromActualLoadCandidate() {
-        AsmRegistry.register(InferredLoadModifyVariableMixin::class.java)
+        TestMixins.register(InferredLoadModifyVariableMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "LoadVariableOverloadTarget",
                 loadVariableOverloadTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("LoadVariableOverloadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -12744,13 +12746,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadUsesNameDiscriminatorWhenInferringOverload() {
-        AsmRegistry.register(InferredNamedHeadModifyVariableMixin::class.java)
+        TestMixins.register(InferredNamedHeadModifyVariableMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "NamedHeadVariableOverloadTarget",
                 namedHeadVariableOverloadTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("NamedHeadVariableOverloadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -12785,11 +12787,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyVariable 空白变量名过滤应快速失败")
     fun modifyVariableBlankNameFilterFailsFastInsteadOfDroppingFilter() {
         // Given
-        AsmRegistry.register(BlankNameModifyVariableMixin::class.java)
+        TestMixins.register(BlankNameModifyVariableMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 空白 name 不能静默退化成无变量名过滤，否则会扩大补丁命中范围")
             .isInstanceOf(AsmTransformException::class.java)
@@ -12800,11 +12802,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@ModifyVariable 自动推断目标时空白变量名过滤应保留配置错误")
     fun inferredModifyVariableBlankNameFilterKeepsConfigurationError() {
         // Given
-        AsmRegistry.register(InferredBlankNameModifyVariableMixin::class.java)
+        TestMixins.register(InferredBlankNameModifyVariableMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 省略 method 时空白 name 仍是用户配置错误，不能被自动推断吞成目标方法缺失")
             .isInstanceOf(AsmTransformException::class.java)
@@ -12820,9 +12822,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadRewritesStaticMethodParameterByLocalIndex() {
-        AsmRegistry.register(ModifyVariableStaticParamMixin::class.java)
+        TestMixins.register(ModifyVariableStaticParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticVariableTarget", staticVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticVariableTarget", staticVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticVariableTarget", transformed)
         val result = clazz.getMethod("echo", String::class.java).invoke(null, "value")
 
@@ -12831,9 +12833,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyVariableHeadTargetParamsMixin::class.java)
+        TestMixins.register(ModifyVariableHeadTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("VariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -12843,9 +12845,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadAcceptsAssignableTargetParameter() {
-        AsmRegistry.register(ModifyVariableParentTargetParamMixin::class.java)
+        TestMixins.register(ModifyVariableParentTargetParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("VariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("echo", String::class.java).invoke(instance, "value")
@@ -12855,9 +12857,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadCanUseStaticTargetMethodParameters() {
-        AsmRegistry.register(ModifyVariableStaticHeadTargetParamsMixin::class.java)
+        TestMixins.register(ModifyVariableStaticHeadTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticVariableTarget", staticVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticVariableTarget", staticVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticVariableTarget", transformed)
         val result = clazz.getMethod("echo", String::class.java).invoke(null, "value")
 
@@ -12866,9 +12868,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtHeadSelectsParameterByTypeOrdinal() {
-        AsmRegistry.register(ModifyVariableOrdinalParamMixin::class.java)
+        TestMixins.register(ModifyVariableOrdinalParamMixin::class.java)
 
-        val transformed = AsmProcessor().transform("OrdinalVariableTarget", ordinalVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("OrdinalVariableTarget", ordinalVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("OrdinalVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("combine", String::class.java, String::class.java).invoke(instance, "first", "second")
@@ -12878,9 +12880,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtStoreRewritesStoredLocalVariableByIndex() {
-        AsmRegistry.register(ModifyVariableStoreMixin::class.java)
+        TestMixins.register(ModifyVariableStoreMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -12890,9 +12892,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtStoreAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(ModifyVariableStoreGenericReturnMixin::class.java)
+        TestMixins.register(ModifyVariableStoreGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -12902,9 +12904,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtStoreAcceptsObjectHandlerParameterByLocalIndex() {
-        AsmRegistry.register(ModifyVariableStoreObjectParameterMixin::class.java)
+        TestMixins.register(ModifyVariableStoreObjectParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -12914,9 +12916,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtStoreAcceptsObjectHandlerParameterAndGenericReturnByLocalIndex() {
-        AsmRegistry.register(ModifyVariableStoreObjectParameterGenericReturnMixin::class.java)
+        TestMixins.register(ModifyVariableStoreObjectParameterGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -12926,9 +12928,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtStoreSelectsStoredLocalVariableByTypeOrdinal() {
-        AsmRegistry.register(ModifyVariableStoreOrdinalMixin::class.java)
+        TestMixins.register(ModifyVariableStoreOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreOrdinalVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -12938,11 +12940,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeModifyVariableMixin::class.java)
+        TestMixins.register(RequireThreeModifyVariableMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -12953,11 +12955,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneModifyVariableMixin::class.java)
+        TestMixins.register(AllowOneModifyVariableMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -12968,14 +12970,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeModifyVariableMixin::class.java)
+        TestMixins.register(ExpectThreeModifyVariableMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -12989,9 +12991,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtStoreCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyVariableStoreTargetParamsMixin::class.java)
+        TestMixins.register(ModifyVariableStoreTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StoreVariableParamTarget", storeVariableParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreVariableParamTarget", storeVariableParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreVariableParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result =
@@ -13002,10 +13004,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableStoreSliceLimitsLocalStoresBetweenFromAndTo() {
-        AsmRegistry.register(ModifyVariableStoreSliceMixin::class.java)
+        TestMixins.register(ModifyVariableStoreSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceStoreVariableTarget", sliceStoreVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceStoreVariableTarget", sliceStoreVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceStoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13015,9 +13017,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtLoadRewritesLoadedLocalVariableByIndex() {
-        AsmRegistry.register(ModifyVariableLoadMixin::class.java)
+        TestMixins.register(ModifyVariableLoadMixin::class.java)
 
-        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13027,9 +13029,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtLoadAcceptsObjectHandlerParameterByLocalIndex() {
-        AsmRegistry.register(ModifyVariableLoadObjectParameterMixin::class.java)
+        TestMixins.register(ModifyVariableLoadObjectParameterMixin::class.java)
 
-        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13039,9 +13041,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtLoadAcceptsObjectHandlerParameterAndGenericReturnByLocalIndex() {
-        AsmRegistry.register(ModifyVariableLoadObjectParameterGenericReturnMixin::class.java)
+        TestMixins.register(ModifyVariableLoadObjectParameterGenericReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13051,9 +13053,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtLoadSelectsLoadedLocalVariableByTypeOrdinal() {
-        AsmRegistry.register(ModifyVariableLoadOrdinalMixin::class.java)
+        TestMixins.register(ModifyVariableLoadOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("LoadOrdinalVariableTarget", loadOrdinalVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("LoadOrdinalVariableTarget", loadOrdinalVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadOrdinalVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13063,10 +13065,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtLoadArgsOnlySkipsNonParameterLocals() {
-        AsmRegistry.register(ModifyVariableLoadArgsOnlyMixin::class.java)
+        TestMixins.register(ModifyVariableLoadArgsOnlyMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("LoadArgsOnlyVariableTarget", loadArgsOnlyVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("LoadArgsOnlyVariableTarget", loadArgsOnlyVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadArgsOnlyVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java).invoke(instance, "input")
@@ -13076,10 +13078,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableLoadSliceLimitsLocalLoadsBetweenFromAndTo() {
-        AsmRegistry.register(ModifyVariableLoadSliceMixin::class.java)
+        TestMixins.register(ModifyVariableLoadSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceLoadVariableTarget", sliceLoadVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceLoadVariableTarget", sliceLoadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13089,13 +13091,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableLoadSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(ModifyVariableLoadInvokeDynamicSliceMixin::class.java)
+        TestMixins.register(ModifyVariableLoadInvokeDynamicSliceMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceLoadVariableTarget",
                 invokeDynamicSliceLoadVariableTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -13106,11 +13108,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectLoadSliceLimitsLocalLoadsBetweenFromAndTo() {
-        AsmRegistry.register(LoadInjectSliceMixin::class.java)
+        TestMixins.register(LoadInjectSliceMixin::class.java)
         LoadInjectSliceMixin.injectCount = 0
 
         val transformed =
-            AsmProcessor().transform("SliceLoadVariableTarget", sliceLoadVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceLoadVariableTarget", sliceLoadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13121,14 +13123,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectLoadSliceSupportsInvokeDynamicBoundaries() {
-        AsmRegistry.register(LoadInjectInvokeDynamicSliceMixin::class.java)
+        TestMixins.register(LoadInjectInvokeDynamicSliceMixin::class.java)
         LoadInjectInvokeDynamicSliceMixin.injectCount = 0
 
         val transformed =
             AsmProcessor().transform(
                 "InvokeDynamicSliceLoadVariableTarget",
                 invokeDynamicSliceLoadVariableTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("InvokeDynamicSliceLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -13140,9 +13142,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableAtLoadCanUseTargetMethodParameters() {
-        AsmRegistry.register(ModifyVariableLoadTargetParamsMixin::class.java)
+        TestMixins.register(ModifyVariableLoadTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("LoadVariableParamTarget", loadVariableParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("LoadVariableParamTarget", loadVariableParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadVariableParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result =
@@ -13153,11 +13155,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyVariableWithTooManyTargetMethodParametersFailsDuringTransform() {
-        AsmRegistry.register(TooManyModifyVariableParametersMixin::class.java)
+        TestMixins.register(TooManyModifyVariableParametersMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("VariableTarget", variableTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("VariableTarget", variableTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -13168,10 +13170,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectCanRunBeforeLocalVariableLoad() {
-        AsmRegistry.register(LoadInjectMixin::class.java)
+        TestMixins.register(LoadInjectMixin::class.java)
         LoadInjectMixin.injectCount = 0
 
-        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("LoadVariableTarget", loadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13182,10 +13184,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectLoadArgsIndexLimitsLocalVariableSlot() {
-        AsmRegistry.register(LoadInjectIndexMixin::class.java)
+        TestMixins.register(LoadInjectIndexMixin::class.java)
         LoadInjectIndexMixin.injectCount = 0
 
-        val transformed = AsmProcessor().transform("LoadOrdinalVariableTarget", loadOrdinalVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("LoadOrdinalVariableTarget", loadOrdinalVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("LoadOrdinalVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13196,11 +13198,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectLoadArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(LoadInjectNameMixin::class.java)
+        TestMixins.register(LoadInjectNameMixin::class.java)
         LoadInjectNameMixin.injectCount = 0
 
         val transformed =
-            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedLoadVariableTarget", namedLoadVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedLoadVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13211,10 +13213,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectCanRunAfterLocalVariableStore() {
-        AsmRegistry.register(StoreInjectMixin::class.java)
+        TestMixins.register(StoreInjectMixin::class.java)
         StoreInjectMixin.injectCount = 0
 
-        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreVariableTarget", storeVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13225,10 +13227,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectStoreArgsVarLimitsLocalVariableSlot() {
-        AsmRegistry.register(StoreInjectVarMixin::class.java)
+        TestMixins.register(StoreInjectVarMixin::class.java)
         StoreInjectVarMixin.injectCount = 0
 
-        val transformed = AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StoreOrdinalVariableTarget", storeOrdinalVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StoreOrdinalVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13239,11 +13241,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectStoreArgsNameLimitsLocalVariableName() {
-        AsmRegistry.register(StoreInjectNameMixin::class.java)
+        TestMixins.register(StoreInjectNameMixin::class.java)
         StoreInjectNameMixin.injectCount = 0
 
         val transformed =
-            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NamedStoreVariableTarget", namedStoreVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NamedStoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13254,11 +13256,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectStoreSliceLimitsLocalStoresBetweenFromAndTo() {
-        AsmRegistry.register(StoreInjectSliceMixin::class.java)
+        TestMixins.register(StoreInjectSliceMixin::class.java)
         StoreInjectSliceMixin.injectCount = 0
 
         val transformed =
-            AsmProcessor().transform("SliceStoreVariableTarget", sliceStoreVariableTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceStoreVariableTarget", sliceStoreVariableTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceStoreVariableTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13269,9 +13271,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectModifyReturnHandlerForStaticTargetUsesInstanceCallWhenNotJvmStatic() {
-        AsmRegistry.register(ObjectInstanceStaticModifyReturnMixin::class.java)
+        TestMixins.register(ObjectInstanceStaticModifyReturnMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticReturnTarget", staticReturnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticReturnTarget", staticReturnTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "value" }
         val mixinOwner = org.objectweb.asm.Type.getInternalName(ObjectInstanceStaticModifyReturnMixin::class.java)
@@ -13297,9 +13299,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectOverwriteStaticTargetPreservesObjectReceiverForHelperCall() {
-        AsmRegistry.register(ObjectInstanceStaticOverwriteMixin::class.java)
+        TestMixins.register(ObjectInstanceStaticOverwriteMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticReturnTarget", staticReturnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticReturnTarget", staticReturnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticReturnTarget", transformed)
         val result = clazz.getMethod("value").invoke(null)
 
@@ -13308,9 +13310,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectOverwriteInstanceTargetPreservesObjectReceiverForHelperCall() {
-        AsmRegistry.register(ObjectInstanceOverwriteMixin::class.java)
+        TestMixins.register(ObjectInstanceOverwriteMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -13320,9 +13322,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun kotlinObjectCopyPreservesObjectReceiverForHelperCall() {
-        AsmRegistry.register(ObjectInstanceCopyMixin::class.java)
+        TestMixins.register(ObjectInstanceCopyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ReturnTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("copied").invoke(instance)
@@ -13334,10 +13336,10 @@ class FrameworkReliabilityTest {
     @DisplayName("@Copy 应保留 @JvmStatic 辅助方法的静态访问标志")
     fun copyJvmStaticHelperPreservesStaticAccessAndRewritesCall() {
         // Given
-        AsmRegistry.register(JvmStaticCopyMixin::class.java)
+        TestMixins.register(JvmStaticCopyMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val copiedMethod = classNode.methods.single { it.name == "copied" && it.desc == "()Ljava/lang/String;" }
         val clazz = loadClass("ReturnTarget", transformed)
@@ -13357,10 +13359,10 @@ class FrameworkReliabilityTest {
     @DisplayName("@Copy 应保留同步与可变参数辅助方法的 JVM 契约")
     fun copyHelperPreservesSynchronizedAndVarargsAccess() {
         // Given
-        AsmRegistry.register(SynchronizedVarargsCopyMixin::class.java)
+        TestMixins.register(SynchronizedVarargsCopyMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ReturnTarget", returnTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val copiedMethod = classNode.methods.single { it.name == "copied" && it.desc == "([Ljava/lang/String;)Ljava/lang/String;" }
         val clazz = loadClass("ReturnTarget", transformed)
@@ -13381,19 +13383,19 @@ class FrameworkReliabilityTest {
 
     @Test
     fun accessorMethodConflictFailsDuringTransform() {
-        AsmRegistry.register(ConflictingAccessorMixin::class.java)
+        TestMixins.register(ConflictingAccessorMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("AccessorConflictTarget", accessorConflictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("AccessorConflictTarget", accessorConflictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun accessorCanReadInheritedProtectedField() {
-        AsmRegistry.register(InheritedProtectedFieldAccessorMixin::class.java)
+        TestMixins.register(InheritedProtectedFieldAccessorMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val accessorMethod = classNode.methods.single { it.name == "getModCount" }
         val fieldRead = accessorMethod.instructions.toArray()
@@ -13408,11 +13410,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@Accessor 不应把跨包 package-private 父类字段当作可访问继承字段")
     fun accessorRejectsCrossPackagePackagePrivateParentField() {
         // Given
-        AsmRegistry.register(CrossPackagePackagePrivateFieldAccessorMixin::class.java)
+        TestMixins.register(CrossPackagePackagePrivateFieldAccessorMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 跨包 package-private 父类字段不应生成运行期非法访问的 getter")
             .isInstanceOf(AsmTransformException::class.java)
@@ -13421,10 +13423,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun accessorCanReadInheritedStaticField() {
-        AsmRegistry.register(InheritedStaticFieldAccessorMixin::class.java)
+        TestMixins.register(InheritedStaticFieldAccessorMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InheritedStaticAccessorTarget", inheritedStaticAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedStaticAccessorTarget", inheritedStaticAccessorTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val accessorMethod = classNode.methods.single { it.name == "getEra" }
         val fieldRead = accessorMethod.instructions.toArray()
@@ -13437,10 +13439,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun accessorCanReadInheritedInterfaceField() {
-        AsmRegistry.register(InheritedInterfaceFieldAccessorMixin::class.java)
+        TestMixins.register(InheritedInterfaceFieldAccessorMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InheritedInterfaceAccessorTarget", inheritedInterfaceAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedInterfaceAccessorTarget", inheritedInterfaceAccessorTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val accessorMethod = classNode.methods.single { it.name == "getSqlIntegerType" }
         val fieldRead = accessorMethod.instructions.toArray()
@@ -13453,19 +13455,19 @@ class FrameworkReliabilityTest {
 
     @Test
     fun accessorSetterForInheritedInterfaceFieldFailsDuringTransform() {
-        AsmRegistry.register(InterfaceFieldSetterAccessorMixin::class.java)
+        TestMixins.register(InterfaceFieldSetterAccessorMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("InheritedInterfaceAccessorTarget", inheritedInterfaceAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedInterfaceAccessorTarget", inheritedInterfaceAccessorTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun invokerCanCallInheritedMethod() {
-        AsmRegistry.register(InheritedMethodInvokerMixin::class.java)
+        TestMixins.register(InheritedMethodInvokerMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InheritedAccessorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         clazz.getMethod("add", Any::class.java).invoke(instance, "entry")
@@ -13478,11 +13480,11 @@ class FrameworkReliabilityTest {
     @DisplayName("@Invoker 不应把跨包 package-private 父类方法当作可访问继承方法")
     fun invokerRejectsCrossPackagePackagePrivateParentMethod() {
         // Given
-        AsmRegistry.register(CrossPackagePackagePrivateMethodInvokerMixin::class.java)
+        TestMixins.register(CrossPackagePackagePrivateMethodInvokerMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InheritedAccessorTarget", inheritedAccessorTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 跨包 package-private 父类方法不应生成运行期非法访问的 bridge")
             .isInstanceOf(AsmTransformException::class.java)
@@ -13491,10 +13493,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokerCanCallInterfaceDefaultMethod() {
-        AsmRegistry.register(InterfaceDefaultMethodInvokerMixin::class.java)
+        TestMixins.register(InterfaceDefaultMethodInvokerMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InterfaceDefaultInvokerTarget", interfaceDefaultInvokerTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InterfaceDefaultInvokerTarget", interfaceDefaultInvokerTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val invokerMethod = classNode.methods.single {
             it.name == "callSpliterator" && it.desc == "()Ljava/util/Spliterator;"
@@ -13515,19 +13517,19 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokerMethodConflictFailsDuringTransform() {
-        AsmRegistry.register(ConflictingInvokerMixin::class.java)
+        TestMixins.register(ConflictingInvokerMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("InvokerConflictTarget", invokerConflictTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokerConflictTarget", invokerConflictTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun invokerCanGenerateConstructorFactoryMethod() {
-        AsmRegistry.register(ConstructorInvokerMixin::class.java)
+        TestMixins.register(ConstructorInvokerMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConstructorInvokerTarget", constructorInvokerTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConstructorInvokerTarget", constructorInvokerTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstructorInvokerTarget", transformed)
         val created = clazz.getMethod("create", String::class.java).invoke(null, "created")
         val result = clazz.getMethod("value").invoke(created)
@@ -13539,11 +13541,11 @@ class FrameworkReliabilityTest {
     @DisplayName("构造器 Invoker 返回已实现接口时应生成可调用工厂并保留构造状态")
     fun constructorInvokerCanReturnImplementedInterface() {
         // Given
-        AsmRegistry.register(InterfaceReturnConstructorInvokerMixin::class.java)
+        TestMixins.register(InterfaceReturnConstructorInvokerMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("ConstructorInvokerTarget", constructorInvokerTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConstructorInvokerTarget", constructorInvokerTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "createAsRunnable" }
         val clazz = loadClass("ConstructorInvokerTarget", transformed)
@@ -13566,11 +13568,11 @@ class FrameworkReliabilityTest {
     @DisplayName("构造器 Invoker 返回继承接口时应生成可调用工厂并保留集合行为")
     fun constructorInvokerCanReturnInheritedInterface() {
         // Given
-        AsmRegistry.register(InheritedInterfaceReturnConstructorInvokerMixin::class.java)
+        TestMixins.register(InheritedInterfaceReturnConstructorInvokerMixin::class.java)
 
         // When
         val transformed =
-            AsmProcessor().transform("ConstructorInvokerTarget", constructorInvokerTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConstructorInvokerTarget", constructorInvokerTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "createAsList" }
         val clazz = loadClass("ConstructorInvokerTarget", transformed)
@@ -13597,10 +13599,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokerUsesInvokespecialForPrivateInterfaceMethod() {
-        AsmRegistry.register(PrivateInterfaceInvokerMixin::class.java)
+        TestMixins.register(PrivateInterfaceInvokerMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("PrivateInterfaceInvokerTarget", privateInterfaceInvokerTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("PrivateInterfaceInvokerTarget", privateInterfaceInvokerTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val invokerMethod = classNode.methods.single {
             it.name == "callSecret" && it.desc == "(Ljava/lang/String;)Ljava/lang/String;"
@@ -13617,10 +13619,10 @@ class FrameworkReliabilityTest {
     @DisplayName("Accessor 与 Invoker 省略 value 时应保留 acronym 字段和方法名")
     fun accessorAndInvokerInferencePreservesAcronymNames() {
         // Given
-        AsmRegistry.register(AcronymAccessorInvokerMixin::class.java)
+        TestMixins.register(AcronymAccessorInvokerMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("AcronymInferenceTarget", acronymInferenceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("AcronymInferenceTarget", acronymInferenceTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("AcronymInferenceTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -13641,9 +13643,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantDoesNotTreatNewInstructionAsClassConstant() {
-        AsmRegistry.register(ClassConstantModifyMixin::class.java)
+        TestMixins.register(ClassConstantModifyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "create" }
         val hasNewStringBuilder = method.instructions.toArray().any {
@@ -13657,9 +13659,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun modifyConstantDoesNotTreatCheckcastAsClassConstant() {
-        AsmRegistry.register(CheckcastConstantModifyMixin::class.java)
+        TestMixins.register(CheckcastConstantModifyMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "cast" }
         val methodCalls = method.instructions.toArray().filterIsInstance<org.objectweb.asm.tree.MethodInsnNode>().map { it.name }
@@ -13675,9 +13677,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun fieldInjectInsertsHandlerBeforeMatchedFieldRead() {
-        AsmRegistry.register(FieldReadInjectMixin::class.java)
+        TestMixins.register(FieldReadInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "readName" }
         val instructions = method.instructions.toArray()
@@ -13696,9 +13698,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun fieldInjectByMovesHandlerForwardFromMatchedFieldRead() {
-        AsmRegistry.register(FieldReadByForwardMixin::class.java)
+        TestMixins.register(FieldReadByForwardMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "readName" }
         val instructions = method.instructions.toArray()
@@ -13720,9 +13722,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun fieldInjectOrdinalSelectsSingleMatchedFieldRead() {
-        AsmRegistry.register(FieldReadOrdinalMixin::class.java)
+        TestMixins.register(FieldReadOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiFieldReadTarget", multiFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiFieldReadTarget", multiFieldReadTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "readTwice" }
         val instructions = method.instructions.toArray()
@@ -13753,10 +13755,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectFieldSliceLimitsFieldReadsBetweenFromAndTo() {
-        AsmRegistry.register(FieldReadSliceMixin::class.java)
+        TestMixins.register(FieldReadSliceMixin::class.java)
         FieldReadSliceMixin.injectCount = 0
 
-        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldReadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -13769,20 +13771,20 @@ class FrameworkReliabilityTest {
 
     @Test
     fun fieldInjectWithMissingTargetFailsDuringTransform() {
-        AsmRegistry.register(MissingFieldReadInjectMixin::class.java)
+        TestMixins.register(MissingFieldReadInjectMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     @DisplayName("AsmInject FIELD 目标缺少字段名时应快速失败")
     fun fieldInjectWithoutFieldNameFailsFast() {
-        AsmRegistry.register(FieldReadWithoutNameInjectMixin::class.java)
+        TestMixins.register(FieldReadWithoutNameInjectMixin::class.java)
 
         assertThatThrownBy {
-            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: FIELD 观察点显式 target 不能只靠 owner 或 descriptor 宽匹配")
             .isInstanceOf(AsmTransformException::class.java)
@@ -13791,9 +13793,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun fieldInjectDropsUnusedHandlerReturnValue() {
-        AsmRegistry.register(FieldReadReturningHandlerMixin::class.java)
+        TestMixins.register(FieldReadReturningHandlerMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName").invoke(instance)
@@ -13803,11 +13805,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectFieldAssignSliceLimitsFieldWritesBetweenFromAndTo() {
-        AsmRegistry.register(FieldAssignSliceMixin::class.java)
+        TestMixins.register(FieldAssignSliceMixin::class.java)
         FieldAssignSliceMixin.injectCount = 0
 
         val transformed =
-            AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldAssignTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -13819,9 +13821,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectMethodCallSupportsKotlinObjectHandler() {
-        AsmRegistry.register(ObjectInstanceRedirectMixin::class.java)
+        TestMixins.register(ObjectInstanceRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13833,10 +13835,10 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect INVOKE 应接受 owner.name(desc) selector")
     fun redirectInvokeSelectorParsesOwnerNameDescriptorContract() {
         // Given
-        AsmRegistry.register(RedirectOwnerNameDescriptorTargetMixin::class.java)
+        TestMixins.register(RedirectOwnerNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13851,10 +13853,10 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect INVOKE 应接受 Java binary owner selector")
     fun redirectInvokeSelectorParsesBinaryOwnerNameDescriptorContract() {
         // Given
-        AsmRegistry.register(RedirectBinaryOwnerNameDescriptorTargetMixin::class.java)
+        TestMixins.register(RedirectBinaryOwnerNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13869,10 +13871,10 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect INVOKE 应接受 name(desc) ownerless selector")
     fun redirectInvokeSelectorParsesNameDescriptorWithoutOwnerContract() {
         // Given
-        AsmRegistry.register(RedirectNameDescriptorTargetMixin::class.java)
+        TestMixins.register(RedirectNameDescriptorTargetMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13887,11 +13889,11 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect INVOKE 显式 selector 缺 descriptor 应快速失败")
     fun redirectInvokeSelectorRejectsMissingDescriptor() {
         // Given
-        AsmRegistry.register(RedirectMissingDescriptorTargetMixin::class.java)
+        TestMixins.register(RedirectMissingDescriptorTargetMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 显式 Redirect INVOKE selector 缺 descriptor 时应暴露配置错误，而不是按名称宽匹配")
             .isInstanceOf(AsmTransformException::class.java)
@@ -13902,9 +13904,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectMethodCallAcceptsAssignableParentParameter() {
-        AsmRegistry.register(AssignableParentParameterRedirectMixin::class.java)
+        TestMixins.register(AssignableParentParameterRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13914,9 +13916,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectMethodCallAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(GenericObjectReturnRedirectMixin::class.java)
+        TestMixins.register(GenericObjectReturnRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13926,9 +13928,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectInfersTargetWhenMethodIsOmitted() {
-        AsmRegistry.register(InferredRedirectTargetMixin::class.java)
+        TestMixins.register(InferredRedirectTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13938,9 +13940,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtInvokeInfersCallTargetByHandlerSignature() {
-        AsmRegistry.register(InferredInvokeRedirectTargetMixin::class.java)
+        TestMixins.register(InferredInvokeRedirectTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13950,9 +13952,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtInvokeInfersMethodAndCallTargetByHandlerSignature() {
-        AsmRegistry.register(InferredMethodAndInvokeRedirectTargetMixin::class.java)
+        TestMixins.register(InferredMethodAndInvokeRedirectTargetMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("call").invoke(instance)
@@ -13962,9 +13964,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectMethodCallCanUseTargetMethodParameters() {
-        AsmRegistry.register(RedirectWithTargetParamsMixin::class.java)
+        TestMixins.register(RedirectWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectParamTarget", redirectParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 3)
@@ -13974,9 +13976,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectStaticMethodCallCanUseTargetMethodParameters() {
-        AsmRegistry.register(StaticRedirectWithTargetParamsMixin::class.java)
+        TestMixins.register(StaticRedirectWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticRedirectParamTarget", staticRedirectParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticRedirectParamTarget", transformed)
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(null, "suffix", 4)
 
@@ -13985,10 +13987,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtInvokeReplacesInvokeDynamicCall() {
-        AsmRegistry.register(RedirectInvokeDynamicMixin::class.java)
+        TestMixins.register(RedirectInvokeDynamicMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InvokeDynamicExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "raw", 7)
@@ -13998,10 +14000,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectConstructorCallReplacesNewObjectExpression() {
-        AsmRegistry.register(ConstructorRedirectMixin::class.java)
+        TestMixins.register(ConstructorRedirectMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstructorModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -14011,10 +14013,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectNewReplacesNewObjectExpression() {
-        AsmRegistry.register(NewConstructorRedirectMixin::class.java)
+        TestMixins.register(NewConstructorRedirectMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstructorModifyArgTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -14024,9 +14026,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectConstructorCallCanUseTargetMethodParameters() {
-        AsmRegistry.register(ConstructorRedirectWithTargetParamsMixin::class.java)
+        TestMixins.register(ConstructorRedirectWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NewParamTarget", newParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("NewParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("create", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "prefix", 7)
@@ -14036,13 +14038,13 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectConstructorCallAcceptsAssignableSubtypeReturn() {
-        AsmRegistry.register(ConstructorRedirectAssignableReturnMixin::class.java)
+        TestMixins.register(ConstructorRedirectAssignableReturnMixin::class.java)
 
         val transformed =
             AsmProcessor().transform(
                 "RuntimeExceptionConstructorTarget",
                 runtimeExceptionConstructorTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("RuntimeExceptionConstructorTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -14053,11 +14055,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectConstructorCallWithMismatchedHandlerReturnFailsDuringTransform() {
-        AsmRegistry.register(MismatchedConstructorRedirectMixin::class.java)
+        TestMixins.register(MismatchedConstructorRedirectMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ConstructorModifyArgTarget", constructorModifyArgTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -14069,9 +14071,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtCastReplacesCheckcastValue() {
-        AsmRegistry.register(CastRedirectMixin::class.java)
+        TestMixins.register(CastRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("CastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("cast", Any::class.java)
@@ -14081,9 +14083,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtCastWithoutTargetUsesHandlerTypeCompatibleCheckcast() {
-        AsmRegistry.register(AnyCastRedirectMixin::class.java)
+        TestMixins.register(AnyCastRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiCastInstructionTarget", multiCastInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiCastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("cast", Any::class.java, Any::class.java)
@@ -14093,9 +14095,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtInstanceofReplacesTypeCheckResult() {
-        AsmRegistry.register(InstanceofRedirectMixin::class.java)
+        TestMixins.register(InstanceofRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("InstanceofTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("isString", Any::class.java, Boolean::class.javaPrimitiveType)
@@ -14107,9 +14109,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtInstanceofWithoutTargetReplacesTypeChecks() {
-        AsmRegistry.register(AnyInstanceofRedirectMixin::class.java)
+        TestMixins.register(AnyInstanceofRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiInstanceofTarget", multiInstanceofTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("MultiInstanceofTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("isString", Any::class.java, Any::class.java)
@@ -14120,9 +14122,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtJumpReplacesBranchDecision() {
-        AsmRegistry.register(JumpRedirectMixin::class.java)
+        TestMixins.register(JumpRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("JumpOperationTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -14136,10 +14138,10 @@ class FrameworkReliabilityTest {
     @DisplayName("省略 JUMP target 时应替换兼容条件跳转结果")
     fun redirectAtJumpWithoutTargetReplacesBranchDecision() {
         // Given
-        AsmRegistry.register(UntargetedJumpRedirectMixin::class.java)
+        TestMixins.register(UntargetedJumpRedirectMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("JumpOperationTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -14157,14 +14159,14 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect JUMP 应同时遵守 slice 边界和 opcode 目标")
     fun redirectAtJumpRespectsSliceAndOpcodeTarget() {
         // Given
-        AsmRegistry.register(SliceJumpRedirectMixin::class.java)
+        TestMixins.register(SliceJumpRedirectMixin::class.java)
 
         // When
         val transformed =
             AsmProcessor().transform(
                 "SliceJumpOperationTarget",
                 sliceJumpOperationTargetBytes(),
-                javaClass.classLoader,
+                TestMixins.source(javaClass),
             )
         val clazz = loadClass("SliceJumpOperationTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -14187,9 +14189,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAtJumpSupportsKotlinObjectHandler() {
-        AsmRegistry.register(ObjectInstanceJumpRedirectMixin::class.java)
+        TestMixins.register(ObjectInstanceJumpRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("JumpOperationTarget", jumpOperationTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("JumpOperationTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val method = clazz.getMethod("choose", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
@@ -14201,9 +14203,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectFieldReadReplacesGetFieldValue() {
-        AsmRegistry.register(FieldReadRedirectMixin::class.java)
+        TestMixins.register(FieldReadRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName").invoke(instance)
@@ -14213,9 +14215,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectFieldReadSupportsKotlinObjectHandler() {
-        AsmRegistry.register(ObjectInstanceFieldReadRedirectMixin::class.java)
+        TestMixins.register(ObjectInstanceFieldReadRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName").invoke(instance)
@@ -14225,9 +14227,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectFieldReadMatchesNameOnlyTargetWhenAtValueIsField() {
-        AsmRegistry.register(FieldReadNameOnlyRedirectMixin::class.java)
+        TestMixins.register(FieldReadNameOnlyRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName").invoke(instance)
@@ -14239,10 +14241,10 @@ class FrameworkReliabilityTest {
     @DisplayName("Redirect FIELD 应接受 field:desc selector")
     fun redirectFieldSelectorAcceptsNameAndDescriptorTarget() {
         // Given
-        AsmRegistry.register(FieldReadNameAndDescriptorRedirectMixin::class.java)
+        TestMixins.register(FieldReadNameAndDescriptorRedirectMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName").invoke(instance)
@@ -14255,9 +14257,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectStaticFieldReadReplacesGetStaticValue() {
-        AsmRegistry.register(StaticFieldReadRedirectMixin::class.java)
+        TestMixins.register(StaticFieldReadRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
         val result = clazz.getMethod("readName").invoke(null)
 
@@ -14266,9 +14268,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectStaticFieldReadSupportsKotlinObjectHandler() {
-        AsmRegistry.register(ObjectInstanceStaticFieldReadRedirectMixin::class.java)
+        TestMixins.register(ObjectInstanceStaticFieldReadRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
         val result = clazz.getMethod("readName").invoke(null)
 
@@ -14277,9 +14279,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectFieldReadCanUseTargetMethodParameters() {
-        AsmRegistry.register(FieldReadWithTargetParamsMixin::class.java)
+        TestMixins.register(FieldReadWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 3)
@@ -14289,9 +14291,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectStaticFieldReadCanUseTargetMethodParameters() {
-        AsmRegistry.register(StaticFieldReadWithTargetParamsMixin::class.java)
+        TestMixins.register(StaticFieldReadWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldParamTarget", staticFieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldParamTarget", staticFieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldParamTarget", transformed)
         val result = clazz.getMethod("readName", String::class.java, Int::class.javaPrimitiveType).invoke(null, "suffix", 4)
 
@@ -14300,9 +14302,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectFieldAssignReplacesPutFieldWrite() {
-        AsmRegistry.register(FieldAssignRedirectMixin::class.java)
+        TestMixins.register(FieldAssignRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -14318,10 +14320,10 @@ class FrameworkReliabilityTest {
     fun redirectFieldAssignSelectorAcceptsNameAndDescriptorTarget() {
         // Given
         FieldAssignNameAndDescriptorRedirectMixin.lastValue = null
-        AsmRegistry.register(FieldAssignNameAndDescriptorRedirectMixin::class.java)
+        TestMixins.register(FieldAssignNameAndDescriptorRedirectMixin::class.java)
 
         // When
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         clazz.getMethod("writeName", String::class.java).invoke(instance, "original")
@@ -14339,9 +14341,9 @@ class FrameworkReliabilityTest {
     @Test
     fun redirectFieldAssignSupportsKotlinObjectHandler() {
         ObjectInstanceFieldAssignRedirectMixin.lastValue = null
-        AsmRegistry.register(ObjectInstanceFieldAssignRedirectMixin::class.java)
+        TestMixins.register(ObjectInstanceFieldAssignRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldPointTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -14354,9 +14356,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectStaticFieldAssignReplacesPutStaticWrite() {
-        AsmRegistry.register(StaticFieldAssignRedirectMixin::class.java)
+        TestMixins.register(StaticFieldAssignRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java).invoke(null, "static-original")
@@ -14369,9 +14371,9 @@ class FrameworkReliabilityTest {
     @Test
     fun redirectStaticFieldAssignSupportsKotlinObjectHandler() {
         ObjectInstanceStaticFieldAssignRedirectMixin.lastValue = null
-        AsmRegistry.register(ObjectInstanceStaticFieldAssignRedirectMixin::class.java)
+        TestMixins.register(ObjectInstanceStaticFieldAssignRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldPointTarget", staticFieldPointTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldPointTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java).invoke(null, "static-original")
@@ -14384,9 +14386,9 @@ class FrameworkReliabilityTest {
     @Test
     fun redirectFieldAssignCanUseTargetMethodParameters() {
         FieldAssignWithTargetParamsMixin.lastValue = null
-        AsmRegistry.register(FieldAssignWithTargetParamsMixin::class.java)
+        TestMixins.register(FieldAssignWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldParamTarget", fieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -14399,9 +14401,9 @@ class FrameworkReliabilityTest {
     @Test
     fun redirectStaticFieldAssignCanUseTargetMethodParameters() {
         StaticFieldAssignWithTargetParamsMixin.lastValue = null
-        AsmRegistry.register(StaticFieldAssignWithTargetParamsMixin::class.java)
+        TestMixins.register(StaticFieldAssignWithTargetParamsMixin::class.java)
 
-        val transformed = AsmProcessor().transform("StaticFieldParamTarget", staticFieldParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("StaticFieldParamTarget", staticFieldParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StaticFieldParamTarget", transformed)
 
         clazz.getMethod("writeName", String::class.java, String::class.java, Int::class.javaPrimitiveType)
@@ -14412,9 +14414,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayReadReplacesObjectArrayElementAccess() {
-        AsmRegistry.register(ArrayReadRedirectMixin::class.java)
+        TestMixins.register(ArrayReadRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -14424,9 +14426,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayReadAcceptsGenericObjectReturnType() {
-        AsmRegistry.register(ArrayReadObjectReturnRedirectMixin::class.java)
+        TestMixins.register(ArrayReadObjectReturnRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -14436,9 +14438,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayWriteReplacesObjectArrayElementStore() {
-        AsmRegistry.register(ArrayWriteRedirectMixin::class.java)
+        TestMixins.register(ArrayWriteRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -14452,11 +14454,11 @@ class FrameworkReliabilityTest {
     @DisplayName("数组写入重定向必须使用 FIELD_ASSIGN，旧的 FIELD + array=set 应快速失败")
     fun redirectArraySetRequiresFieldAssignInjectionPoint() {
         // Given
-        AsmRegistry.register(FieldArraySetRedirectMixin::class.java)
+        TestMixins.register(FieldArraySetRedirectMixin::class.java)
 
         // When / Then
         assertThatThrownBy {
-            AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: FIELD + array=set 会把写入误描述成字段读取，应在转换阶段暴露配置错误")
             .isInstanceOf(AsmTransformException::class.java)
@@ -14465,10 +14467,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayReadReplacesPrimitiveArrayElementAccess() {
-        AsmRegistry.register(PrimitiveArrayReadRedirectMixin::class.java)
+        TestMixins.register(PrimitiveArrayReadRedirectMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("PrimitiveArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readScore", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -14478,10 +14480,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayWriteReplacesPrimitiveArrayElementStore() {
-        AsmRegistry.register(PrimitiveArrayWriteRedirectMixin::class.java)
+        TestMixins.register(PrimitiveArrayWriteRedirectMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("PrimitiveArrayAccessTarget", primitiveArrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("PrimitiveArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -14493,9 +14495,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayReadCanUseTargetMethodParameters() {
-        AsmRegistry.register(ArrayReadWithTargetParamsRedirectMixin::class.java)
+        TestMixins.register(ArrayReadWithTargetParamsRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayParamTarget", arrayParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readName", Int::class.javaPrimitiveType, String::class.java).invoke(instance, 0, "suffix")
@@ -14505,9 +14507,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayLengthReplacesArrayLengthAccess() {
-        AsmRegistry.register(ArrayLengthRedirectMixin::class.java)
+        TestMixins.register(ArrayLengthRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("nameCount").invoke(instance)
@@ -14517,9 +14519,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayLengthCanUseTargetMethodParameters() {
-        AsmRegistry.register(ArrayLengthWithTargetParamsRedirectMixin::class.java)
+        TestMixins.register(ArrayLengthWithTargetParamsRedirectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ArrayAccessTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("nameCount", Int::class.javaPrimitiveType).invoke(instance, 4)
@@ -14529,11 +14531,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayLengthWithMismatchedHandlerReturnFailsDuringTransform() {
-        AsmRegistry.register(MismatchedArrayLengthRedirectMixin::class.java)
+        TestMixins.register(MismatchedArrayLengthRedirectMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -14544,11 +14546,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayReadWithMismatchedHandlerParametersFailsDuringTransform() {
-        AsmRegistry.register(MismatchedArrayReadRedirectMixin::class.java)
+        TestMixins.register(MismatchedArrayReadRedirectMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -14559,11 +14561,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayReadWithIncompatibleReturnTypeFailsDuringTransform() {
-        AsmRegistry.register(IncompatibleArrayReadRedirectReturnMixin::class.java)
+        TestMixins.register(IncompatibleArrayReadRedirectReturnMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -14574,9 +14576,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectOrdinalSelectsSingleMethodCall() {
-        AsmRegistry.register(RedirectOrdinalTrimMixin::class.java)
+        TestMixins.register(RedirectOrdinalTrimMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectOrdinalTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -14587,10 +14589,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@Redirect(INVOKE) 可先按直接字符串实参过滤再计算 ordinal")
     fun redirectAtInvokeArgsLdcFiltersDirectStringCallBeforeOrdinal() {
-        AsmRegistry.register(RedirectStringLiteralFilterMixin::class.java)
+        TestMixins.register(RedirectStringLiteralFilterMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("StringFilteredModifyArgsTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -14603,10 +14605,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("@Redirect(INVOKE) 拒绝无法识别的字符串过滤参数")
     fun redirectAtInvokeArgsRejectsUnsupportedStringFilter() {
-        AsmRegistry.register(InvalidRedirectStringFilterMixin::class.java)
+        TestMixins.register(InvalidRedirectStringFilterMixin::class.java)
 
         assertThatThrownBy {
-            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("StringFilteredModifyArgsTarget", stringFilteredModifyArgsTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: 错误的 At.args 不能被静默忽略，否则调用替换会误命中业务调用点")
             .isInstanceOf(AsmTransformException::class.java)
@@ -14617,11 +14619,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectRequireGreaterThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(RequireThreeRedirectMixin::class.java)
+        TestMixins.register(RequireThreeRedirectMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -14632,11 +14634,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectAllowLessThanMatchedCountFailsDuringTransform() {
-        AsmRegistry.register(AllowOneRedirectMixin::class.java)
+        TestMixins.register(AllowOneRedirectMixin::class.java)
 
         val exception =
             assertThrows(AsmTransformException::class.java) {
-                AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), TestMixins.source(javaClass))
             }
 
         assertEquals(
@@ -14647,14 +14649,14 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectExpectMismatchReportsWarningWithoutFailingTransform() {
-        AsmRegistry.register(ExpectThreeRedirectMixin::class.java)
+        TestMixins.register(ExpectThreeRedirectMixin::class.java)
         val originalErr = System.err
         val output = ByteArrayOutputStream()
 
         try {
             PrintStream(output, true, Charsets.UTF_8.name()).use { capture ->
                 System.setErr(capture)
-                AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("RedirectOrdinalTarget", redirectOrdinalTargetBytes(), TestMixins.source(javaClass))
             }
         } finally {
             System.setErr(originalErr)
@@ -14668,9 +14670,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectSliceLimitsMethodCallMatchesBetweenFromAndTo() {
-        AsmRegistry.register(RedirectSliceTrimMixin::class.java)
+        TestMixins.register(RedirectSliceTrimMixin::class.java)
 
-        val transformed = AsmProcessor().transform("RedirectSliceTarget", redirectSliceTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("RedirectSliceTarget", redirectSliceTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("RedirectSliceTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -14680,9 +14682,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectFieldSliceLimitsFieldReadsBetweenFromAndTo() {
-        AsmRegistry.register(RedirectFieldReadSliceMixin::class.java)
+        TestMixins.register(RedirectFieldReadSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldReadTarget", sliceFieldReadTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldReadTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -14695,9 +14697,9 @@ class FrameworkReliabilityTest {
     @Test
     fun redirectFieldAssignSliceLimitsFieldWritesBetweenFromAndTo() {
         RedirectFieldAssignSliceMixin.lastValue = null
-        AsmRegistry.register(RedirectFieldAssignSliceMixin::class.java)
+        TestMixins.register(RedirectFieldAssignSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SliceFieldAssignTarget", sliceFieldAssignTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceFieldAssignTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
 
@@ -14710,10 +14712,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayReadSliceLimitsLoadsBetweenFromAndTo() {
-        AsmRegistry.register(RedirectArrayReadSliceMixin::class.java)
+        TestMixins.register(RedirectArrayReadSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceArrayExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("readSelected", Int::class.javaPrimitiveType).invoke(instance, 0)
@@ -14723,10 +14725,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayLengthSliceLimitsLengthsBetweenFromAndTo() {
-        AsmRegistry.register(RedirectArrayLengthSliceMixin::class.java)
+        TestMixins.register(RedirectArrayLengthSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceArrayExpressionValueTarget", sliceArrayExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceArrayExpressionValueTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("countSelected").invoke(instance)
@@ -14736,10 +14738,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectArrayWriteSliceLimitsStoresBetweenFromAndTo() {
-        AsmRegistry.register(RedirectArrayWriteSliceMixin::class.java)
+        TestMixins.register(RedirectArrayWriteSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceWrapConditionArrayTarget", sliceWrapConditionArrayTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceWrapConditionArrayTarget", sliceWrapConditionArrayTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceWrapConditionArrayTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("writeSelected").invoke(instance)
@@ -14749,9 +14751,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun redirectOrdinalSelectsSingleFieldRead() {
-        AsmRegistry.register(FieldReadRedirectOrdinalMixin::class.java)
+        TestMixins.register(FieldReadRedirectOrdinalMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldReadOrdinalTarget", fieldReadOrdinalTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldReadOrdinalTarget", fieldReadOrdinalTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("FieldReadOrdinalTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         clazz.getField("name").set(instance, "original")
@@ -14763,12 +14765,12 @@ class FrameworkReliabilityTest {
     @Test
     fun redirectOrdinalSelectsSingleFieldAssign() {
         FieldAssignRedirectOrdinalMixin.lastValue = null
-        AsmRegistry.register(FieldAssignRedirectOrdinalMixin::class.java)
+        TestMixins.register(FieldAssignRedirectOrdinalMixin::class.java)
 
         val transformed = AsmProcessor().transform(
             "FieldAssignOrdinalTarget",
             fieldAssignOrdinalTargetBytes(),
-            javaClass.classLoader,
+            TestMixins.source(javaClass),
         )
         val clazz = loadClass("FieldAssignOrdinalTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
@@ -14781,9 +14783,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun fieldAssignInjectInsertsHandlerBeforeMatchedFieldWrite() {
-        AsmRegistry.register(FieldAssignInjectMixin::class.java)
+        TestMixins.register(FieldAssignInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "writeName" }
         val instructions = method.instructions.toArray()
@@ -14802,9 +14804,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun fieldAssignInjectByMovesHandlerBackwardFromMatchedFieldWrite() {
-        AsmRegistry.register(FieldAssignByBackwardMixin::class.java)
+        TestMixins.register(FieldAssignByBackwardMixin::class.java)
 
-        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "writeName" }
         val instructions = method.instructions.toArray()
@@ -14824,10 +14826,10 @@ class FrameworkReliabilityTest {
     @Test
     @DisplayName("AsmInject FIELD_ASSIGN 目标缺少字段名时应快速失败")
     fun fieldAssignInjectWithoutFieldNameFailsFast() {
-        AsmRegistry.register(FieldAssignWithoutNameInjectMixin::class.java)
+        TestMixins.register(FieldAssignWithoutNameInjectMixin::class.java)
 
         assertThatThrownBy {
-            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
         }
             .`as`("Then: FIELD_ASSIGN 观察点显式 target 不能只靠 owner 或 descriptor 宽匹配")
             .isInstanceOf(AsmTransformException::class.java)
@@ -14900,11 +14902,11 @@ class FrameworkReliabilityTest {
 
         cases.forEach { case ->
             AsmRegistry.clear()
-            AsmRegistry.register(case.mixin)
+            TestMixins.register(case.mixin)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("FieldPointTarget", fieldPointTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: ${case.context} 显式 target 不能只靠 descriptor 宽匹配字段")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -14988,11 +14990,11 @@ class FrameworkReliabilityTest {
 
         cases.forEach { case ->
             AsmRegistry.clear()
-            AsmRegistry.register(case.mixin)
+            TestMixins.register(case.mixin)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), javaClass.classLoader)
+                AsmProcessor().transform("ArrayAccessTarget", arrayAccessTargetBytes(), TestMixins.source(javaClass))
             }
                 .`as`("Then: ${case.context} 显式数组字段 target 不能只靠 descriptor 宽匹配字段")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -15053,11 +15055,11 @@ class FrameworkReliabilityTest {
 
         cases.forEach { case ->
             AsmRegistry.clear()
-            AsmRegistry.register(case.mixin)
+            TestMixins.register(case.mixin)
 
             // When / Then
             assertThatThrownBy {
-                AsmProcessor().transform(case.targetClass, case.targetBytes, javaClass.classLoader)
+                AsmProcessor().transform(case.targetClass, case.targetBytes, TestMixins.source(javaClass))
             }
                 .`as`("Then: ${case.context} 显式 selector 缺 descriptor 时应暴露配置错误")
                 .isInstanceOf(AsmTransformException::class.java)
@@ -15067,9 +15069,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun newInjectInsertsHandlerBeforeMatchedNewInstruction() {
-        AsmRegistry.register(NewInstructionInjectMixin::class.java)
+        TestMixins.register(NewInstructionInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "create" }
         val instructions = method.instructions.toArray()
@@ -15087,9 +15089,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun newInjectSliceLimitsConstructionsAfterFrom() {
-        AsmRegistry.register(NewInstructionSliceMixin::class.java)
+        TestMixins.register(NewInstructionSliceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("MultiNewTarget", multiNewTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("MultiNewTarget", multiNewTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "value" }
         val instructions = method.instructions.toArray()
@@ -15131,9 +15133,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun castInjectInsertsHandlerBeforeMatchedCheckcastInstruction() {
-        AsmRegistry.register(CastInstructionInjectMixin::class.java)
+        TestMixins.register(CastInstructionInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("CastInstructionTarget", castInstructionTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "cast" }
         val instructions = method.instructions.toArray()
@@ -15151,9 +15153,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun instanceofInjectInsertsHandlerBeforeMatchedInstanceofInstruction() {
-        AsmRegistry.register(InstanceofInstructionInjectMixin::class.java)
+        TestMixins.register(InstanceofInstructionInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("InstanceofTarget", instanceofTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "isString" }
         val instructions = method.instructions.toArray()
@@ -15171,10 +15173,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun jumpInjectInsertsHandlerBeforeMatchedJumpInstructionInTestClass() {
-        AsmRegistry.register(JumpInstructionInjectMixin::class.java)
+        TestMixins.register(JumpInstructionInjectMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "exceptionTest" && it.desc == "(Z)Ljava/lang/String;" }
         val instructions = method.instructions.toArray()
@@ -15190,10 +15192,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun jumpInjectTargetAcceptsNumericOpcodeInTestClass() {
-        AsmRegistry.register(JumpInstructionNumericTargetMixin::class.java)
+        TestMixins.register(JumpInstructionNumericTargetMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "recursiveMethod" && it.desc == "(I)I" }
         val instructions = method.instructions.toArray()
@@ -15209,9 +15211,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun switchInjectInsertsHandlerBeforeTableSwitchWithoutConsumingSelector() {
-        AsmRegistry.register(SwitchInstructionInjectMixin::class.java)
+        TestMixins.register(SwitchInstructionInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("SwitchSelectorTarget", switchSelectorTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val methodNode = classNode.methods.single { it.name == "choose" }
         val instructions = methodNode.instructions.toArray()
@@ -15229,10 +15231,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun constantInjectInsertsHandlerBeforeMatchedConstantInTestClass() {
-        AsmRegistry.register(ConstantInstructionInjectMixin::class.java)
+        TestMixins.register(ConstantInstructionInjectMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "testB0" && it.desc == "()Ljava/lang/String;" }
         val instructions = method.instructions.toArray()
@@ -15248,9 +15250,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun constantInjectReplaceUsesHandlerReturnAsConstantValue() {
-        AsmRegistry.register(ConstantInstructionReplaceMixin::class.java)
+        TestMixins.register(ConstantInstructionReplaceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("ConstantParamTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 4)
@@ -15260,9 +15262,9 @@ class FrameworkReliabilityTest {
 
     @Test
     fun constantInjectReplaceTreatsExplicitBooleanTargetAsBooleanConstant() {
-        AsmRegistry.register(BooleanConstantInstructionReplaceMixin::class.java)
+        TestMixins.register(BooleanConstantInstructionReplaceMixin::class.java)
 
-        val transformed = AsmProcessor().transform("TrueBooleanConstantTarget", trueBooleanConstantTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("TrueBooleanConstantTarget", trueBooleanConstantTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("TrueBooleanConstantTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("value").invoke(instance)
@@ -15272,10 +15274,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeAssignInjectDefaultsToAfterMatchedCallInTestClass() {
-        AsmRegistry.register(InvokeAssignInjectMixin::class.java)
+        TestMixins.register(InvokeAssignInjectMixin::class.java)
 
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "testVoid" && it.desc == "()V" }
         val instructions = method.instructions.toArray()
@@ -15294,12 +15296,12 @@ class FrameworkReliabilityTest {
 
     @Test
     fun invokeAssignInjectAtInvokeDynamicDefaultsToAfterMatchedCall() {
-        AsmRegistry.register(InvokeAssignDynamicInjectMixin::class.java)
+        TestMixins.register(InvokeAssignDynamicInjectMixin::class.java)
         InvokeAssignDynamicInjectMixin.injectCount = 0
         InvokeAssignDynamicInjectMixin.observed = ""
 
         val transformed =
-            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("InvokeDynamicExpressionValueTarget", invokeDynamicExpressionValueTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "value" && it.desc == "(Ljava/lang/String;I)Ljava/lang/String;" }
         val instructions = method.instructions.toArray()
@@ -15322,11 +15324,11 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectCastSliceLimitsCheckcastsBetweenFromAndTo() {
-        AsmRegistry.register(CastInstructionSliceMixin::class.java)
+        TestMixins.register(CastInstructionSliceMixin::class.java)
         CastInstructionSliceMixin.injectCount = 0
 
         val transformed =
-            AsmProcessor().transform("SliceCastInstructionTarget", sliceCastInstructionTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceCastInstructionTarget", sliceCastInstructionTargetBytes(), TestMixins.source(javaClass))
         val clazz = loadClass("SliceCastInstructionTarget", transformed)
         val instance = clazz.getDeclaredConstructor().newInstance()
         val result = clazz.getMethod("castSelected", Any::class.java).invoke(instance, "raw")
@@ -15337,18 +15339,18 @@ class FrameworkReliabilityTest {
 
     @Test
     fun newInjectAfterShiftFailsDuringTransform() {
-        AsmRegistry.register(NewInstructionAfterInjectMixin::class.java)
+        TestMixins.register(NewInstructionAfterInjectMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("NewInstructionTarget", newInstructionTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
     @Test
     fun throwInjectInsertsHandlerBeforeMatchedThrowInstruction() {
-        AsmRegistry.register(ThrowInstructionInjectMixin::class.java)
+        TestMixins.register(ThrowInstructionInjectMixin::class.java)
 
-        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), javaClass.classLoader)
+        val transformed = AsmProcessor().transform("ThrowPointTarget", throwPointTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "fail" }
         val instructions = method.instructions.toArray()
@@ -15362,10 +15364,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun throwInjectTargetFiltersDirectlyConstructedThrowable() {
-        AsmRegistry.register(ThrowInstructionTargetedMixin::class.java)
+        TestMixins.register(ThrowInstructionTargetedMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("TargetedThrowPointTarget", targetedThrowPointTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("TargetedThrowPointTarget", targetedThrowPointTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "fail" }
         val instructions = method.instructions.toArray()
@@ -15392,10 +15394,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun asmInjectThrowSliceLimitsThrowsAfterFrom() {
-        AsmRegistry.register(ThrowInstructionSliceMixin::class.java)
+        TestMixins.register(ThrowInstructionSliceMixin::class.java)
 
         val transformed =
-            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("SliceThrowInstructionTarget", sliceThrowInstructionTargetBytes(), TestMixins.source(javaClass))
         val classNode = readClass(transformed)
         val method = classNode.methods.single { it.name == "failSelected" }
         val instructions = method.instructions.toArray()
@@ -15435,10 +15437,10 @@ class FrameworkReliabilityTest {
 
     @Test
     fun overwriteDoesNotRewriteNonShadowOverloadByNameOnly() {
-        AsmRegistry.register(ShadowOverloadOverwriteMixin::class.java)
+        TestMixins.register(ShadowOverloadOverwriteMixin::class.java)
 
         assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform("ShadowOverloadTarget", shadowOverloadTargetBytes(), javaClass.classLoader)
+            AsmProcessor().transform("ShadowOverloadTarget", shadowOverloadTargetBytes(), TestMixins.source(javaClass))
         }
     }
 
@@ -15454,7 +15456,7 @@ class FrameworkReliabilityTest {
                     start.await()
                     repeat(500) { index ->
                         if ((index + worker) % 3 == 0) {
-                            AsmRegistry.register(RemoveKeepMethodMixin::class.java)
+                            TestMixins.register(RemoveKeepMethodMixin::class.java)
                         } else {
                             AsmRegistry.getForTarget("StrictTarget")
                         }
@@ -33652,7 +33654,7 @@ class FrameworkReliabilityTest {
 
     private fun transformAndLoadTestFixture(): Class<*> {
         val fixtureLoader = testFixtureClassLoader("Test", "TestParent", "TestInterface")
-        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), fixtureLoader)
+        val transformed = AsmProcessor().transform("Test", testFixtureClassBytes("Test"), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(fixtureLoader))
         return loadClasses(
             "Test",
             mapOf(

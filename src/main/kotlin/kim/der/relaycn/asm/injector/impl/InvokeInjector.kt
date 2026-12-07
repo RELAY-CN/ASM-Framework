@@ -10,6 +10,7 @@ import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Shift
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
 import kim.der.relaycn.asm.injector.util.ParameterMapper
@@ -18,8 +19,8 @@ import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * INVOKE 注入器。
@@ -38,10 +39,11 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class InvokeInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val injectionPoint: InjectionPoint = InjectionPoint.INVOKE,
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 被 `INVOKE` / `INVOKE_ASSIGN` 匹配到的调用点信息。
      *
@@ -82,7 +84,7 @@ class InvokeInjector(
     override fun injectCount(target: MethodNode): Int {
         // 从 @AsmInject 注解中获取 @At 信息
         val injectAnnotation =
-            asmMethod.getAnnotation(AsmInject::class.java)
+            asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT)
                 ?: return 0
 
         val at = injectAnnotation.at
@@ -558,7 +560,7 @@ class InvokeInjector(
 
         // 处理返回值类型转换
         val originalReturnType = Type.getReturnType(callSite.desc)
-        val asmReturnType = Type.getReturnType(asmMethod)
+        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
 
         if (asmReturnType != originalReturnType) {
             if (asmReturnType != Type.VOID_TYPE && originalReturnType == Type.VOID_TYPE) {
@@ -582,7 +584,7 @@ class InvokeInjector(
      * @param il 正在构造的注入指令列表
      */
     private fun dropUnusedHandlerReturnValue(il: InsnList) {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType == Type.VOID_TYPE) {
             return
         }
@@ -610,8 +612,8 @@ class InvokeInjector(
         savedParamIndexes: List<Int>,
         callbackVarIndex: Int?,
     ) {
-        val instanceType = Type.getType(asmInfo.asmClass)
-        val useStaticCall = Modifier.isStatic(asmMethod.modifiers)
+        val instanceType = asmInfo.asmClass.type
+        val useStaticCall = (asmMethod.modifiers and Opcodes.ACC_STATIC != 0)
 
         if (!useStaticCall) {
             loadAsmHandlerReceiver(il, instanceType)
@@ -628,7 +630,7 @@ class InvokeInjector(
                 if (useStaticCall) Opcodes.INVOKESTATIC else Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -705,7 +707,7 @@ class InvokeInjector(
         // 直接使用公开工厂时没有注册表快照，只能从唯一精确目标确定外围 owner。
         val targetClassName = asmInfo.targetClassName ?: asmInfo.targets.singleOrNull()
         ParameterMapper.loadParameters(
-            il, targetMethod, asmMethod, skipCallbackInfo, targetClassName, null,
+            il, targetMethod, asmMethod, hierarchy, skipCallbackInfo, targetClassName, null,
             ParameterMapper.BindingContext(
                 callSite = true,
                 callArgumentTypes = callParamTypes,
@@ -789,7 +791,7 @@ class InvokeInjector(
      */
     private fun validateReplaceSignature(callDesc: String) {
         val originalReturnType = Type.getReturnType(callDesc)
-        val asmReturnType = Type.getReturnType(asmMethod)
+        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReplaceReturnCompatible(originalReturnType, asmReturnType)) {
             throw IllegalStateException(
                 "Invoke REPLACE handler ${asmMethod.name} return type mismatch: original $originalReturnType, handler $asmReturnType",
@@ -818,11 +820,11 @@ class InvokeInjector(
         savedInstanceIndex: Int?,
         cancellable: Boolean = false,
     ): Int? {
-        if (!AsmMethodCallGenerator.needsCallbackInfo(asmMethod)) {
+        if (!AsmMethodCallGenerator.needsCallbackInfo(asmMethod, hierarchy)) {
             return null
         }
 
-        AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod, cancellable)
+        AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod, hierarchy, cancellable)
         val callbackVarIndex = allocateVariableAfterSavedCallState(targetMethod, savedParamTypes, savedParamIndexes, savedInstanceIndex)
         il.add(VarInsnNode(Opcodes.ASTORE, callbackVarIndex))
         return callbackVarIndex

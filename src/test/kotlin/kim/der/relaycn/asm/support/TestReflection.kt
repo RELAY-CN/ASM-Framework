@@ -16,6 +16,14 @@ import java.lang.reflect.Method
  * @date 2026-12-05
  */
 internal object TestReflection {
+    /** 读取明确命名的静态字段；仅用于运行结果或内部缓存契约断言。 */
+    fun staticField(type: Class<*>, name: String): Any? {
+        val field = type.getDeclaredField(name)
+        check(java.lang.reflect.Modifier.isStatic(field.modifiers)) { "Expected static field ${type.name}.$name" }
+        check(field.trySetAccessible()) { "Cannot access ${type.name}.$name" }
+        return field.get(null)
+    }
+
     /** 调用目标类的无参构造方法 `<init>()V`，保留反射访问检查与初始化异常。 */
     fun newInstance(type: Class<*>): Any = type.getDeclaredConstructor().newInstance()
 

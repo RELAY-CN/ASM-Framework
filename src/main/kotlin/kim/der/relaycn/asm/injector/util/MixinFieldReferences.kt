@@ -3,6 +3,9 @@
  */
 package kim.der.relaycn.asm.injector.util
 
+import kim.der.relaycn.asm.data.MixinAnnotations
+import kim.der.relaycn.asm.data.MixinClass
+
 import kim.der.relaycn.asm.api.annotation.AddField
 import kim.der.relaycn.asm.api.annotation.Shadow
 import org.objectweb.asm.Type
@@ -17,15 +20,15 @@ import org.objectweb.asm.tree.InsnList
  */
 internal object MixinFieldReferences {
     /** 保留字段类型和读写指令，仅为当前 Mixin 的映射字段替换 owner 与名称。 */
-    fun remap(instructions: InsnList, mixinClass: Class<*>, targetClassName: String) {
+    fun remap(instructions: InsnList, mixinClass: MixinClass, targetClassName: String) {
         val targetNames = mutableMapOf<Pair<String, String>, String>()
-        for (field in mixinClass.declaredFields) {
-            if (!field.isAnnotationPresent(AddField::class.java) && !field.isAnnotationPresent(Shadow::class.java)) continue
+        for (field in mixinClass.fields) {
+            if (!field.isAnnotationPresent(MixinAnnotations.ADD_FIELD) && !field.isAnnotationPresent(MixinAnnotations.SHADOW)) continue
             val targetName = MixinMemberNames.fieldTargetName(field)
-            targetNames[field.name to Type.getDescriptor(field.type)] = targetName
+            targetNames[field.name to field.descriptor] = targetName
         }
 
-        val mixinName = Type.getInternalName(mixinClass)
+        val mixinName = mixinClass.internalName
         for (instruction in instructions) {
             if (instruction !is FieldInsnNode || instruction.owner != mixinName) continue
             val targetName = targetNames[instruction.name to instruction.desc] ?: continue

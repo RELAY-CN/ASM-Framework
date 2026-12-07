@@ -11,6 +11,7 @@ import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Shift
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
@@ -31,7 +32,8 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * 指令点注入器。
@@ -63,10 +65,11 @@ import java.lang.reflect.Method
  * @date 2025-11-24
  */
 class InstructionPointInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val point: InjectionPoint,
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在匹配的目标指令附近插入 ASM 方法调用。
      *
@@ -90,7 +93,7 @@ class InstructionPointInjector(
      * @throws IllegalStateException shift、`At.by`、slice 或 handler 参数不满足当前注入点约束时抛出
      */
     override fun injectCount(target: MethodNode): Int {
-        val injectAnnotation = asmMethod.getAnnotation(AsmInject::class.java) ?: return 0
+        val injectAnnotation = asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT) ?: return 0
         requireSupportedShift(injectAnnotation.at.shift, injectAnnotation.at.by)
         val localVariableFilter = parseLocalVariableFilter(injectAnnotation.at.args)
         val matcher = buildMatcher(target, injectAnnotation.at.target, localVariableFilter, injectAnnotation.at.args)
@@ -698,9 +701,9 @@ class InstructionPointInjector(
     ): InsnList {
         val il = InsnList()
         val callbackVarIndex =
-            if (AsmMethodCallGenerator.needsCallbackInfo(asmMethod)) {
-                AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod)
-                allocateLocalVariable(target, Type.getType(CallbackInfo::class.java)).also {
+            if (AsmMethodCallGenerator.needsCallbackInfo(asmMethod, hierarchy)) {
+                AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod, hierarchy)
+                allocateLocalVariable(target, Type.getObjectType("kim/der/relaycn/asm/api/annotation/CallbackInfo")).also {
                     il.add(VarInsnNode(Opcodes.ASTORE, it))
                 }
             } else {
@@ -711,12 +714,13 @@ class InstructionPointInjector(
             il = il,
             asmMethod = asmMethod,
             asmInfo = asmInfo,
+            hierarchy = hierarchy,
             targetMethod = target,
             callbackVarIndex = callbackVarIndex,
             localCaptureAnchor = localCaptureAnchor,
         )
 
-        if (Type.getReturnType(asmMethod) != Type.VOID_TYPE) {
+        if (Type.getReturnType(asmMethod.descriptor) != Type.VOID_TYPE) {
             AsmMethodCallGenerator.generatePopReturnValue(il, asmMethod)
         }
 
@@ -742,7 +746,7 @@ class InstructionPointInjector(
         val constantType =
             resolveConstantReplacementType(constantInsn, constantTarget)
                 ?: throw IllegalStateException("@AsmInject CONSTANT Shift.REPLACE matched unsupported constant instruction")
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         require(handlerReturnType != Type.VOID_TYPE) {
             "@AsmInject CONSTANT Shift.REPLACE handler ${asmMethod.name} must return replacement value for $constantType"
         }
@@ -753,9 +757,9 @@ class InstructionPointInjector(
 
         val il = InsnList()
         val callbackVarIndex =
-            if (AsmMethodCallGenerator.needsCallbackInfo(asmMethod)) {
-                AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod)
-                allocateLocalVariable(target, Type.getType(CallbackInfo::class.java)).also {
+            if (AsmMethodCallGenerator.needsCallbackInfo(asmMethod, hierarchy)) {
+                AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod, hierarchy)
+                allocateLocalVariable(target, Type.getObjectType("kim/der/relaycn/asm/api/annotation/CallbackInfo")).also {
                     il.add(VarInsnNode(Opcodes.ASTORE, it))
                 }
             } else {
@@ -766,6 +770,7 @@ class InstructionPointInjector(
             il = il,
             asmMethod = asmMethod,
             asmInfo = asmInfo,
+            hierarchy = hierarchy,
             targetMethod = target,
             callbackVarIndex = callbackVarIndex,
             localCaptureAnchor = constantInsn,
@@ -823,10 +828,7 @@ class InstructionPointInjector(
         if (handlerReturnType.isGenericObjectType()) {
             return true
         }
-        return runCatching {
-            val constantClass = loadReferenceClass(constantType)
-            constantClass.isAssignableFrom(asmMethod.returnType)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(constantType, asmMethod.returnType)
     }
 
     /**
@@ -896,26 +898,6 @@ class InstructionPointInjector(
             else -> false
         }
 
-    /**
-     * 按 ASM 引用类型加载对应的运行时 [Class]。
-     *
-     * 数组类型使用 descriptor 转 Java 类名，对象类型使用 [Type.getClassName]；
-     * 类加载器优先取当前 Mixin 类加载器。
-     *
-     * @param type 待加载的对象或数组类型
-     * @return 对应的运行时类
-     * @throws ClassNotFoundException 类型无法由当前类加载器解析时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 解析字段指令点的目标约束。

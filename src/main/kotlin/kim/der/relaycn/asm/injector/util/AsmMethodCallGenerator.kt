@@ -11,8 +11,9 @@ import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 
 /**
  * ASM 方法调用生成器。
@@ -44,14 +45,15 @@ object AsmMethodCallGenerator {
      */
     fun generateMethodCall(
         il: InsnList,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         targetMethod: MethodNode,
         callbackVarIndex: Int? = null,
         targetClassName: String? = null,
         localCaptureAnchor: AbstractInsnNode? = null,
     ) = generateMethodCall(
-        il, asmMethod, asmInfo, targetMethod, callbackVarIndex, targetClassName, localCaptureAnchor,
+        il, asmMethod, asmInfo, hierarchy, targetMethod, callbackVarIndex, targetClassName, localCaptureAnchor,
         ParameterMapper.BindingContext(),
     )
 
@@ -59,7 +61,7 @@ object AsmMethodCallGenerator {
      * 生成携带显式绑定上下文的 handler 调用，保留既有公开重载的 ABI。
      *
      * @param il 待追加调用指令的列表
-     * @param asmMethod handler 反射方法
+     * @param asmMethod handler classfile 方法元数据
      * @param asmInfo Mixin 注册信息
      * @param targetMethod 目标方法
      * @param callbackVarIndex 已保存的框架回调槽位；没有回调时为 null
@@ -72,16 +74,17 @@ object AsmMethodCallGenerator {
      */
     internal fun generateMethodCall(
         il: InsnList,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         targetMethod: MethodNode,
         callbackVarIndex: Int?,
         targetClassName: String?,
         localCaptureAnchor: AbstractInsnNode?,
         bindings: ParameterMapper.BindingContext,
     ) {
-        val instanceType = Type.getType(asmInfo.asmClass)
-        val isMethodStatic = (asmMethod.modifiers and Modifier.STATIC) != 0
+        val instanceType = asmInfo.asmClass.type
+        val isMethodStatic = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
         // 确定调用方式
         // 只有方法本身是静态的（例如 @JvmStatic 生成的方法）才能使用 INVOKESTATIC。
@@ -180,6 +183,7 @@ object AsmMethodCallGenerator {
             il = il,
             targetMethod = targetMethod,
             asmMethod = asmMethod,
+            hierarchy = hierarchy,
             skipCallbackInfo = needsCallbackInfo,
             targetClassName = targetClassInternalName,
             localCaptureContext = localCaptureContext,
@@ -192,7 +196,7 @@ object AsmMethodCallGenerator {
                 if (useStaticCall) Opcodes.INVOKESTATIC else Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -209,9 +213,9 @@ object AsmMethodCallGenerator {
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
-    fun needsCallbackInfo(asmMethod: Method): Boolean =
+    fun needsCallbackInfo(asmMethod: MixinMethod, hierarchy: ClassHierarchy): Boolean =
         asmMethod.parameterTypes.isNotEmpty() &&
-            isCallbackInfoType(asmMethod.parameterTypes[0]) &&
+            isCallbackInfoType(asmMethod.parameterTypes[0], hierarchy) &&
             asmMethod.parameterAnnotations[0].none { ParameterMapper.isBinding(it) || it is Local }
 
     /**
@@ -228,13 +232,14 @@ object AsmMethodCallGenerator {
      */
     fun generateCallbackInfoCreation(
         il: InsnList,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
+        hierarchy: ClassHierarchy,
         cancellable: Boolean = false,
         returnValueType: Type? = null,
         returnValueVarIndex: Int? = null,
     ) {
-        val callbackType = callbackInfoType(asmMethod)
-        val callbackInternalName = Type.getInternalName(callbackType)
+        val callbackType = callbackInfoType(asmMethod, hierarchy)
+        val callbackInternalName = callbackType.internalName
 
         il.add(TypeInsnNode(Opcodes.NEW, callbackInternalName))
         il.add(InsnNode(Opcodes.DUP))
@@ -279,7 +284,7 @@ object AsmMethodCallGenerator {
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
-                Type.getInternalName(CallbackInfo::class.java),
+                "kim/der/relaycn/asm/api/annotation/CallbackInfo",
                 "isCancelled",
                 "()Z",
                 false,
@@ -317,7 +322,7 @@ object AsmMethodCallGenerator {
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
-                Type.getInternalName(CallbackInfo::class.java),
+                "kim/der/relaycn/asm/api/annotation/CallbackInfo",
                 "getReturnValue",
                 "()Ljava/lang/Object;",
                 false,
@@ -372,7 +377,8 @@ object AsmMethodCallGenerator {
      * @author Dr (dr@der.kim)
      * @date 2026-05-31
      */
-    fun isCallbackInfoType(type: Class<*>): Boolean = CallbackInfo::class.java.isAssignableFrom(type)
+    fun isCallbackInfoType(type: Type, hierarchy: ClassHierarchy): Boolean =
+        hierarchy.isAssignableFrom(Type.getObjectType("kim/der/relaycn/asm/api/annotation/CallbackInfo"), type)
 
     /**
      * 读取 ASM handler 声明的回调首参类型。
@@ -383,12 +389,12 @@ object AsmMethodCallGenerator {
      * @author Dr (dr@der.kim)
      * @date 2026-05-31
      */
-    private fun callbackInfoType(asmMethod: Method): Class<out CallbackInfo> {
+    private fun callbackInfoType(asmMethod: MixinMethod, hierarchy: ClassHierarchy): Type {
         val firstParameter = asmMethod.parameterTypes.firstOrNull()
-        return if (firstParameter != null && isCallbackInfoType(firstParameter)) {
-            firstParameter.asSubclass(CallbackInfo::class.java)
+        return if (firstParameter != null && isCallbackInfoType(firstParameter, hierarchy)) {
+            firstParameter
         } else {
-            CallbackInfo::class.java
+            Type.getObjectType("kim/der/relaycn/asm/api/annotation/CallbackInfo")
         }
     }
 
@@ -405,10 +411,10 @@ object AsmMethodCallGenerator {
      * @date 2025-11-24
      */
     fun needsPopReturnValue(
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         targetMethod: MethodNode,
     ): Boolean =
-        Type.getReturnType(asmMethod) != Type.VOID_TYPE &&
+        Type.getReturnType(asmMethod.descriptor) != Type.VOID_TYPE &&
             Type.getReturnType(targetMethod.desc) == Type.VOID_TYPE
 
     /**
@@ -422,9 +428,9 @@ object AsmMethodCallGenerator {
      */
     fun generatePopReturnValue(
         il: InsnList,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
     ) {
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (returnType != Type.VOID_TYPE) {
             il.add(InsnNode(if (returnType.size == 2) Opcodes.POP2 else Opcodes.POP))
         }

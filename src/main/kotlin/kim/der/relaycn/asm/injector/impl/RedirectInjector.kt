@@ -8,6 +8,7 @@ import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
@@ -30,8 +31,8 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * Redirect 注入器。
@@ -84,14 +85,15 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class RedirectInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val redirectTarget: String,
     private val injectionPoint: InjectionPoint = InjectionPoint.INVOKE,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
     private val args: Array<String> = emptyArray(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 替换目标方法中的匹配调用点、动态调用点、构造器调用点、字段读取点、字段写入点、数组元素访问点、数组长度点、局部变量读写点、类型转换点、类型判断点、条件跳转点、switch selector、常量加载或抛异常点。
      *
@@ -700,7 +702,7 @@ class RedirectInjector(
      * @return handler 返回值可作为转换结果时返回 `true`
      */
     private fun isCastReturnCompatible(castType: Type): Boolean =
-        isReturnCompatible(castType, Type.getReturnType(asmMethod))
+        isReturnCompatible(castType, Type.getReturnType(asmMethod.descriptor))
 
     /**
      * 重定向局部变量读取值。
@@ -1255,7 +1257,7 @@ class RedirectInjector(
         }
 
         val originalReturnType = Type.getReturnType(originalInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (originalReturnType == Type.VOID_TYPE && handlerReturnType != Type.VOID_TYPE) {
             il.add(InsnNode(if (handlerReturnType.size == 2) Opcodes.POP2 else Opcodes.POP))
         } else if (originalReturnType != handlerReturnType && originalReturnType.sort >= Type.ARRAY) {
@@ -1292,7 +1294,7 @@ class RedirectInjector(
         }
 
         val originalReturnType = Type.getReturnType(originalInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (originalReturnType == Type.VOID_TYPE && handlerReturnType != Type.VOID_TYPE) {
             il.add(InsnNode(if (handlerReturnType.size == 2) Opcodes.POP2 else Opcodes.POP))
         } else if (originalReturnType != handlerReturnType && originalReturnType.sort >= Type.ARRAY) {
@@ -1330,7 +1332,7 @@ class RedirectInjector(
         }
 
         val constructedType = Type.getObjectType(originalInsn.owner)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (constructedType != handlerReturnType && constructedType.sort >= Type.ARRAY) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, constructedType.internalName))
         }
@@ -1373,7 +1375,7 @@ class RedirectInjector(
         }
 
         val constructedType = Type.getObjectType(originalInsn.owner)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (constructedType != handlerReturnType && constructedType.sort >= Type.ARRAY) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, constructedType.internalName))
         }
@@ -1392,13 +1394,13 @@ class RedirectInjector(
      * @param il 正在构造的替换指令列表
      */
     private fun addStaticHandlerCall(il: InsnList) {
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESTATIC,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1450,13 +1452,13 @@ class RedirectInjector(
         }
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1495,13 +1497,13 @@ class RedirectInjector(
         }
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1540,13 +1542,13 @@ class RedirectInjector(
         }
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1578,7 +1580,7 @@ class RedirectInjector(
         }
 
         val fieldType = Type.getType(originalInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (fieldType != handlerReturnType && fieldType.sort >= Type.ARRAY) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, fieldType.internalName))
         }
@@ -1647,7 +1649,7 @@ class RedirectInjector(
 
         if (mode == ArrayAccessMode.GET) {
             val elementType = Type.getType(fieldInsn.desc).elementType
-            val handlerReturnType = Type.getReturnType(asmMethod)
+            val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
             if (elementType != handlerReturnType && elementType.sort >= Type.ARRAY) {
                 il.add(TypeInsnNode(Opcodes.CHECKCAST, elementType.internalName))
             }
@@ -1683,7 +1685,7 @@ class RedirectInjector(
             addObjectInstanceofHandlerCall(target, il, targetParamCount)
         }
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (castType != handlerReturnType) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, castType.internalName))
         }
@@ -1806,7 +1808,7 @@ class RedirectInjector(
     ) {
         val targetParamCount = validateThrowHandlerSignature(target)
         val il = InsnList()
-        val throwableType = Type.getType(Throwable::class.java)
+        val throwableType = Type.getObjectType("java/lang/Throwable")
         val throwableIndex = nextLocalIndex(target)
 
         storeStackValue(il, throwableType, throwableIndex)
@@ -1819,7 +1821,7 @@ class RedirectInjector(
             addVirtualHandlerCall(il)
         }
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != throwableType) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, throwableType.internalName))
         }
@@ -1860,13 +1862,13 @@ class RedirectInjector(
         }
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1910,13 +1912,13 @@ class RedirectInjector(
         loadFromVariable(il, fieldType, valueIndex)
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1975,13 +1977,13 @@ class RedirectInjector(
         }
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2008,13 +2010,13 @@ class RedirectInjector(
         il.add(VarInsnNode(Opcodes.ALOAD, valueIndex))
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2041,13 +2043,13 @@ class RedirectInjector(
         il.add(VarInsnNode(Opcodes.ILOAD, branchIndex))
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2074,13 +2076,13 @@ class RedirectInjector(
         il.add(VarInsnNode(Opcodes.ILOAD, selectorIndex))
         loadTargetMethodParameters(il, target, targetParamCount)
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2094,13 +2096,13 @@ class RedirectInjector(
      * @param il 正在构造的替换指令列表
      */
     private fun addVirtualHandlerCall(il: InsnList) {
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -2153,7 +2155,7 @@ class RedirectInjector(
         targetParamCount: Int,
     ): InsnList {
         val il = InsnList()
-        val arrayType = Type.getType(Any::class.java)
+        val arrayType = Type.getObjectType("java/lang/Object")
         val arrayIndex = nextLocalIndex(target)
 
         storeStackValue(il, arrayType, arrayIndex)
@@ -2191,7 +2193,7 @@ class RedirectInjector(
         }
 
         val expectedParams = buildExpectedHandlerParams(originalInsn)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
             throw IllegalStateException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
@@ -2210,7 +2212,7 @@ class RedirectInjector(
         val requestedTargetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
 
         val originalReturnType = Type.getReturnType(originalInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(originalReturnType, handlerReturnType)) {
             throw IllegalStateException(
                 "Redirect handler ${asmMethod.name} return type mismatch: original $originalReturnType, handler $handlerReturnType",
@@ -2241,7 +2243,7 @@ class RedirectInjector(
         }
 
         val expectedParams = Type.getArgumentTypes(originalInsn.desc)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
             throw IllegalStateException(
                 "Redirect constructor handler ${asmMethod.name} parameter count mismatch: " +
@@ -2261,7 +2263,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
 
         val constructedType = Type.getObjectType(originalInsn.owner)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isConstructorReturnCompatible(constructedType, handlerReturnType)) {
             throw IllegalStateException(
                 "Redirect constructor handler ${asmMethod.name} return type mismatch: " +
@@ -2293,7 +2295,7 @@ class RedirectInjector(
         }
 
         val expectedParams = Type.getArgumentTypes(originalInsn.desc)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
             throw IllegalStateException(
                 "Redirect invokedynamic handler ${asmMethod.name} parameter count mismatch: " +
@@ -2314,7 +2316,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
 
         val originalReturnType = Type.getReturnType(originalInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(originalReturnType, handlerReturnType)) {
             throw IllegalStateException(
                 "Redirect invokedynamic handler ${asmMethod.name} return type mismatch: " +
@@ -2383,7 +2385,7 @@ class RedirectInjector(
         }
 
         val expectedParams = buildExpectedFieldHandlerParams(originalInsn)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
             throw IllegalStateException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
@@ -2401,7 +2403,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
 
         val fieldType = Type.getType(originalInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(fieldType, handlerReturnType)) {
             throw IllegalStateException(
                 "Redirect handler ${asmMethod.name} return type mismatch: original $fieldType, handler $handlerReturnType",
@@ -2432,7 +2434,7 @@ class RedirectInjector(
         }
 
         val expectedParams = buildExpectedFieldAssignHandlerParams(originalInsn)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
             throw IllegalStateException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
@@ -2449,7 +2451,7 @@ class RedirectInjector(
         }
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.VOID_TYPE) {
             throw IllegalStateException(
                 "Redirect field assign handler ${asmMethod.name} must return void, actual $handlerReturnType",
@@ -2479,8 +2481,8 @@ class RedirectInjector(
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
-        val expectedParams = arrayOf(Type.getType(Any::class.java))
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
+        val expectedParams = arrayOf(Type.getObjectType("java/lang/Object"))
         if (actualParams.isEmpty()) {
             throw IllegalStateException(
                 "Redirect CAST handler ${asmMethod.name} parameter count mismatch: " +
@@ -2495,7 +2497,7 @@ class RedirectInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(castType, handlerReturnType)) {
             throw IllegalStateException(
                 "Redirect CAST handler ${asmMethod.name} return type mismatch: original $castType, handler $handlerReturnType",
@@ -2520,8 +2522,8 @@ class RedirectInjector(
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
-        val expectedParams = arrayOf(Type.getType(Any::class.java))
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
+        val expectedParams = arrayOf(Type.getObjectType("java/lang/Object"))
         if (actualParams.isEmpty()) {
             throw IllegalStateException(
                 "Redirect INSTANCEOF handler ${asmMethod.name} parameter count mismatch: " +
@@ -2536,7 +2538,7 @@ class RedirectInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.BOOLEAN_TYPE) {
             throw IllegalStateException(
                 "Redirect INSTANCEOF handler ${asmMethod.name} must return boolean, actual $handlerReturnType",
@@ -2561,7 +2563,7 @@ class RedirectInjector(
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val expectedParams = arrayOf(Type.BOOLEAN_TYPE)
         if (actualParams.isEmpty()) {
             throw IllegalStateException(
@@ -2577,7 +2579,7 @@ class RedirectInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.BOOLEAN_TYPE) {
             throw IllegalStateException(
                 "Redirect JUMP handler ${asmMethod.name} must return boolean, actual $handlerReturnType",
@@ -2602,7 +2604,7 @@ class RedirectInjector(
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val expectedParams = arrayOf(Type.INT_TYPE)
         if (actualParams.isEmpty()) {
             throw IllegalStateException(
@@ -2618,7 +2620,7 @@ class RedirectInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.INT_TYPE) {
             throw IllegalStateException(
                 "Redirect SWITCH handler ${asmMethod.name} must return int, actual $handlerReturnType",
@@ -2643,8 +2645,8 @@ class RedirectInjector(
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
-        val throwableType = Type.getType(Throwable::class.java)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
+        val throwableType = Type.getObjectType("java/lang/Throwable")
         if (actualParams.isEmpty()) {
             throw IllegalStateException(
                 "Redirect THROW handler ${asmMethod.name} parameter count mismatch: " +
@@ -2659,7 +2661,7 @@ class RedirectInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(throwableType, handlerReturnType)) {
             throw IllegalStateException(
                 "Redirect THROW handler ${asmMethod.name} return type mismatch: " +
@@ -2691,7 +2693,7 @@ class RedirectInjector(
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
             throw IllegalStateException(
                 "Redirect $pointName handler ${asmMethod.name} parameter count mismatch: " +
@@ -2706,7 +2708,7 @@ class RedirectInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(valueType, handlerReturnType)) {
             throw IllegalStateException(
                 "Redirect $pointName handler ${asmMethod.name} return type mismatch: " +
@@ -2733,8 +2735,8 @@ class RedirectInjector(
             )
         }
 
-        val expectedParams = arrayOf(Type.getType(Any::class.java))
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val expectedParams = arrayOf(Type.getObjectType("java/lang/Object"))
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
             throw IllegalStateException(
                 "Redirect ARRAY_LENGTH handler ${asmMethod.name} parameter count mismatch: " +
@@ -2749,7 +2751,7 @@ class RedirectInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.INT_TYPE) {
             throw IllegalStateException(
                 "Redirect ARRAY_LENGTH handler ${asmMethod.name} must return int, actual $handlerReturnType",
@@ -2782,7 +2784,7 @@ class RedirectInjector(
         }
 
         val expectedParams = buildExpectedArrayAccessHandlerParams(fieldInsn, mode)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
             throw IllegalStateException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
@@ -2799,7 +2801,7 @@ class RedirectInjector(
         }
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (mode == ArrayAccessMode.GET) {
             val elementType = Type.getType(fieldInsn.desc).elementType
             if (!isReturnCompatible(elementType, handlerReturnType)) {
@@ -3120,7 +3122,7 @@ class RedirectInjector(
      * @throws IllegalArgumentException handler 没有声明原值参数时抛出
      */
     private fun requireLocalHandlerValueType(pointName: String): Type {
-        val handlerParams = Type.getArgumentTypes(asmMethod)
+        val handlerParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (handlerParams.isEmpty()) {
             throw IllegalArgumentException(
                 "Redirect $pointName handler ${asmMethod.name} must take at least one argument for the original local value",
@@ -3139,11 +3141,11 @@ class RedirectInjector(
      * @return handler 首参可接收且返回值可替代原值时返回 `true`
      */
     private fun isLocalHandlerCompatible(valueType: Type): Boolean {
-        val handlerParams = Type.getArgumentTypes(asmMethod)
+        val handlerParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (handlerParams.isEmpty() || !isHandlerParameterCompatible(valueType, handlerParams[0])) {
             return false
         }
-        return isReturnCompatible(valueType, Type.getReturnType(asmMethod))
+        return isReturnCompatible(valueType, Type.getReturnType(asmMethod.descriptor))
     }
 
     /**
@@ -3261,7 +3263,7 @@ class RedirectInjector(
                 return Type.getObjectType(previous.desc)
             }
             if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getType(String::class.java)
+                return Type.getObjectType("java/lang/String")
             }
             inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
             return null
@@ -3493,10 +3495,7 @@ class RedirectInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -3524,10 +3523,7 @@ class RedirectInjector(
         ) {
             return true
         }
-        return runCatching {
-            val originalClass = loadReferenceClass(original)
-            originalClass.isAssignableFrom(loadReferenceClass(handler))
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(original, handler)
     }
 
     /**
@@ -3542,7 +3538,7 @@ class RedirectInjector(
         il: InsnList,
         valueType: Type,
     ) {
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (valueType != handlerReturnType && valueType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, valueType.internalName))
         }
@@ -3599,26 +3595,6 @@ class RedirectInjector(
             else -> false
         }
 
-    /**
-     * 按 ASM 引用类型加载对应的运行时 [Class]。
-     *
-     * 数组类型使用 descriptor 转 Java 类名，对象类型使用 [Type.getClassName]；
-     * 类加载器优先取当前 Mixin 类加载器。
-     *
-     * @param type 待加载的对象或数组类型
-     * @return 对应的运行时类
-     * @throws ClassNotFoundException 类型无法由当前类加载器解析时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 判断构造器重定向 handler 返回值是否能替代构造结果。
@@ -3648,7 +3624,7 @@ class RedirectInjector(
             return
         }
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         il.add(
             FieldInsnNode(
                 Opcodes.GETSTATIC,
@@ -3664,7 +3640,7 @@ class RedirectInjector(
      *
      * @return handler 带有 `static` 修饰符时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = Modifier.isStatic(asmMethod.modifiers)
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC != 0)
 
     /**
      * 按类型从局部变量槽位加载值。

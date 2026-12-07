@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.AsmMixin
 import kim.der.relaycn.asm.data.AsmInfo
@@ -47,7 +49,7 @@ class AsmRegistryLifecycleTest {
 
     @Test
     fun matchingDynamicNamesHaveBoundedCache() {
-        AsmRegistry.registerWithPathMatcher(ExactMixin::class.java) { true }
+        TestMixins.registerWithPathMatcher(ExactMixin::class.java) { true }
 
         repeat(10_000) { index ->
             val name = "generated/Matched$index"
@@ -61,7 +63,7 @@ class AsmRegistryLifecycleTest {
 
     @Test
     fun registeringSameClassTwiceKeepsOneEntry() {
-        repeat(2) { AsmRegistry.register(ExactMixin::class.java) }
+        repeat(2) { TestMixins.register(ExactMixin::class.java) }
 
         assertEquals(1, AsmRegistry.getForTarget("lifecycle/Target").size)
         assertEquals(1, transformAndLoad("lifecycle/Target").getMethod("value").invoke(null))
@@ -70,7 +72,7 @@ class AsmRegistryLifecycleTest {
 
     @Test
     fun repeatedTargetsRunHandlerOnce() {
-        AsmRegistry.register(RepeatedTargetMixin::class.java)
+        TestMixins.register(RepeatedTargetMixin::class.java)
 
         assertEquals(1, AsmRegistry.getForTarget("lifecycle/Target").size)
         assertEquals(1, transformAndLoad("lifecycle/Target").getMethod("value").invoke(null))
@@ -86,7 +88,7 @@ class AsmRegistryLifecycleTest {
         val mixin = MultiTargetMixin::class.java
         val bytes = requireNotNull(mixin.classLoader.getResourceAsStream(mixin.name.replace('.', '/') + ".class"))
             .use { it.readBytes() }
-        AsmRegistry.registerWithPathMatcher(ExactMixin::class.java) {
+        TestMixins.registerWithPathMatcher(ExactMixin::class.java) {
             if (firstCall.getAndSet(false)) {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
@@ -97,15 +99,15 @@ class AsmRegistryLifecycleTest {
             val query = executor.submit<List<AsmInfo>> { AsmRegistry.getForTarget("lifecycle/First") }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val registration = executor.submit {
-                AsmRegistry.registerScanned(mixin, bytes)
+                AsmRegistry.register(bytes, TestMixins.source(mixin))
             }
             registration.get(5, TimeUnit.SECONDS)
             assertFalse(query.isDone)
-            val expected = listOf(ExactMixin::class.java, mixin)
-            assertEquals(expected, AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass })
+            val expected = listOf(ExactMixin::class.java.name, mixin.name)
+            assertEquals(expected, AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass.name })
             release.countDown()
-            assertEquals(listOf(ExactMixin::class.java), query.get(5, TimeUnit.SECONDS).map { it.asmClass })
-            assertEquals(expected, AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass })
+            assertEquals(listOf(ExactMixin::class.java).map { it.name }, query.get(5, TimeUnit.SECONDS).map { it.asmClass.name })
+            assertEquals(expected, AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass.name })
         } finally {
             release.countDown()
             executor.shutdown()
@@ -116,33 +118,33 @@ class AsmRegistryLifecycleTest {
     @Test
     fun matcherCanAddPathRegistrationWithoutChangingCurrentQuerySnapshot() {
         val firstCall = AtomicBoolean(true)
-        AsmRegistry.registerWithPathMatcher(ExactMixin::class.java) {
+        TestMixins.registerWithPathMatcher(ExactMixin::class.java) {
             if (firstCall.getAndSet(false)) {
-                AsmRegistry.registerWithPathMatcher(RepeatedTargetMixin::class.java) { true }
+                TestMixins.registerWithPathMatcher(RepeatedTargetMixin::class.java) { true }
             }
             true
         }
 
-        assertEquals(listOf(ExactMixin::class.java), AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass })
+        assertEquals(listOf(ExactMixin::class.java).map { it.name }, AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass.name })
         assertFalse(targetCache().containsKey("lifecycle/First"))
         assertEquals(
-            listOf(ExactMixin::class.java, RepeatedTargetMixin::class.java),
-            AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass },
+            listOf(ExactMixin::class.java, RepeatedTargetMixin::class.java).map { it.name },
+            AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass.name },
         )
     }
 
     @Test
     fun matcherCanClearAndReplaceRegistrationsWithoutRestoringOldCache() {
-        AsmRegistry.registerWithPathMatcher(ExactMixin::class.java) {
+        TestMixins.registerWithPathMatcher(ExactMixin::class.java) {
             AsmRegistry.clear()
-            AsmRegistry.register(MultiTargetMixin::class.java)
+            TestMixins.register(MultiTargetMixin::class.java)
             true
         }
 
         // 清理后注册数量相同，也不能把旧生命周期的查询结果写回新缓存。
-        assertEquals(listOf(ExactMixin::class.java), AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass })
+        assertEquals(listOf(ExactMixin::class.java).map { it.name }, AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass.name })
         assertFalse(targetCache().containsKey("lifecycle/First"))
-        assertEquals(listOf(MultiTargetMixin::class.java), AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass })
+        assertEquals(listOf(MultiTargetMixin::class.java).map { it.name }, AsmRegistry.getForTarget("lifecycle/First").map { it.asmClass.name })
     }
 
     @Test
@@ -150,7 +152,7 @@ class AsmRegistryLifecycleTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
-        AsmRegistry.registerWithPathMatcher(ExactMixin::class.java) {
+        TestMixins.registerWithPathMatcher(ExactMixin::class.java) {
             entered.countDown()
             check(release.await(5, TimeUnit.SECONDS))
             true
@@ -161,7 +163,7 @@ class AsmRegistryLifecycleTest {
             executor.submit { AsmRegistry.clear() }.get(5, TimeUnit.SECONDS)
             assertFalse(query.isDone)
             release.countDown()
-            assertEquals(listOf(ExactMixin::class.java), query.get(5, TimeUnit.SECONDS).map { it.asmClass })
+            assertEquals(listOf(ExactMixin::class.java).map { it.name }, query.get(5, TimeUnit.SECONDS).map { it.asmClass.name })
             assertTrue(targetCache().isEmpty())
             assertTrue(AsmRegistry.getForTarget("lifecycle/Target").isEmpty())
         } finally {
@@ -175,8 +177,8 @@ class AsmRegistryLifecycleTest {
     fun matcherExceptionPropagatesWithoutCachingPartialResults() {
         val failure = IllegalStateException("matcher failed")
         var fail = true
-        AsmRegistry.registerWithPathMatcher(ExactMixin::class.java) { true }
-        AsmRegistry.registerWithPathMatcher(RepeatedTargetMixin::class.java) {
+        TestMixins.registerWithPathMatcher(ExactMixin::class.java) { true }
+        TestMixins.registerWithPathMatcher(RepeatedTargetMixin::class.java) {
             if (fail) throw failure
             true
         }
@@ -189,7 +191,7 @@ class AsmRegistryLifecycleTest {
 
     @Test
     fun multiTargetQueryCarriesCurrentOwner() {
-        AsmRegistry.register(MultiTargetMixin::class.java)
+        TestMixins.register(MultiTargetMixin::class.java)
 
         assertEquals("lifecycle/First", AsmRegistry.getForTarget("lifecycle/First").single().targetClassName)
         assertEquals("lifecycle/Second", AsmRegistry.getForTarget("lifecycle/Second").single().targetClassName)
@@ -197,7 +199,7 @@ class AsmRegistryLifecycleTest {
 
     @Test
     fun ordinaryMixinExecutesOnEachTarget() {
-        AsmRegistry.register(MultiTargetMixin::class.java)
+        TestMixins.register(MultiTargetMixin::class.java)
 
         val first = transformAndLoad("lifecycle/First")
         val second = transformAndLoad("lifecycle/Second")
@@ -208,23 +210,17 @@ class AsmRegistryLifecycleTest {
 
     @Test
     fun ordinaryMixinExecutesOnPathMatchedTarget() {
-        AsmRegistry.registerWithPathMatcher(MultiTargetMixin::class.java) { it == "lifecycle/Matched" }
+        TestMixins.registerWithPathMatcher(MultiTargetMixin::class.java) { it == "lifecycle/Matched" }
 
         assertEquals(1, transformAndLoad("lifecycle/Matched").getMethod("value").invoke(null))
         assertEquals(1, handlerCalls)
     }
 
     @Test
-    fun publicFiveParameterConstructorRemainsAvailable() {
-        val constructor = AsmInfo::class.java.getConstructor(
-            Class::class.java,
-            List::class.java,
-            Find::class.java,
-            Int::class.javaPrimitiveType,
-            Long::class.javaPrimitiveType,
-        )
-        val info = constructor.newInstance(ExactMixin::class.java, listOf("lifecycle/Target"), null, 1000, 0L)
-        assertEquals(ExactMixin::class.java, info.asmClass)
+    fun classfileRegistrationInfoCanBeCopiedWithoutLosingMetadata() {
+        val metadata = TestMixins.metadata(ExactMixin::class.java)
+        val info = AsmInfo(metadata, listOf("lifecycle/Target"))
+        assertSame(metadata, info.copy(priority = 2000).asmClass)
         assertEquals(2000, info.copy(priority = 2000).priority)
     }
 
@@ -239,7 +235,7 @@ class AsmRegistryLifecycleTest {
             visitEnd()
         }
         writer.visitEnd()
-        val bytes = AsmProcessor().transform(name, writer.toByteArray(), javaClass.classLoader)
+        val bytes = AsmProcessor().transform(name, writer.toByteArray(), TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             fun loadTarget(): Class<*> = defineClass(name.replace('/', '.'), bytes, 0, bytes.size)
         }.loadTarget()

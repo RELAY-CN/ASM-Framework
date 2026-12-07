@@ -7,6 +7,7 @@ package kim.der.relaycn.asm.injector.impl
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.impl.TailInjector.Companion.RETURN_OPS
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
@@ -15,7 +16,8 @@ import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * TAIL 注入器。
@@ -30,9 +32,10 @@ import java.lang.reflect.Method
  * @date 2025-11-24
  */
 class TailInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
-) : AbstractAsmInjector(method, asmInfo) {
+    hierarchy: ClassHierarchy,
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在目标方法尾部注入 ASM 调用。
      *
@@ -46,8 +49,8 @@ class TailInjector(
     override fun inject(target: MethodNode): Boolean = injectCount(target) > 0
 
     override fun injectCount(target: MethodNode): Int {
-        val injectAnnotation = asmMethod.getAnnotation(AsmInject::class.java)
-        val needsCallbackInfo = AsmMethodCallGenerator.needsCallbackInfo(asmMethod)
+        val injectAnnotation = asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT)
+        val needsCallbackInfo = AsmMethodCallGenerator.needsCallbackInfo(asmMethod, hierarchy)
         val returnType = Type.getReturnType(target.desc)
         val instructions = target.instructions
         var injectionCount = 0
@@ -109,6 +112,7 @@ class TailInjector(
             AsmMethodCallGenerator.generateCallbackInfoCreation(
                 il = il,
                 asmMethod = asmMethod,
+                hierarchy = hierarchy,
                 cancellable = cancellable,
                 returnValueType = returnType.takeIf { it != Type.VOID_TYPE },
                 returnValueVarIndex = returnVarIndex,
@@ -119,14 +123,14 @@ class TailInjector(
         AsmMethodCallGenerator.generateMethodCall(
             il,
             asmMethod,
-            asmInfo,
+            asmInfo, hierarchy,
             target,
             callbackVarIndex,
             localCaptureAnchor = localCaptureAnchor,
         )
 
         // TAIL handler 的返回值不参与目标方法返回，必须始终丢弃以保持返回值栈顶不变。
-        if (Type.getReturnType(asmMethod) != Type.VOID_TYPE) {
+        if (Type.getReturnType(asmMethod.descriptor) != Type.VOID_TYPE) {
             AsmMethodCallGenerator.generatePopReturnValue(il, asmMethod)
         }
 
@@ -189,7 +193,7 @@ class TailInjector(
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
-                Type.getInternalName(CallbackInfo::class.java),
+                "kim/der/relaycn/asm/api/annotation/CallbackInfo",
                 "getReturnValue",
                 "()Ljava/lang/Object;",
                 false,
@@ -220,7 +224,7 @@ class TailInjector(
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,
-                Type.getInternalName(CallbackInfo::class.java),
+                "kim/der/relaycn/asm/api/annotation/CallbackInfo",
                 "isCancelled",
                 "()Z",
                 false,

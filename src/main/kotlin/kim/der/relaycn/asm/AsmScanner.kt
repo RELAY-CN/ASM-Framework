@@ -4,17 +4,20 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.data.MixinAnnotations
+import kim.der.relaycn.asm.data.MixinClass
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
+
 import kim.der.relaycn.asm.api.annotation.AsmMixin
 import java.io.File
 import java.net.JarURLConnection
-import java.net.URLClassLoader
 import java.util.jar.JarFile
 
 /**
  * ASM 扫描器。
  *
  * 负责从包、目录、JAR 或指定 [ClassLoader] 中查找带 [AsmMixin] 的类并注册到 [AsmRegistry]。
- * 扫描过程中使用 `Class.forName(name, false, loader)` 加载类，避免仅扫描阶段触发类初始化副作用。
+ * 直接解析 classfile；入口加载器只提供资源，不加载或初始化扫描到的类。
  *
  * 无返回值的扫描方法保留兼容性；需要诊断时应优先使用 `*WithResult` 入口读取成功、跳过与失败统计。
  *
@@ -76,7 +79,7 @@ object AsmScanner {
     /**
      * 扫描目录中的 ASM 类。
      *
-     * 该入口使用当前线程上下文类加载器加载目录中发现的类，并忽略诊断结果。
+     * 该入口直接读取目录字节，以当前线程上下文类加载器提供补充资源，并忽略诊断结果。
      *
      * @param directory 包根目录对应的文件系统目录
      * @param packageName 该目录对应的包名
@@ -115,7 +118,7 @@ object AsmScanner {
      *
      * @param directory 当前扫描目录
      * @param packageName 当前目录对应的包名
-     * @param classLoader 用于加载类的类加载器
+     * @param classLoader 补充依赖资源的入口加载器
      * @return 当前目录及其子目录的扫描诊断结果
      *
      * @author Dr (dr@der.kim)
@@ -128,6 +131,16 @@ object AsmScanner {
     ): AsmScanResult {
         if (!directory.exists()) return AsmScanResult()
 
+        var root = directory.canonicalFile
+        repeat(packageName.split('.').count { it.isNotEmpty() }) {
+            root = requireNotNull(root.parentFile) { "Package $packageName has no classpath root for $directory" }
+        }
+        return AsmRegistry.withScanSource(root, classLoader) { source ->
+            scanDirectory(directory, packageName, source)
+        }
+    }
+
+    private fun scanDirectory(directory: File, packageName: String, source: ClassFileSource): AsmScanResult {
         val files = directory.listFiles() ?: return AsmScanResult()
         val accumulator = AsmScanResultAccumulator()
 
@@ -136,11 +149,11 @@ object AsmScanner {
             if (file.name == "module-info.class" || file.name == "META-INF") continue
             accumulator.add(
                 if (file.isDirectory) {
-                    scanDirectory(file, appendPackage(packageName, file.name), classLoader)
+                    scanDirectory(file, appendPackage(packageName, file.name), source)
                 } else if (file.name.endsWith(".class")) {
                     val simpleName = file.name.substring(0, file.name.length - 6)
                     val className = appendPackage(packageName, simpleName)
-                    registerAsmClass(className, classLoader)
+                    registerAsmClass(className, source, file::readBytes)
                 } else {
                     AsmScanResult()
                 },
@@ -172,8 +185,8 @@ object AsmScanner {
     /**
      * 扫描 JAR 文件中的 ASM 类并返回诊断结果。
      *
-     * 该入口为目标 JAR 复用由注册表管理的 [URLClassLoader]，并捕获 Mixin classfile。
-     * 已注册类的加载器在 [AsmRegistry.clear] 时关闭，以支持扫描结束后的依赖解析。
+     * 该入口直接读取运行时版本视图中的 classfile；扫描结束立即关闭 JAR。
+     * 后续依赖读取按需打开资源，不创建加载器；已注册来源保留入口 loader 的引用，直到 clear。
      *
      * @param jarFile 待扫描的 JAR 文件
      * @param packageName 限定扫描的包名；为空字符串时扫描整个 JAR
@@ -191,12 +204,12 @@ object AsmScanner {
     /**
      * 扫描 JAR 文件中的 ASM 类。
      *
-     * JAR 不存在时返回空结果。打开 JAR、遍历条目或创建类加载器失败时，会返回包含单个失败条目的结果，
+     * JAR 不存在时返回空结果。打开 JAR、遍历条目或建立资源来源失败时，会返回包含单个失败条目的结果，
      * 不会向外抛出异常。
      *
      * @param jarFile 待扫描的 JAR 文件
      * @param packageName 限定扫描的包名
-     * @param parentClassLoader JAR 类加载器的父加载器
+     * @param parentClassLoader 扫描路径缺少资源时使用的入口加载器
      * @return 扫描诊断结果
      *
      * @author Dr (dr@der.kim)
@@ -215,7 +228,7 @@ object AsmScanner {
             val accumulator = AsmScanResultAccumulator()
 
             JarFile(jarFile, true, JarFile.OPEN_READ, JarFile.runtimeVersion()).use { jar ->
-                AsmRegistry.withJarClassLoader(jarFile, parentClassLoader) { classLoader ->
+                AsmRegistry.withScanSource(jarFile, parentClassLoader) { source ->
                     // 版本视图使用逻辑类名，避免重复扫描或将版本目录当作包名。
                     jar.versionedStream().use { entries ->
                         entries.forEach { entry ->
@@ -225,12 +238,8 @@ object AsmScanner {
                             ) {
                                 val className = name.substring(0, name.length - 6).replace('/', '.')
                                 accumulator.add(
-                                    registerAsmClass(className, classLoader) {
-                                        // 让加载器选择多版本 JAR 条目，保持反射类与 classfile 快照一致。
-                                        val inputStream = checkNotNull(classLoader.getResourceAsStream(name)) {
-                                            "Cannot find class file for $className"
-                                        }
-                                        inputStream.use { it.readBytes() }
+                                    registerAsmClass(className, source) {
+                                        jar.getInputStream(entry).use { it.readBytes() }
                                     },
                                 )
                             }
@@ -250,7 +259,7 @@ object AsmScanner {
      *
      * 该入口忽略诊断结果；需要读取扫描统计时使用 [scanClassLoaderWithResult]。
      *
-     * @param classLoader 用于查找资源与加载类的类加载器
+     * @param classLoader 仅用于查找和读取资源的入口加载器
      * @param packageName 包名，例如 `com.example.asms`
      *
      * @author Dr (dr@der.kim)
@@ -270,7 +279,7 @@ object AsmScanner {
      * 当前实现支持 `file` 与 `jar` 资源协议；其他协议会被跳过并计为空结果。
      * 资源枚举或 URI 转换失败时，会返回包含包级失败条目的结果。
      *
-     * @param classLoader 用于查找资源与加载类的类加载器
+     * @param classLoader 仅用于查找和读取资源的入口加载器
      * @param packageName 包名，例如 `com.example.asms`
      * @return 扫描诊断结果
      *
@@ -308,12 +317,13 @@ object AsmScanner {
     }
 
     /**
-     * 加载并注册带有 @AsmMixin 注解的类。
+     * 解析并注册带有 @AsmMixin 注解的 classfile。
      *
-     * 使用延迟初始化加载，避免扫描阶段执行类初始化逻辑。
+     * 未标记的 classfile 计为跳过；解析或资源读取失败只影响当前候选。
      *
-     * @param className 待加载的 Java binary name
-     * @param classLoader 用于加载类的类加载器
+     * @param className 候选的 Java binary name
+     * @param source 显式依赖资源来源
+     * @param asmClassBytes 当前候选的字节码读取函数
      * @return 单个类的扫描诊断结果
      *
      * @author Dr (dr@der.kim)
@@ -321,18 +331,16 @@ object AsmScanner {
      */
     private fun registerAsmClass(
         className: String,
-        classLoader: ClassLoader,
-        asmClassBytes: (() -> ByteArray)? = null,
+        source: ClassFileSource,
+        asmClassBytes: () -> ByteArray,
     ): AsmScanResult =
         try {
-            val clazz = Class.forName(className, false, classLoader)
-            if (clazz.isAnnotationPresent(AsmMixin::class.java)) {
-                // 父加载器可能已经定义同名类，此时不能绑定当前 JAR 中的另一份字节码。
-                if (asmClassBytes != null && clazz.classLoader === classLoader) {
-                    AsmRegistry.registerScanned(clazz, asmClassBytes())
-                } else {
-                    AsmRegistry.register(clazz)
-                }
+            val bytes = asmClassBytes()
+            val actualName = org.objectweb.asm.ClassReader(bytes).className.replace('/', '.')
+            require(actualName == className) { "Classfile name mismatch: expected $className, got $actualName" }
+            val mixin = MixinClass.readAnnotated(bytes, source)
+            if (mixin != null) {
+                AsmRegistry.registerParsed(mixin)
                 AsmScanResult(registeredClasses = listOf(className))
             } else {
                 AsmScanResult(skippedClasses = listOf(className))

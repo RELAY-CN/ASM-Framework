@@ -7,6 +7,7 @@ package kim.der.relaycn.asm.injector.impl
 import kim.der.relaycn.asm.api.annotation.Copy
 import kim.der.relaycn.asm.api.annotation.Shadow
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.MixinFieldReferences
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
@@ -16,7 +17,8 @@ import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
 import org.objectweb.asm.tree.analysis.Analyzer
 import org.objectweb.asm.tree.analysis.SourceInterpreter
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * Copy 注入器
@@ -25,10 +27,11 @@ import java.lang.reflect.Method
  * @author Dr (dr@der.kim)
  */
 class CopyInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val copyMethodNames: Map<String, String> = emptyMap(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     private var createdMethod: MethodNode? = null
 
     override fun inject(target: MethodNode): Boolean {
@@ -88,17 +91,7 @@ class CopyInjector(
     /**
      * 获取 ASM 类的字节码
      */
-    private fun getAsmClassBytes(): ByteArray {
-        asmInfo.asmClassBytes?.let { return it }
-        val className = asmInfo.asmClass.name.replace('.', '/')
-        val resource = className + ".class"
-        val inputStream =
-            asmInfo.asmClass.classLoader?.getResourceAsStream(resource)
-                ?: ClassLoader.getSystemClassLoader().getResourceAsStream(resource)
-                ?: throw IllegalStateException("Cannot find class file for ${asmInfo.asmClass.name}")
-
-        return inputStream.use { it.readBytes() }
-    }
+    private fun getAsmClassBytes(): ByteArray = asmInfo.asmClass.bytes()
 
     /**
      * 从类字节码中提取方法节点
@@ -110,7 +103,7 @@ class CopyInjector(
 
         // 查找匹配的方法
         for (method in classNode.methods) {
-            if (method.name == asmMethod.name && method.desc == Type.getMethodDescriptor(asmMethod)) {
+            if (method.name == asmMethod.name && method.desc == asmMethod.descriptor) {
                 return method
             }
         }
@@ -441,7 +434,7 @@ class CopyInjector(
                         when (insn.opcode) {
                             Opcodes.ALOAD -> {
                                 if (isKotlinObject()) {
-                                    val instanceType = Type.getType(asmInfo.asmClass)
+                                    val instanceType = asmInfo.asmClass.type
                                     instructions[insn] =
                                         FieldInsnNode(
                                             Opcodes.GETSTATIC,
@@ -640,7 +633,7 @@ class CopyInjector(
         target: MethodNode,
         targetClassName: String,
     ) {
-        val asmClassName = Type.getType(asmInfo.asmClass).internalName
+        val asmClassName = asmInfo.asmClass.type.internalName
 
         MixinFieldReferences.remap(target.instructions, asmInfo.asmClass, targetClassName)
 
@@ -650,11 +643,11 @@ class CopyInjector(
         // 构建 Copy 方法映射：ASM 方法名 -> 目标方法名（通过 @Copy 复制的方法）
         val copyMethodMap = mutableMapOf<String, String>()
 
-        for (method in asmInfo.asmClass.declaredMethods) {
-            val shadowAnnotation = method.getAnnotation(Shadow::class.java)
+        for (method in asmInfo.asmClass.methods) {
+            val shadowAnnotation = method.getAnnotation(MixinAnnotations.SHADOW)
             if (shadowAnnotation != null) {
                 val methodName = method.name
-                val methodDesc = Type.getMethodDescriptor(method)
+                val methodDesc = method.descriptor
                 val targetMethodName = MixinMemberNames.shadowTargetName(shadowAnnotation.method, methodName)
 
                 shadowMethodMap["$methodName$methodDesc"] = targetMethodName
@@ -662,10 +655,10 @@ class CopyInjector(
             }
 
             // 检查是否是 @Copy 方法
-            val copyAnnotation = method.getAnnotation(Copy::class.java)
+            val copyAnnotation = method.getAnnotation(MixinAnnotations.COPY)
             if (copyAnnotation != null) {
                 val methodName = method.name
-                val methodDesc = Type.getMethodDescriptor(method)
+                val methodDesc = method.descriptor
 
                 // 确定目标方法名
                 val targetMethodName =
@@ -729,7 +722,7 @@ class CopyInjector(
             return
         }
 
-        val asmClassName = Type.getType(asmInfo.asmClass).internalName
+        val asmClassName = asmInfo.asmClass.type.internalName
         val instructions = target.instructions
         val insns = instructions.toArray()
         val frames =

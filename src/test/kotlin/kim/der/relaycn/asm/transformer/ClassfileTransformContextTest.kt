@@ -1,5 +1,7 @@
 package kim.der.relaycn.asm.transformer
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.api.annotation.Argument
 import kim.der.relaycn.asm.api.annotation.AsmInject
@@ -28,8 +30,8 @@ class ClassfileTransformContextTest {
     @Test
     fun usesEntryResourcesForUnloadedBranchTypesAcrossValidationAndWriting() {
         val loader = ResourceOnlyLoader()
-        AsmRegistry.register(Handler::class.java)
-        val output = AsmProcessor().transform(TARGET, targetBytes(), loader)
+        TestMixins.register(Handler::class.java)
+        val output = AsmProcessor().transform(TARGET, targetBytes(), kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(loader))
         val node = ClassNode().also { ClassReader(output).accept(it, 0) }
         val calls = node.methods.single { it.name == "run" }.instructions.filterIsInstance<MethodInsnNode>()
         assertEquals(1, calls.count { it.name == "observe" && it.owner.endsWith("ClassfileTransformContextTest\$Handler") })

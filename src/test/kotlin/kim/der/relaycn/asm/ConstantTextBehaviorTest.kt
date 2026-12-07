@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.AsmMixin
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
@@ -36,8 +38,8 @@ class ConstantTextBehaviorTest {
         }
 
         assertEquals(value, invoke(bytes))
-        AsmRegistry.register(mixin)
-        val transformed = AsmProcessor().transform(TARGET, bytes, javaClass.classLoader)
+        TestMixins.register(mixin)
+        val transformed = AsmProcessor().transform(TARGET, bytes, TestMixins.source(javaClass))
 
         assertEquals("changed:$value", invoke(transformed))
     }
@@ -51,8 +53,8 @@ class ConstantTextBehaviorTest {
         }
 
         assertEquals(value, invoke(bytes))
-        AsmRegistry.register(mixin)
-        val transformed = AsmProcessor().transform(TARGET, bytes, javaClass.classLoader)
+        TestMixins.register(mixin)
+        val transformed = AsmProcessor().transform(TARGET, bytes, TestMixins.source(javaClass))
 
         assertEquals(!value, invoke(transformed))
     }
@@ -78,8 +80,8 @@ class ConstantTextBehaviorTest {
         }
 
         assertEquals("targettruetargetfalsetarget", invoke(bytes))
-        AsmRegistry.register(StringBoundaryMixin::class.java)
-        val transformed = AsmProcessor().transform(TARGET, bytes, javaClass.classLoader)
+        TestMixins.register(StringBoundaryMixin::class.java)
+        val transformed = AsmProcessor().transform(TARGET, bytes, TestMixins.source(javaClass))
 
         assertEquals("targettruechangedfalsetarget", invoke(transformed))
     }

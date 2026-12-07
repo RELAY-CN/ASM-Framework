@@ -8,6 +8,7 @@ import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
 import kim.der.relaycn.asm.injector.util.LocalSlots
@@ -15,7 +16,8 @@ import kim.der.relaycn.asm.injector.util.ParameterMapper
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * 通过最低优先级的 catch 观察逸出异常，保留原异常对象和既有 catch/finally 顺序。
@@ -30,7 +32,8 @@ import java.lang.reflect.Method
  * @author Codex
  * @date 2026-12-03
  */
-internal class ExceptionExitInjector(method: Method, asmInfo: AsmInfo) : AbstractAsmInjector(method, asmInfo) {
+internal class ExceptionExitInjector(method: MixinMethod, asmInfo: AsmInfo, hierarchy: ClassHierarchy) :
+    AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 保存入口参数并在原方法体外围追加 Throwable 处理器。
      *
@@ -43,7 +46,7 @@ internal class ExceptionExitInjector(method: Method, asmInfo: AsmInfo) : Abstrac
      * @date 2026-12-03
      */
     override fun inject(target: MethodNode): Boolean {
-        val annotation = asmMethod.getAnnotation(AsmInject::class.java) ?: return false
+        val annotation = asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT) ?: return false
         check(!annotation.inline && !annotation.cancellable) {
             "EXCEPTION_EXIT does not support inline or cancellable handlers"
         }
@@ -85,14 +88,14 @@ internal class ExceptionExitInjector(method: Method, asmInfo: AsmInfo) : Abstrac
             add(handler)
             add(VarInsnNode(Opcodes.ASTORE, throwableSlot))
         }
-        val callbackSlot = if (AsmMethodCallGenerator.needsCallbackInfo(asmMethod)) {
-            AsmMethodCallGenerator.generateCallbackInfoCreation(suffix, asmMethod)
+        val callbackSlot = if (AsmMethodCallGenerator.needsCallbackInfo(asmMethod, hierarchy)) {
+            AsmMethodCallGenerator.generateCallbackInfoCreation(suffix, asmMethod, hierarchy)
             nextSlot++.also { suffix.add(VarInsnNode(Opcodes.ASTORE, it)) }
         } else {
             null
         }
         AsmMethodCallGenerator.generateMethodCall(
-            suffix, asmMethod, asmInfo, target, callbackSlot, asmInfo.targetClassName, null,
+            suffix, asmMethod, asmInfo, hierarchy, target, callbackSlot, asmInfo.targetClassName, null,
             ParameterMapper.BindingContext(argumentSlots, receiverSlot, throwableSlot),
         )
         AsmMethodCallGenerator.generatePopReturnValue(suffix, asmMethod)

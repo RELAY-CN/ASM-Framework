@@ -3,6 +3,8 @@
  */
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.support.TestBytecode
 import kim.der.relaycn.asm.support.TestReflection
@@ -27,8 +29,8 @@ class ReturnSlotReuseTest {
     @ValueSource(classes = [ReturnMixin::class, TailMixin::class])
     fun reusesWideReturnAndCallbackSlotsAcrossBranchesAndCaughtHandlerFailure(mixin: Class<*>) {
         val original = targetBytes()
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(TARGET, original, javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(TARGET, original, TestMixins.source(javaClass))
         val type = TestBytecode.verifyAndLoad(bytes)
         val method = TestReflection.method(type, "run(I)J")
         repeat(64) { assertEquals(it.toLong() + 1, method.invoke(null, it)) }

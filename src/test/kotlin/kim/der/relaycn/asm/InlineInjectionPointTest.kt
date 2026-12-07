@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.transformer.AsmProcessor
 import kim.der.relaycn.asm.transformer.AsmTransformException
@@ -68,8 +70,8 @@ class InlineInjectionPointTest {
         } else {
             generatedTarget()
         }
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(name, original, javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(name, original, TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             fun define(): Class<*> = defineClass(name.replace('/', '.'), bytes, 0, bytes.size)
         }.define()

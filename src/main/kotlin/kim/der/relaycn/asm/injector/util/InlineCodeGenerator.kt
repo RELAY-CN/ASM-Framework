@@ -13,7 +13,8 @@ import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
 import org.objectweb.asm.tree.analysis.Analyzer
 import org.objectweb.asm.tree.analysis.SourceInterpreter
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * 内联代码生成器
@@ -84,7 +85,7 @@ object InlineCodeGenerator {
      */
     fun inlineMethodCode(
         target: MethodNode,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         asmInfo: AsmInfo,
         targetClassName: String,
         copyMethodNames: Map<String, String> = emptyMap(),
@@ -186,23 +187,16 @@ object InlineCodeGenerator {
      */
     private fun extractAsmMethodNode(
         asmInfo: AsmInfo,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
     ): MethodNode? {
-        val classBytes = asmInfo.asmClassBytes ?: run {
-            val resource = asmInfo.asmClass.name.replace('.', '/') + ".class"
-            val inputStream =
-                asmInfo.asmClass.classLoader?.getResourceAsStream(resource)
-                    ?: ClassLoader.getSystemClassLoader().getResourceAsStream(resource)
-                    ?: return null
-            inputStream.use { it.readBytes() }
-        }
+        val classBytes = asmInfo.asmClass.bytes()
         val reader = ClassReader(classBytes)
         val classNode = ClassNode()
         reader.accept(classNode, ClassReader.EXPAND_FRAMES)
 
         // 查找匹配的方法
         for (method in classNode.methods) {
-            if (method.name == asmMethod.name && method.desc == Type.getMethodDescriptor(asmMethod)) {
+            if (method.name == asmMethod.name && method.desc == asmMethod.descriptor) {
                 return method
             }
         }
@@ -225,7 +219,7 @@ object InlineCodeGenerator {
         val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
         val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
         val isKotlinObject = HandlerInstances.singletonField(asmInfo.asmClass) != null
-        val asmClassName = Type.getType(asmInfo.asmClass).internalName
+        val asmClassName = asmInfo.asmClass.type.internalName
 
         // 计算参数占用的局部变量数
         val sourceParamSlots = calculateParamSlots(source)
@@ -310,7 +304,7 @@ object InlineCodeGenerator {
             return
         }
 
-        val asmClassName = Type.getType(asmInfo.asmClass).internalName
+        val asmClassName = asmInfo.asmClass.type.internalName
         val insns = il.toArray()
         val syntheticReturnInsns = appendSyntheticReturnForAnalysis(il, Type.getReturnType(target.desc))
         val frames =
@@ -506,7 +500,7 @@ object InlineCodeGenerator {
         targetClassName: String,
         copyMethodNames: Map<String, String>,
     ) {
-        val asmClassName = Type.getType(asmInfo.asmClass).internalName
+        val asmClassName = asmInfo.asmClass.type.internalName
 
         MixinFieldReferences.remap(il, asmInfo.asmClass, targetClassName)
 
@@ -516,11 +510,11 @@ object InlineCodeGenerator {
         // 构建 Copy 方法映射：ASM 方法名 -> 目标方法名（通过 @Copy 复制的方法）
         val copyMethodMap = mutableMapOf<String, String>()
 
-        for (method in asmInfo.asmClass.declaredMethods) {
-            val shadowAnnotation = method.getAnnotation(Shadow::class.java)
+        for (method in asmInfo.asmClass.methods) {
+            val shadowAnnotation = method.getAnnotation(MixinAnnotations.SHADOW)
             if (shadowAnnotation != null) {
                 val methodName = method.name
-                val methodDesc = Type.getMethodDescriptor(method)
+                val methodDesc = method.descriptor
                 val targetMethodName = MixinMemberNames.shadowTargetName(shadowAnnotation.method, methodName)
 
                 shadowMethodMap["$methodName$methodDesc"] = targetMethodName
@@ -528,10 +522,10 @@ object InlineCodeGenerator {
             }
 
             // 检查是否是 @Copy 方法
-            val copyAnnotation = method.getAnnotation(Copy::class.java)
+            val copyAnnotation = method.getAnnotation(MixinAnnotations.COPY)
             if (copyAnnotation != null) {
                 val methodName = method.name
-                val methodDesc = Type.getMethodDescriptor(method)
+                val methodDesc = method.descriptor
 
                 // 确定目标方法名
                 val targetMethodName =

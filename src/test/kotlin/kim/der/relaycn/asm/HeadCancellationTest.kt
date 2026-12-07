@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.support.TestReflection
 import kim.der.relaycn.asm.support.TestBytecode
@@ -89,8 +91,8 @@ class HeadCancellationTest {
 
     private fun transformBytes(): ByteArray {
         val bytes = javaClass.getResourceAsStream("/$TARGET.class")!!.use { it.readBytes() }
-        AsmRegistry.register(Handler::class.java)
-        return AsmProcessor().transform(TARGET, bytes, javaClass.classLoader)
+        TestMixins.register(Handler::class.java)
+        return AsmProcessor().transform(TARGET, bytes, TestMixins.source(javaClass))
     }
 
     companion object { private const val TARGET = "kim/der/relaycn/asm/HeadCancellationTest\$Target" }

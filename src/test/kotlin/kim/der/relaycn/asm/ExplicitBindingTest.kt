@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.fixture.BindingFixtures
 import kim.der.relaycn.asm.transformer.AsmProcessor
@@ -56,7 +58,7 @@ class ExplicitBindingTest {
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun mixesExplicitTargetBindingsWithBeforeAndAfterCallArguments(isStatic: Boolean) {
-        AsmRegistry.register(AfterCallMixin::class.java)
+        TestMixins.register(AfterCallMixin::class.java)
         val target = transform(BeforeCallMixin::class.java, isStatic)
         assertEquals("payload", invoke(target, isStatic))
         assertEquals(listOf("before|2.5|payload|11|11", "after|2.5|payload|11|11"), Calls.values)
@@ -66,9 +68,9 @@ class ExplicitBindingTest {
     fun supportsJavaHandlersAllPrimitiveTypesNullArraysAndEmptyArguments() {
         val original = BindingFixtures.Target::class.java
         val name = original.name.replace('.', '/')
-        AsmRegistry.register(BindingFixtures.Mixin::class.java)
+        TestMixins.register(BindingFixtures.Mixin::class.java)
         val bytes = original.getResourceAsStream("/" + name + ".class")!!.use {
-            AsmProcessor().transform(name, it.readBytes(), javaClass.classLoader)
+            AsmProcessor().transform(name, it.readBytes(), TestMixins.source(javaClass))
         }
         val target = object : ClassLoader(javaClass.classLoader) {
             fun define(): Class<*> = defineClass(original.name, bytes, 0, bytes.size)
@@ -171,7 +173,7 @@ class ExplicitBindingTest {
 
     @Test
     fun validatesBindingsAtTheActualBeforeAndAfterStorePositions() {
-        AsmRegistry.register(BeforeStoreMixin::class.java)
+        TestMixins.register(BeforeStoreMixin::class.java)
         val target = transform(AfterStoreMixin::class.java, true, "compatible")
         assertEquals("payload", invoke(target, true))
         assertEquals(listOf("11", "99"), Calls.values)
@@ -224,7 +226,7 @@ class ExplicitBindingTest {
         } else {
             InterfaceArgumentMixin::class.java
         }
-        AsmRegistry.register(selected)
+        TestMixins.register(selected)
         val target = transform(InterfaceArgumentsMixin::class.java, true, overwrite)
         val method = target.getMethod("interfaces", Runnable::class.java, Array<Runnable>::class.java)
         method.invoke(null, Runnable { }, emptyArray<Runnable>())
@@ -279,8 +281,8 @@ class ExplicitBindingTest {
     }
 
     private fun transform(mixin: Class<*>, isStatic: Boolean, overwrite: String? = null): Class<*> {
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(TARGET, targetBytes(isStatic, overwrite), javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(TARGET, targetBytes(isStatic, overwrite), TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             fun define(): Class<*> = defineClass(TARGET, bytes, 0, bytes.size)
         }.define()

@@ -5,12 +5,43 @@
 ## 目录
 
 - [核心 API](#核心-api)
+- [Classfile API 迁移](#classfile-api-迁移)
 - [注解 API](#注解-api)
 - [工具类](#工具类)
 - [高级用法](#高级用法)
 - [类型映射参考](#类型映射参考)
 - [注意事项](#注意事项)
 - [示例项目](#示例项目)
+
+## Classfile API 迁移
+
+注册、扫描及转换使用 classfile 元数据；旧 `Class<?>` 注册、反射 `Method`/`Field` 输入及 `DescriptionUtil` 已移除，消费者需要重新编译。
+在宿主或 Agent 入口把 ClassLoader 适配成 `ClassFileSource`，后续统一传递该来源：
+
+```kotlin
+val source = ClassFileSource.fromLoader(loader)
+val mixinBytes = requireNotNull(source.read("example/MyMixin"))
+AsmRegistry.register(mixinBytes, source)
+val transformed = AsmProcessor().transform("example/Target", targetBytes, source)
+```
+
+同一来源实例与 internal name 共同决定注册身份；重复注册请复用 `source`。离线工具可以使用
+`ClassFileSource { internalName -> classfiles[internalName] }`，无需加载 Mixin 或签名类型。
+来源必须提供注解默认值、继承校验和写帧所需的 classfile；缺少必要资源时转换失败，不回退到框架加载器。
+
+自定义注入器使用 `MixinClass.read(bytes, source)`、`MixinMethod`、`MixinField` 和 `MixinAnnotations` 键读取元数据。
+字节数组与公开注解值均与内部快照隔离；公开集合不能改写注册状态。直接调用工厂时，显式传入本次转换的同一个 `ClassHierarchy`：
+
+```kotlin
+val hierarchy = ClassHierarchy(source, node)
+TargetClassContext(className, node, asmInfo, hierarchy).applyAsm()
+// 自定义 AsmTransformer 内复用解析器和 reader 写回：
+return writeClass(node, hierarchy, reader)
+```
+
+Kotlin `object` 的实例 handler 通过公开、静态、同类型 `INSTANCE` 字段元数据识别，转换时不读取字段或执行初始化器。
+`@JvmStatic` handler 直接生成静态调用，字段注解继续使用 `@field:`。非内联 handler 及依赖仍需由最终程序的运行 classpath 提供。
+运行期 `Operation` 和 `DefaultReturnValueProvider` 保留执行所需反射；转换期不会调用它们解析类型。
 
 ## 核心 API
 
@@ -20,21 +51,23 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 
 #### 方法
 
-##### `register(asmClass: Class<*>)`
+##### `register(bytes: ByteArray, source: ClassFileSource)`
 
 注册一个 ASM 类。
 
 **参数：**
 
-- `asmClass`: 带 `@AsmMixin` 注解的类；未标注或未声明目标类时会被跳过
+- `bytes`: 完整 Mixin classfile；未标注 `@AsmMixin` 或未声明目标类时会被跳过
+- `source`: 显式依赖字节码来源，用于读取注解默认值；不会调用业务类加载或初始化
 
-重复注册同一个 `Class` 不会重复应用 handler；`targets` 中重复的目标名也只注册一次。
+同一 `source` 实例中的相同 internal name 不会重复注册；不同来源的同名 Mixin 保持隔离。
+复用来源对象才能保持注册身份稳定。`targets` 中重复的目标名只注册一次。
 
-##### `registerWithPathMatcher(asmClass: Class<*>, pathMatcher: Find<String, Boolean>)`
+##### `registerWithPathMatcher(bytes: ByteArray, source: ClassFileSource, pathMatcher: Find<String, Boolean>)`
 
 注册一个按目标类路径动态匹配的 ASM 类。`pathMatcher` 接收目标类 internal name，返回 `true` 表示该 ASM 应用于该目标类。
 
-该入口适合批量处理某个包、前缀或运行时才能确定的目标类。路径匹配注册不会强制校验 `asmClass`
+该入口适合批量处理某个包、前缀或运行时才能确定的目标类。路径匹配注册不会强制校验 classfile
 是否带 `@AsmMixin`，调用方需要保证类中的 handler 声明符合框架约定；未标注 `@AsmMixin` 时使用默认 priority `1000`。
 
 ##### `getForTarget(targetClass: String): List<AsmInfo>`
@@ -52,14 +85,16 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 ##### `clear()`
 
 清空所有注册的 ASM、路径匹配器与目标缓存。该入口主要用于测试隔离、重新扫描或 agent 生命周期重置。
-同时关闭扫描器创建并持有的 JAR 类加载器，释放文件句柄；调用方提供的父加载器不会被关闭。
-应在旧 Mixin 和转换结果结束使用后调用；清理后重新扫描会创建新的加载器，适用于重新加载更新后的 JAR。
+同时释放扫描来源引用；扫描器不创建类加载器，每次资源读取及时关闭 JAR 和流。
+调用方提供的加载器不会被关闭。清理后重新扫描会建立新来源，适用于读取更新后的 JAR。
 
 **示例：**
 
 ```kotlin
-AsmRegistry.register(MyMixin::class.java)
-AsmRegistry.registerWithPathMatcher(MyMixin::class.java) { className ->
+val source = ClassFileSource.fromLoader(Thread.currentThread().contextClassLoader)
+val mixinBytes = requireNotNull(source.read("com/example/MyMixin"))
+AsmRegistry.register(mixinBytes, source)
+AsmRegistry.registerWithPathMatcher(mixinBytes, source) { className ->
     className.startsWith("com/example/")
 }
 val asms = AsmRegistry.getForTarget("com/example/TargetClass")
@@ -74,7 +109,7 @@ AsmRegistry.clear()
 
 **属性：**
 
-- `asmClass: Class<*>` - ASM 类，通常带有 `@AsmMixin`，也可由路径匹配入口显式注册
+- `asmClass: MixinClass` - classfile 元数据快照，通常带有 `@AsmMixin`，也可由路径匹配入口显式注册
 - `targets: List<String>` - 精确匹配的目标类 internal name 列表
 - `pathMatcher: Find<String, Boolean>?` - 可选路径匹配器；返回 `true` 表示该 ASM 应用于给定目标类
 - `priority: Int = 1000` - Mixin 应用优先级；同一匹配来源内数值越高越先应用
@@ -112,9 +147,10 @@ ASM 扫描器，用于自动扫描和注册 ASM 类。
 - `scanClassLoader(classLoader: ClassLoader, packageName: String)` - 扫描类加载器中的包资源，并忽略诊断结果
 - `scanClassLoaderWithResult(classLoader: ClassLoader, packageName: String): AsmScanResult` - 扫描类加载器中的包资源并返回诊断结果
 
-JAR 扫描按规范文件路径与父加载器身份复用加载器，重复扫描不会重复注册同一个 Mixin。
-加载器随注册表存活，以支持方法签名、初始化和 handler 方法体中的延迟依赖加载；使用结束后调用 `AsmRegistry.clear()` 释放。
-未注册任何自有 Mixin 的扫描会立即关闭新建的加载器。JAR 存续期间应保持文件内容不变，更新或删除前先结束使用并清理注册表。
+目录/JAR 扫描按规范路径与入口加载器身份复用 `ClassFileSource`，重复扫描不会重复注册同一个 Mixin。
+来源优先读取扫描路径本身，再读取入口资源；不会请求加载 Mixin 或签名依赖。扫描字节优先于父加载器的同名类。
+没有注册的来源立即释放。已注册来源可能继续读取依赖，使用期间应保持文件内容稳定，更新前先清理注册表。
+非内联 handler 的运行时定义与依赖由宿主加载器负责，扫描器只提供转换期元数据。
 
 多版本 JAR 按当前运行时可见的逻辑类名扫描，同一个类只扫描一次，也包括仅存在于适用版本中的类。
 扫描与字节码读取使用同一运行时版本，未来版本条目不会加载；普通 JAR 不启用版本覆盖。
@@ -135,13 +171,13 @@ if (result.failures.isNotEmpty()) {
 }
 ```
 
-非空包名的目录扫描应传入该包实际所在的目录，而非 classpath 根目录；示例中的 `build/classes/kotlin/main` 还须对当前线程上下文类加载器可见。扫描器不会仅凭目录参数把输出根加入类路径。
+非空包名的目录扫描应传入该包实际所在的目录，而非 classpath 根目录；扫描器从包目录回溯来源根目录，无需加载其中的类。
 
 `AsmScanResult` 是不可变扫描快照，包含：
 
 - `registeredClasses: List<String>` - 本轮扫描成功处理注册的 Mixin 类名，使用 Java binary name；重复注册是幂等的，因此列表长度不等于注册表新增数量
-- `skippedClasses: List<String>` - 成功加载但未标注 `@AsmMixin` 的类名
-- `failures: List<AsmScanFailure>` - 扫描或类加载失败的条目
+- `skippedClasses: List<String>` - classfile 可解析但未标注 `@AsmMixin` 的类名
+- `failures: List<AsmScanFailure>` - 扫描、classfile 解析或依赖资源读取失败的条目
 
 `AsmScanFailure` 描述单个失败项，包含：
 
@@ -158,7 +194,7 @@ ASM 处理器，负责应用所有注册的 ASM 到目标类。
 
 **方法：**
 
-- `transform(className: String, classfileBuffer: ByteArray, loader: ClassLoader?): ByteArray` - 转换类字节码；没有匹配 ASM 或匹配 ASM 未产生实际改写时返回原始字节码
+- `transform(className: String, classfileBuffer: ByteArray, source: ClassFileSource): ByteArray` - 转换类字节码；没有匹配 ASM 或匹配 ASM 未产生实际改写时返回原始字节码
 - `applyAsms(className: String, classNode: ClassNode, source: ClassFileSource): Boolean` - 使用显式 classfile 来源修改传入节点，至少一个 ASM 生效时返回 `true`
 - `shouldTransform(className: String): Boolean` - 仅查询 `AsmRegistry`，判断目标类是否存在匹配 ASM，不读取或解析 classfile 字节码
 
@@ -171,7 +207,7 @@ ASM 处理器，负责应用所有注册的 ASM 到目标类。
 ```kotlin
 val processor = AsmProcessor()
 if (processor.shouldTransform("com/example/TargetClass")) {
-    val transformed = processor.transform("com/example/TargetClass", originalBytes, loader)
+    val transformed = processor.transform("com/example/TargetClass", originalBytes, source)
 }
 ```
 
@@ -193,15 +229,15 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 
 **公开方法：**
 
-- `transform(className: String, classfileBuffer: ByteArray, loader: ClassLoader?): ByteArray` - 转换类字节码；实现方应在无需改写时返回原始字节码
+- `transform(className: String, classfileBuffer: ByteArray, source: ClassFileSource): ByteArray` - 转换类字节码；实现方应在无需改写时返回原始字节码
 - `shouldTransform(className: String): Boolean` - 快速判断目标类是否需要转换；默认始终返回 `true`
 
 **受保护工具方法：**
 
 - `readClass(className: String, basicClass: ByteArray): ClassNode` - 使用 `ClassReader.EXPAND_FRAMES` 读取 classfile 字节码
 - `readClassWithReader(className: String, basicClass: ByteArray)` - 读取 `ClassNode` 并返回同一次解析使用的 `ClassReader`
-- `writeClass(classNode: ClassNode, loader: ClassLoader? = null): ByteArray` - 将 `ClassNode` 写回字节码
-- `writeClass(classNode: ClassNode, loader: ClassLoader? = null, classReader: ClassReader? = null): ByteArray` - 写回字节码，并可复用同一次读取得到的 `ClassReader` 辅助 frame 计算
+- `writeClass(classNode: ClassNode, source: ClassFileSource): ByteArray` - 将 `ClassNode` 写回字节码
+- `writeClass(classNode: ClassNode, source: ClassFileSource, classReader: ClassReader? = null): ByteArray` - 写回字节码，并可复用同一次读取得到的 `ClassReader` 辅助 frame 计算
 - `writeClass(classNode: ClassNode, hierarchy: ClassHierarchy, classReader: ClassReader?): ByteArray` - 与前面的参数验证共用同一个 classfile 类型解析上下文
 
 写回时会使用 `ClassWriter.COMPUTE_FRAMES` 与 `SafeClassWriter` 解析公共父类。读写上下文由单次转换持有，避免复用同一个转换器实例时出现跨线程缓存污染。
@@ -215,7 +251,9 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 旧 `Class<?>` 读取入口已移除，读取失败不再返回空列表。`ClassFileAnnotations(source).read(annotationNode)`
 从注解 classfile 的 `AnnotationDefault` 补齐默认值，class literal 保留为 ASM `Type`，枚举保留为描述符和名称。
 
-以上是已迁移边界；注册器和多数 injector 仍有反射依赖。迁移状态与待验收项见 [classfile 迁移记录](CLASSFILE_MIGRATION.md)。
+扫描、注册和 injector 均使用 classfile 元数据；公开工厂额外接收同一 `ClassHierarchy`，不隐式选择 handler loader。
+`MixinClass.read(bytes, source)` 提供只读方法/字段列表和独立字节快照；`getAnnotation(MixinAnnotations.ASM_MIXIN)` 使用静态注解键。
+旧 Class/Method/Field 输入及 `DescriptionUtil` 已移除；升级见 [classfile API 迁移](#classfile-api-迁移)。
 
 ### AsmCore
 
@@ -511,7 +549,7 @@ object FailureTrace {
 
 回调结束后继续抛出同一个异常对象，handler 返回值被丢弃。`@Thrown` 参数必须能接收任意 `Throwable`，
 不能声明为特定异常子类；可在 handler 内用 `is` 过滤。回调自身抛出的异常正常传播，不被自身再次捕获。
-多个异常出口按 Mixin 应用顺序嵌套；后应用的出口也会观察到前一个回调抛出的异常，不保证同一 Mixin 内反射方法的顺序。
+多个异常出口按 Mixin 应用顺序嵌套；后应用的出口也会观察到前一个回调抛出的异常。同一 Mixin 内按 classfile 方法声明顺序处理，编译器可能改变该顺序，不应依赖源码排列。
 
 此注入点读取方法入口保存的形参和 `this`，不读取异常位置已经被覆盖或复用的参数槽。
 保存只复制槽位值，引用指向的对象仍然共享。每个 handler 在每个目标方法上计作 1 次匹配，
@@ -1025,8 +1063,8 @@ handler 参数接收引用或数组栈值时，可声明为原值类型的父类
 在 `@Overwrite`、`@Copy` 和 `@AsmInject(inline = true)` 复制的方法体中，Shadow 直接字段指令和方法调用
 会按相同名称规则改写为目标成员，方法重载按完整 JVM 描述符精确匹配。
 普通非内联 handler 仍在 Mixin 上执行，`@Shadow` 不会自动切换 receiver。
-Shadow 字段/方法会先匹配目标类自身成员；若不存在，会沿可加载父类查找可继承成员。
-字段还会查找可加载接口中的 `public static` 字段；方法还会查找可加载接口中的默认方法。
+Shadow 字段/方法会先匹配目标类自身成员；若不存在，会沿可从来源读取 classfile 的父类查找可继承成员。
+字段还会查找可从来源读取 classfile 的接口中的 `public static` 字段；方法还会查找可从来源读取 classfile 的接口中的默认方法。
 `@Mutable` 只会移除目标类自身字段的 `final` 标志，不会改写继承字段的修饰符。
 
 目标成员名解析规则：
@@ -1058,7 +1096,7 @@ Shadow 字段/方法会先匹配目标类自身成员；若不存在，会沿可
 getter/setter 类型不匹配、访问器静态性与字段静态性不一致，或生成方法与目标类已有方法冲突时，
 转换会失败。
 
-目标类自身没有该字段时，访问器会沿可加载父类查找可继承字段，再查找可加载接口中的 `public static` 字段，
+目标类自身没有该字段时，访问器会沿可从来源读取 classfile 的父类查找可继承字段，再查找可从来源读取 classfile 的接口中的 `public static` 字段，
 并使用字段实际 owner 生成访问指令；静态继承字段和接口字段都要求访问器方法也是静态方法。
 接口字段按 JVM 规则作为静态字段读取，当前只支持 getter；setter 会在转换阶段失败。
 setter 写入 `final` 字段时必须标记 `@Mutable`，框架会移除目标类自身字段的 `final` 标志后再写入；
@@ -1077,13 +1115,13 @@ setter 写入 `final` 字段时必须标记 `@Mutable`，框架会移除目标�
 
 普通调用器会生成一个同签名桥接方法。`value` 为空时会从 `callXxx` 或 `invokeXxx` 方法名推断目标方法名；
 若后缀前两个字符均为大写，会保留原后缀，例如 `callURL` 或 `invokeURL` 会推断为 `URL`；
-目标方法会先在目标类自身查找，找不到时沿可加载父类查找非 `private` 继承方法，再查找可加载接口中的默认方法；
+目标方法会先在目标类自身查找，找不到时沿可从来源读取 classfile 的父类查找非 `private` 继承方法，再查找可从来源读取 classfile 的接口中的默认方法；
 目标方法不存在、参数/返回值不匹配、静态性不匹配，或生成方法与目标类已有方法冲突时，转换会失败。
 目标为接口私有方法时，桥接调用会使用 JVM 要求的 `INVOKESPECIAL`；接口默认方法使用
 `INVOKEINTERFACE`。接口 `private` 或 `static` 方法不会作为继承默认方法匹配。
 
 构造器调用器使用 `@Invoker("<init>")` 声明。ASM 方法必须是静态方法，参数用于匹配目标构造器，
-返回类型必须是目标类、`Any` / `java.lang.Object`，或目标类声明父类型继承链中可加载的父类/接口；
+返回类型必须是目标类、`Any` / `java.lang.Object`，或目标类声明父类型继承链中可从来源读取 classfile 的父类/接口；
 转换后会生成创建目标类实例的静态工厂方法。
 
 **参数：**
@@ -1322,7 +1360,7 @@ INVOKE 中先取调用参数前缀，再取目标方法参数前缀。出现 `@T
 普通注入读取注入位置的当前参数值，EXCEPTION_EXIT 的形参和 receiver 读取方法入口快照；字段绑定始终读取执行 handler 时的当前值。
 同类型重新赋值会读到新值；普通注入位置的参数槽已失效或被复用成不兼容类型时，转换会失败，
 不会写出导致 `VerifyError` 的参数读取。`@This` 和实例字段绑定还要求读取值保持入口 receiver 的身份。
-绑定校验使用 handler 的类加载器解析引用类型，因此参与类型校验的类应对它可见；校验不会初始化这些类。
+绑定校验与 frame 计算共用本次转换的 `ClassHierarchy`；引用类型的 classfile 由入口传入的 `ClassFileSource` 提供，不加载或初始化这些类。缺少必要资源会使转换失败。
 基础类型精确匹配，引用和数组允许安全的向上转型；不自动将 `@Argument` 的基础类型装箱成 `Any`。
 框架 `CallbackInfo` 仍放首位；首参显式标记 `@Argument` 时，它表示业务形参，即使类型也是 `CallbackInfo`。
 省略 `@AsmInject.method` 时，同名候选必须同时满足签名和实际读取槽位的绑定要求；
@@ -1519,7 +1557,7 @@ fun afterReturn(
 **示例：**
 
 ```kotlin
-val transformed = processor.transform(className, classBytes, loader)
+val transformed = processor.transform(className, classBytes, source)
 AsmBytecodeDump.writeClassFile(className, transformed, Path.of("build/asm-dump"))
 println(AsmBytecodeDump.toText(transformed))
 ```
@@ -1958,7 +1996,7 @@ Slice(
 ### 路径匹配器
 
 ```kotlin
-AsmRegistry.registerWithPathMatcher(MyMixin::class.java) { className ->
+AsmRegistry.registerWithPathMatcher(requireNotNull(source.read("com/example/MyMixin")), source) { className ->
     className.startsWith("com/example/")
 }
 ```
@@ -1966,8 +2004,8 @@ AsmRegistry.registerWithPathMatcher(MyMixin::class.java) { className ->
 ### 多个 ASM 组合
 
 ```kotlin
-AsmRegistry.register(ModifyArgMixin::class.java)
-AsmRegistry.register(ModifyReturnValueMixin::class.java)
+AsmRegistry.register(requireNotNull(source.read("com/example/ModifyArgMixin")), source)
+AsmRegistry.register(requireNotNull(source.read("com/example/ModifyReturnValueMixin")), source)
 ```
 
 多个 ASM 的实际应用顺序由 `AsmRegistry.getForTarget(className)` 决定：路径匹配命中的 ASM 在前，

@@ -7,14 +7,15 @@ package kim.der.relaycn.asm.injector.impl
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyReturnValue 注入器。
@@ -38,11 +39,12 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class ModifyReturnValueInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在目标方法返回前修改返回值。
      *
@@ -107,7 +109,7 @@ class ModifyReturnValueInjector(
                 il.add(InsnNode(if (returnType.size == 2) Opcodes.POP2 else Opcodes.POP))
 
                 // 检查 ASM 方法的参数
-                val asmParamTypes = Type.getArgumentTypes(asmMethod)
+                val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
                 validateHandlerSignature(target, returnType, asmParamTypes)
 
                 // ASM 方法的参数应该是：
@@ -119,9 +121,9 @@ class ModifyReturnValueInjector(
                     asmParamTypes.isNotEmpty() && isHandlerParameterCompatible(returnType, asmParamTypes[0])
 
                 // 获取 ASM 实例并生成调用
-                val instanceType = Type.getType(asmInfo.asmClass)
+                val instanceType = asmInfo.asmClass.type
                 val isKotlinObject = isKotlinObject()
-                val isMethodStatic = (asmMethod.modifiers and Modifier.STATIC) != 0
+                val isMethodStatic = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
                 // 只有方法本身是静态的（例如 @JvmStatic 生成的方法）才能使用 INVOKESTATIC。
                 val useStaticCall = isMethodStatic
@@ -183,7 +185,7 @@ class ModifyReturnValueInjector(
 
                 // 调用 ASM 方法修改返回值
                 // ASM 方法应该接收原始返回值并返回修改后的值
-                val asmReturnType = Type.getReturnType(asmMethod)
+                val asmReturnType = Type.getReturnType(asmMethod.descriptor)
                 if (!isHandlerReturnCompatible(returnType, asmReturnType)) {
                     throw IllegalArgumentException(
                         "ASM method return type ($asmReturnType) must match target method return type ($returnType)",
@@ -195,7 +197,7 @@ class ModifyReturnValueInjector(
                         if (useStaticCall) Opcodes.INVOKESTATIC else Opcodes.INVOKEVIRTUAL,
                         instanceType.internalName,
                         asmMethod.name,
-                        Type.getMethodDescriptor(asmMethod),
+                        asmMethod.descriptor,
                         false,
                     ),
                 )
@@ -283,7 +285,7 @@ class ModifyReturnValueInjector(
         returnType: Type,
         asmParamTypes: Array<Type>,
     ) {
-        val asmReturnType = Type.getReturnType(asmMethod)
+        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isHandlerReturnCompatible(returnType, asmReturnType)) {
             throw IllegalArgumentException(
                 "ASM method ${asmMethod.name} return type ($asmReturnType) must match target method ${target.name}${target.desc} return type ($returnType)",
@@ -330,10 +332,7 @@ class ModifyReturnValueInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     private fun isHandlerReturnCompatible(
@@ -354,10 +353,7 @@ class ModifyReturnValueInjector(
         ) {
             return true
         }
-        return runCatching {
-            val targetClass = loadReferenceClass(targetReturnType)
-            targetClass.isAssignableFrom(asmMethod.returnType)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(targetReturnType, asmMethod.returnType)
     }
 
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
@@ -372,16 +368,6 @@ class ModifyReturnValueInjector(
         }
     }
 
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 保存返回值到局部变量

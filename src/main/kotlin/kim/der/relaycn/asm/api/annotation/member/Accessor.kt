@@ -22,7 +22,7 @@ package kim.der.relaycn.asm.api.annotation
  * 当 [value] 为空时，会按 `getXxx`、`setXxx` 或 `isXxx` 方法名推断目标字段名。
  * 推断遵循 JavaBeans/Mixin 的 acronym 规则：若后缀前两个字符均为大写，会保留原后缀，
  * 例如 `getURL`、`setURL` 或 `isURL` 会推断为 `URL`，而不是 `uRL`。
- * 目标类自身没有该字段时，会沿可加载父类查找可继承字段，再查找可加载接口中的 `public static` 字段，
+ * 目标类自身没有该字段时，会沿可从来源读取 classfile 的父类查找可继承字段，再查找可从来源读取 classfile 的接口中的 `public static` 字段，
  * 并在生成指令时使用字段实际 owner。
  *
  * ## 使用边界

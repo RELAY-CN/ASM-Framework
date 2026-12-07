@@ -21,18 +21,20 @@ APK 的解包、重打包与签名由使用方负责。
 
 ## 接入项目
 
+当前示例使用 classfile API。先在本仓库执行 `gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal`，再添加：
+
 ```kotlin
 repositories {
+    mavenLocal()
     mavenCentral()
-    maven("https://jitpack.io")
 }
 
 dependencies {
-    implementation("com.github.RELAY-CN:ASM-Framework:fd45fcc0d3")
+    implementation("kim.der.relay-cn:ASM-Framework:local")
 }
 ```
 
-示例使用固定提交；开发版接入见[入门指南](docs/getting-started.md)。
+旧版 `Class<?>` 注册与转换 API 已移除，升级步骤见 [classfile API 迁移](docs/API.md#classfile-api-迁移)。
 普通库运行要求 Java 11+；处理 DEX 时另外添加 smali 运行依赖，配置见[入门指南](docs/getting-started.md)。
 
 在本仓库运行本地构建与测试：

@@ -24,8 +24,8 @@ package kim.der.relaycn.asm.api.annotation
  * - 当 [method] 以 [prefix] 开头时，目标名称为去掉前缀后的部分
  * - 否则将 [method] 作为显式目标字段名/方法名
  *
- * Shadow 字段/方法会先匹配目标类自身成员；若不存在，会沿可加载父类查找可继承成员。
- * 字段还会查找可加载接口中的 `public static` 字段；方法还会查找可加载接口中的默认方法。
+ * Shadow 字段/方法会先匹配目标类自身成员；若不存在，会沿可从来源读取 classfile 的父类查找可继承成员。
+ * 字段还会查找可从来源读取 classfile 的接口中的 `public static` 字段；方法还会查找可从来源读取 classfile 的接口中的默认方法。
  * 字段引用会额外校验类型，字段与方法的 `static` 属性都必须与目标一致，否则转换失败。
  * [Mutable] 只会移除目标类自身字段的 `final` 标志，不会改写继承字段的修饰符。
  * [Overwrite]、[Copy] 与 `AsmInject(inline = true)` 使用相同名称规则改写直接字段指令和方法调用；

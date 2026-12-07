@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.fixture.ExceptionExitFixture
 import kim.der.relaycn.asm.transformer.AsmProcessor
@@ -64,7 +66,7 @@ class ExceptionExitTest {
 
     @Test
     fun multipleObserversReceiveTheOriginalExceptionOnce() {
-        AsmRegistry.register(SecondMixin::class.java)
+        TestMixins.register(SecondMixin::class.java)
         val target = transform(ObserveMixin::class.java)
         val original = IllegalArgumentException("original")
         assertSame(original, invokeFailure(target, 2, original))
@@ -81,7 +83,7 @@ class ExceptionExitTest {
 
     @Test
     fun laterObserverSeesAnEarlierHandlersFailure() {
-        AsmRegistry.register(FailingMixin::class.java)
+        TestMixins.register(FailingMixin::class.java)
         val target = transform(SecondMixin::class.java)
         val original = IllegalStateException("original")
         assertSame(Events.handlerFailure, invokeFailure(target, 1, original))
@@ -91,7 +93,7 @@ class ExceptionExitTest {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun observesHeadFailuresOnlyWhenTheObserverIsAppliedAfterTheHead(observerFirst: Boolean) {
-        AsmRegistry.register(if (observerFirst) EmptyObserverMixin::class.java else FailingHeadMixin::class.java)
+        TestMixins.register(if (observerFirst) EmptyObserverMixin::class.java else FailingHeadMixin::class.java)
         val target = transform(if (observerFirst) FailingHeadMixin::class.java else EmptyObserverMixin::class.java)
         val failure = assertThrows(InvocationTargetException::class.java) {
             target.getMethod("empty").invoke(null)
@@ -102,7 +104,7 @@ class ExceptionExitTest {
 
     @Test
     fun preservesCatchBlocksFromLaterInlineMixins() {
-        AsmRegistry.register(EmptyObserverMixin::class.java)
+        TestMixins.register(EmptyObserverMixin::class.java)
         val target = transform(InlineCatchMixin::class.java)
         target.getMethod("empty").invoke(null)
         assertTrue(Events.failures.isEmpty())
@@ -111,7 +113,7 @@ class ExceptionExitTest {
 
     @Test
     fun supportsStringArgumentAnalysisAfterAnExceptionObserver() {
-        AsmRegistry.register(StringObserverMixin::class.java)
+        TestMixins.register(StringObserverMixin::class.java)
         val target = transform(StringCallMixin::class.java)
         target.getMethod("stringCall", Int::class.javaPrimitiveType).invoke(null, 7)
         assertEquals(listOf("before", "literal"), ExceptionExitFixture.State.events)
@@ -173,7 +175,7 @@ class ExceptionExitTest {
     }
 
     private fun transform(mixin: Class<*>, overwriteSlots: Boolean = false): Class<*> {
-        AsmRegistry.register(mixin)
+        TestMixins.register(mixin)
         val original = javaClass.classLoader.getResourceAsStream("$TARGET.class")!!.use { it.readBytes() }
         val node = ClassNode()
         ClassReader(original).accept(node, ClassReader.SKIP_DEBUG)
@@ -193,7 +195,7 @@ class ExceptionExitTest {
         }
         val writer = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS)
         node.accept(writer)
-        val bytes = AsmProcessor().transform(TARGET, writer.toByteArray(), javaClass.classLoader)
+        val bytes = AsmProcessor().transform(TARGET, writer.toByteArray(), TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             fun define(): Class<*> = defineClass(TARGET.replace('/', '.'), bytes, 0, bytes.size)
         }.define()

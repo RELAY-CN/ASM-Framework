@@ -6,6 +6,7 @@ package kim.der.relaycn.asm.injector.impl
 
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
@@ -13,8 +14,8 @@ import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyConstant 注入器。
@@ -41,12 +42,13 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class ModifyConstantInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val constantValue: String? = null,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 替换目标方法中匹配的常量。
      *
@@ -102,7 +104,7 @@ class ModifyConstantInjector(
             val constantType = resolveConstantType(insn, constantValue) ?: continue
 
             // 检查 ASM 方法的返回类型是否匹配
-            val asmReturnType = Type.getReturnType(asmMethod)
+            val asmReturnType = Type.getReturnType(asmMethod.descriptor)
             if (!isHandlerReturnCompatible(constantType, asmReturnType)) {
                 continue
             }
@@ -182,11 +184,11 @@ class ModifyConstantInjector(
         constantType: Type,
         replacementType: Type,
     ) {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
         validateHandlerParameters(target, constantType, asmParamTypes, isNullConstant(constNode))
 
-        val instanceType = Type.getType(asmInfo.asmClass)
-        val useStaticCall = Modifier.isStatic(asmMethod.modifiers)
+        val instanceType = asmInfo.asmClass.type
+        val useStaticCall = (asmMethod.modifiers and Opcodes.ACC_STATIC != 0)
 
         if (!useStaticCall) {
             loadAsmHandlerReceiver(il, instanceType)
@@ -201,7 +203,7 @@ class ModifyConstantInjector(
                 if (useStaticCall) Opcodes.INVOKESTATIC else Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -313,10 +315,7 @@ class ModifyConstantInjector(
         ) {
             return true
         }
-        return runCatching {
-            val constantClass = loadReferenceClass(constantType)
-            constantClass.isAssignableFrom(asmMethod.returnType)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(constantType, asmMethod.returnType)
     }
 
     /**
@@ -343,7 +342,7 @@ class ModifyConstantInjector(
         handlerReturnType: Type,
     ): Type {
         if (isNullConstant(insn)) {
-            val firstParamType = Type.getArgumentTypes(asmMethod).firstOrNull()
+            val firstParamType = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
             if (firstParamType?.isReferenceType() == true) {
                 return firstParamType
             }
@@ -367,31 +366,12 @@ class ModifyConstantInjector(
         il: InsnList,
         replacementType: Type,
     ) {
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (replacementType != handlerReturnType && replacementType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, replacementType.internalName))
         }
     }
 
-    /**
-     * 使用 Mixin 类加载器解析引用类型对应的 Java Class。
-     *
-     * 引用兼容性校验需要真实类层级；数组类型使用描述符形式解析，对象类型使用类名解析。
-     *
-     * @param type 待解析的 ASM 引用类型
-     * @return 对应的 Java Class
-     * @throws ClassNotFoundException 类加载器无法解析该类型时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 判断用户声明的常量文本是否为布尔字面量。
@@ -528,10 +508,7 @@ class ModifyConstantInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**

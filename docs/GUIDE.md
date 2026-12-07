@@ -15,16 +15,16 @@
 
 ### 添加依赖
 
-在 `build.gradle.kts` 中添加：
+先在框架仓库执行 `gradle publishToMavenLocal -PreleaseVersion=local -PunsignedLocal`，再在消费项目的 `build.gradle.kts` 中添加：
 
 ```kotlin
 repositories {
+    mavenLocal()
     mavenCentral()
-    maven("https://jitpack.io")
 }
 
 dependencies {
-    implementation("com.github.RELAY-CN:ASM-Framework:fd45fcc0d3")
+    implementation("kim.der.relay-cn:ASM-Framework:local")
 }
 ```
 
@@ -75,9 +75,12 @@ object MyAsm {
 ```kotlin
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.AsmScanner
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
 
 // 方式1: 手动注册
-AsmRegistry.register(MyAsm::class.java)
+val source = ClassFileSource.fromLoader(Thread.currentThread().contextClassLoader)
+val mixinBytes = requireNotNull(source.read("com/example/asms/MyAsm"))
+AsmRegistry.register(mixinBytes, source)
 
 // 方式2: 扫描包
 AsmScanner.scanPackage("com.example.asms")
@@ -86,7 +89,7 @@ AsmScanner.scanPackage("com.example.asms")
 AsmScanner.scanJar(File("asms.jar"), "com.example.asms")
 
 // 方式4: 使用路径匹配器注册
-AsmRegistry.registerWithPathMatcher(MyAsm::class.java) { className ->
+AsmRegistry.registerWithPathMatcher(mixinBytes, source) { className ->
     className.startsWith("com/example/")
 }
 ```
@@ -94,7 +97,7 @@ AsmRegistry.registerWithPathMatcher(MyAsm::class.java) { className ->
 同一目标类匹配多个 Mixin 时，框架会先应用路径匹配命中的 Mixin，再应用精确目标注册命中的 Mixin；
 同一匹配来源内按 `@AsmMixin(priority = ...)` 从高到低应用，priority 相同则保持注册顺序。未显式声明 priority 时默认 `1000`。
 
-如果需要排查哪些类已注册、被跳过或加载失败，可使用带结果的扫描入口：
+如果需要排查哪些类已注册、被跳过或 classfile 解析失败，可使用带结果的扫描入口：
 
 ```kotlin
 val scanResult = AsmScanner.scanPackageWithResult("com.example.asms")
@@ -112,7 +115,7 @@ val processor = AsmProcessor()
 val transformedBytes = processor.transform(
     className = "com/example/TargetClass",
     classfileBuffer = originalBytes,
-    loader = null
+    source = source
 )
 ```
 
@@ -1350,8 +1353,8 @@ class AccessMixin {
 `@Shadow()` 默认按声明名匹配目标字段或方法；如果 ASM 侧需要使用别名，可直接写目标名，例如
 `@JvmField @Shadow("actualSecret") var secretAlias: String? = null`。兼容 Mixin 风格的 `shadow_` 前缀：
 `@Shadow("shadow_privateField")` 会匹配目标成员 `privateField`。
-Shadow 字段/方法会沿可加载父类查找可继承成员；字段还会查找可加载接口中的 `public static` 字段，
-方法还会查找可加载接口中的默认方法。无论用于 Shadow 字段还是 Accessor setter，`@Mutable`
+Shadow 字段/方法会沿可从来源读取 classfile 的父类查找可继承成员；字段还会查找可从来源读取 classfile 的接口中的 `public static` 字段，
+方法还会查找可从来源读取 classfile 的接口中的默认方法。无论用于 Shadow 字段还是 Accessor setter，`@Mutable`
 都只会改写目标类自身字段的 `final` 标志。`@Final` 与 `@Shadow` 同用时也会按 Shadow 解析后的真实目标字段名添加
 `final`，因此 ASM 侧字段可使用别名而不影响目标字段修饰符变更。
 
@@ -1360,7 +1363,7 @@ setter 必须接收一个字段类型参数并返回 `void`。
 省略 `value` 时会按 `getXxx`、`setXxx` 或 `isXxx` 推断字段名；若后缀前两个字符均为大写，
 会保留原后缀，例如 `getURL` 会推断为 `URL`，而不是 `uRL`。
 访问静态字段时，访问器方法也必须是静态方法；Kotlin `object` 中通常需要添加 `@JvmStatic`。
-目标类自身没有字段时，访问器会沿可加载父类查找可继承字段，再查找可加载接口中的 `public static` 字段；
+目标类自身没有字段时，访问器会沿可从来源读取 classfile 的父类查找可继承字段，再查找可从来源读取 classfile 的接口中的 `public static` 字段；
 继承字段和接口字段的访问指令会使用字段实际 owner。接口字段按 JVM 规则作为静态字段读取，
 当前只支持 getter；setter 会在转换阶段失败。写入 final 字段的 setter 必须标记 `@Mutable`，
 否则会在转换阶段失败。
@@ -1392,14 +1395,14 @@ fun callGeneratedBridge(targetClass: Class<*>): String {
 }
 ```
 
-普通 `@Invoker` 会先查找目标类自身方法，找不到时沿可加载父类查找非 `private` 继承方法，
-再查找可加载接口中的默认方法；参数和返回值必须与目标方法一致，静态性也必须一致。
+普通 `@Invoker` 会先查找目标类自身方法，找不到时沿可从来源读取 classfile 的父类查找非 `private` 继承方法，
+再查找可从来源读取 classfile 的接口中的默认方法；参数和返回值必须与目标方法一致，静态性也必须一致。
 省略 `value` 时会按 `callXxx` 或 `invokeXxx` 推断目标方法名；若后缀前两个字符均为大写，
 会保留原后缀，例如 `callURL` 会推断为 `URL`。
 如果目标是接口私有方法，框架会使用 `INVOKESPECIAL` 生成桥接调用；接口默认方法使用 `INVOKEINTERFACE`。
 接口 `private` 或 `static` 方法不会作为继承默认方法匹配。
 `@Invoker("<init>")` 会生成静态工厂方法，参数用于匹配目标构造器，返回类型使用目标类或
-`Any` / `java.lang.Object`，也可以使用目标类声明父类型继承链中可加载的父类或接口。
+`Any` / `java.lang.Object`，也可以使用目标类声明父类型继承链中可从来源读取 classfile 的父类或接口。
 
 ### 场景 8: 重定向方法调用与字段访问
 
@@ -1961,7 +1964,7 @@ object VersionedConfigMixin {
 
 ```kotlin
 try {
-    val transformed = processor.transform(className, classBytes, classLoader)
+    val transformed = processor.transform(className, classBytes, source)
 } catch (e: Exception) {
     logger.error("Failed to transform: $className", e)
 }
@@ -2014,7 +2017,7 @@ Shadow 目标名称解析规则：
 - `@Shadow()` 使用声明名匹配目标成员
 - `@Shadow("shadow_name")` 去掉 `shadow_` 前缀后匹配目标成员 `name`
 - `@Shadow("actualName")` 直接匹配显式目标成员 `actualName`
-- Shadow 字段/方法可匹配目标类自身成员或可加载父类中的可继承成员
+- Shadow 字段/方法可匹配目标类自身成员或可从来源读取 classfile 的父类中的可继承成员
 
 ### 8. 性能考虑
 
@@ -2029,8 +2032,8 @@ Shadow 目标名称解析规则：
 @Test
 fun testMixin() {
     AsmRegistry.clear()
-    AsmRegistry.register(MyMixin::class.java)
-    val transformed = processor.transform(className, originalBytes, null)
+    AsmRegistry.register(requireNotNull(source.read("com/example/MyMixin")), source)
+    val transformed = processor.transform(className, originalBytes, source)
     // 测试转换后的行为
 }
 ```
@@ -2045,7 +2048,7 @@ fun testMixin() {
 import kim.der.relaycn.asm.utils.AsmBytecodeDump
 import java.nio.file.Path
 
-val transformed = processor.transform(className, classBytes, classLoader)
+val transformed = processor.transform(className, classBytes, source)
 
 // 写出 .class，再用 JD-GUI / CFR 反编译
 AsmBytecodeDump.writeClassFile(

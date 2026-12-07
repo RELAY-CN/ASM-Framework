@@ -8,6 +8,7 @@ import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
@@ -15,8 +16,8 @@ import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyArg 注入器。
@@ -44,13 +45,14 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class ModifyArgInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val argIndex: Int,
     private val at: At = At(),
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在目标方法入口修改指定参数。
      *
@@ -327,9 +329,9 @@ class ModifyArgInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -372,8 +374,7 @@ class ModifyArgInjector(
 
         // 获取 ASM 实例并生成调用
         val instanceType =
-            Type
-                .getType(asmInfo.asmClass)
+            asmInfo.asmClass.type
         val isKotlinObject = isKotlinObject()
         val useStaticCall = isHandlerStatic()
 
@@ -417,8 +418,7 @@ class ModifyArgInjector(
                 if (useStaticCall) Opcodes.INVOKESTATIC else Opcodes.INVOKEVIRTUAL,
                 instanceType.internalName,
                 asmMethod.name,
-                Type
-                    .getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -543,7 +543,7 @@ class ModifyArgInjector(
         target: MethodNode,
         paramType: Type,
     ): Int {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
         if (asmParamTypes.isEmpty() || !isHandlerParameterCompatible(paramType, asmParamTypes[0])) {
             throw IllegalArgumentException(
                 "ASM method ${asmMethod.name} first parameter must be $paramType or compatible Object/Any, " +
@@ -551,7 +551,7 @@ class ModifyArgInjector(
             )
         }
 
-        val asmReturnType = Type.getReturnType(asmMethod)
+        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isHandlerReturnCompatible(paramType, asmReturnType)) {
             throw IllegalArgumentException(
                 "ASM method return type ($asmReturnType) must match parameter type ($paramType)",
@@ -619,10 +619,7 @@ class ModifyArgInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -652,10 +649,7 @@ class ModifyArgInjector(
         ) {
             return true
         }
-        return runCatching {
-            val targetParamClass = loadReferenceClass(targetParamType)
-            targetParamClass.isAssignableFrom(asmMethod.returnType)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(targetParamType, asmMethod.returnType)
     }
 
     /**
@@ -677,32 +671,12 @@ class ModifyArgInjector(
         il: InsnList,
         paramType: Type,
     ) {
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (paramType != handlerReturnType && paramType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, paramType.internalName))
         }
     }
 
-    /**
-     * 按 ASM 引用类型加载对应的运行时 [Class]。
-     *
-     * 数组类型使用 descriptor 转 Java 类名，对象类型使用 [Type.getClassName]；
-     * 类加载器优先取当前 Mixin 类加载器。
-     *
-     * @param type 待加载的对象或数组类型
-     * @return 对应的运行时类
-     * @throws ClassNotFoundException 类型无法由当前类加载器解析时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 将 handler 额外声明的目标方法参数前缀压入栈。
@@ -743,7 +717,7 @@ class ModifyArgInjector(
             return
         }
 
-        val instanceType = Type.getType(asmInfo.asmClass)
+        val instanceType = asmInfo.asmClass.type
         if (isKotlinObject()) {
             il.add(
                 FieldInsnNode(
@@ -778,7 +752,7 @@ class ModifyArgInjector(
      *
      * @return handler 带有 `static` 修饰符时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Modifier.STATIC) != 0
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
     /**
      * 解析方法调用目标签名。
@@ -1019,7 +993,7 @@ class ModifyArgInjector(
         paramType: Type,
     ): MethodNode {
         // 创建一个只有一个参数（要修改的参数）的方法签名
-        val mockDesc = Type.getMethodDescriptor(Type.getReturnType(asmMethod), paramType)
+        val mockDesc = Type.getMethodDescriptor(Type.getReturnType(asmMethod.descriptor), paramType)
         return MethodNode(target.access, target.name, mockDesc, target.signature, target.exceptions?.toTypedArray())
     }
 

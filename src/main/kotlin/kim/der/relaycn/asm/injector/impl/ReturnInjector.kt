@@ -7,6 +7,7 @@ package kim.der.relaycn.asm.injector.impl
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
 import kim.der.relaycn.asm.injector.util.LocalSlots
@@ -14,7 +15,8 @@ import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * RETURN 注入器。
@@ -28,9 +30,10 @@ import java.lang.reflect.Method
  * @date 2025-11-24
  */
 class ReturnInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
-) : AbstractAsmInjector(method, asmInfo) {
+    hierarchy: ClassHierarchy,
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在匹配的返回点前注入 ASM 调用。
      *
@@ -44,12 +47,12 @@ class ReturnInjector(
     override fun inject(target: MethodNode): Boolean = injectCount(target) > 0
 
     override fun injectCount(target: MethodNode): Int {
-        val injectAnnotation = asmMethod.getAnnotation(AsmInject::class.java) ?: return 0
+        val injectAnnotation = asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT) ?: return 0
         val instructions = target.instructions
         var injectionCount = 0
 
         // 检查是否需要 CallbackInfo
-        val needsCallbackInfo = AsmMethodCallGenerator.needsCallbackInfo(asmMethod)
+        val needsCallbackInfo = AsmMethodCallGenerator.needsCallbackInfo(asmMethod, hierarchy)
 
         // 查找所有 RETURN 指令
         val insns = instructions.toArray()
@@ -94,7 +97,7 @@ class ReturnInjector(
                 // 创建 CallbackInfo 实例（如果需要）
                 var callbackVarIndex: Int? = null
                 if (needsCallbackInfo) {
-                    AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod)
+                    AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod, hierarchy)
                     // 存储到局部变量（确保在 returnVarIndex 之后）
                     callbackVarIndex =
                         if (returnVarIndex != null) {
@@ -121,7 +124,7 @@ class ReturnInjector(
                         il.add(
                             MethodInsnNode(
                                 Opcodes.INVOKEVIRTUAL,
-                                Type.getInternalName(CallbackInfo::class.java),
+                                "kim/der/relaycn/asm/api/annotation/CallbackInfo",
                                 "setReturnValue",
                                 "(Ljava/lang/Object;)V",
                                 false,
@@ -134,14 +137,14 @@ class ReturnInjector(
                 AsmMethodCallGenerator.generateMethodCall(
                     il,
                     asmMethod,
-                    asmInfo,
+                    asmInfo, hierarchy,
                     target,
                     callbackVarIndex,
                     localCaptureAnchor = insn,
                 )
 
                 // RETURN handler 的返回值不参与目标方法结果，目标返回值由 CallbackInfo 或原返回值恢复。
-                if (Type.getReturnType(asmMethod) != Type.VOID_TYPE) {
+                if (Type.getReturnType(asmMethod.descriptor) != Type.VOID_TYPE) {
                     AsmMethodCallGenerator.generatePopReturnValue(il, asmMethod)
                 }
 
@@ -152,7 +155,7 @@ class ReturnInjector(
                     il.add(
                         MethodInsnNode(
                             Opcodes.INVOKEVIRTUAL,
-                            Type.getInternalName(CallbackInfo::class.java),
+                            "kim/der/relaycn/asm/api/annotation/CallbackInfo",
                             "getReturnValue",
                             "()Ljava/lang/Object;",
                             false,

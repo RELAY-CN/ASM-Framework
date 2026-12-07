@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.injector.util.ParameterMapper
 import kim.der.relaycn.asm.support.TestReflection
@@ -120,7 +122,7 @@ class LocalInferenceTest {
         }
         val output = InsnList()
         ParameterMapper.loadParameters(output, method,
-            TestReflection.method(SlotHandlers::class.java, "second(J)J"),
+            TestMixins.method(SlotHandlers::class.java, "second(J)J"), TestMixins.hierarchy(javaClass),
             targetClassName = "Example", localCaptureContext = ParameterMapper.LocalCaptureContext(anchor, "Example"))
         val load = output.single() as VarInsnNode
         assertEquals(Opcodes.LLOAD, load.opcode)
@@ -144,7 +146,7 @@ class LocalInferenceTest {
         }
         val output = InsnList()
         ParameterMapper.loadParameters(output, method,
-            TestReflection.method(SlotHandlers::class.java, "objectValue(Ljava/lang/Object;)Ljava/lang/Object;"),
+            TestMixins.method(SlotHandlers::class.java, "objectValue(Ljava/lang/Object;)Ljava/lang/Object;"), TestMixins.hierarchy(javaClass),
             targetClassName = "java/lang/Object", localCaptureContext = ParameterMapper.LocalCaptureContext(anchor, "java/lang/Object"))
         assertEquals(slot, (output.single() as VarInsnNode).`var`)
     }
@@ -156,8 +158,8 @@ class LocalInferenceTest {
             ClassReader(source).accept(writer, ClassReader.SKIP_DEBUG)
             source = writer.toByteArray()
         }
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(name, source, javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(name, source, TestMixins.source(javaClass))
         return object : ClassLoader(javaClass.classLoader) {
             fun define(): Class<*> = defineClass(name.replace('/', '.'), bytes, 0, bytes.size)
         }.define()

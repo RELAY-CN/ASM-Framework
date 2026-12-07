@@ -8,8 +8,10 @@ import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.impl.*
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ASM 注入器工厂。
@@ -29,6 +31,7 @@ object AsmInjectorFactory {
      * @param injectionPoint 注入点类型
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @return 对应注入点的注入器
      *
      * @author Dr (dr@der.kim)
@@ -36,16 +39,17 @@ object AsmInjectorFactory {
      */
     fun createInjector(
         injectionPoint: InjectionPoint,
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
     ): AsmInjector =
         when (injectionPoint) {
-            InjectionPoint.HEAD -> HeadInjector(method, asmInfo)
-            InjectionPoint.TAIL -> TailInjector(method, asmInfo)
-            InjectionPoint.RETURN -> ReturnInjector(method, asmInfo)
-            InjectionPoint.EXCEPTION_EXIT -> ExceptionExitInjector(method, asmInfo)
-            InjectionPoint.INVOKE -> InvokeInjector(method, asmInfo, injectionPoint)
-            InjectionPoint.INVOKE_ASSIGN -> InvokeInjector(method, asmInfo, injectionPoint)
+            InjectionPoint.HEAD -> HeadInjector(method, asmInfo, hierarchy)
+            InjectionPoint.TAIL -> TailInjector(method, asmInfo, hierarchy)
+            InjectionPoint.RETURN -> ReturnInjector(method, asmInfo, hierarchy)
+            InjectionPoint.EXCEPTION_EXIT -> ExceptionExitInjector(method, asmInfo, hierarchy)
+            InjectionPoint.INVOKE -> InvokeInjector(method, asmInfo, hierarchy, injectionPoint)
+            InjectionPoint.INVOKE_ASSIGN -> InvokeInjector(method, asmInfo, hierarchy, injectionPoint)
             InjectionPoint.INVOKE_STRING,
             InjectionPoint.FIELD,
             InjectionPoint.FIELD_ASSIGN,
@@ -59,7 +63,7 @@ object AsmInjectorFactory {
             InjectionPoint.STORE,
             InjectionPoint.THROW,
             InjectionPoint.ARRAY_LENGTH,
-            -> InstructionPointInjector(method, asmInfo, injectionPoint)
+            -> InstructionPointInjector(method, asmInfo, hierarchy, injectionPoint)
         }
 
     /**
@@ -67,6 +71,7 @@ object AsmInjectorFactory {
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param index 要修改的参数索引
      * @param at 调用点定位；默认 HEAD 时保持入口参数改写语义
      * @param ordinal 匹配调用点序号；负数表示处理全部匹配调用点
@@ -77,19 +82,21 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createModifyArgInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         index: Int,
         at: At = At(),
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = ModifyArgInjector(method, asmInfo, index, at, ordinal, slice)
+    ): AsmInjector = ModifyArgInjector(method, asmInfo, hierarchy, index, at, ordinal, slice)
 
     /**
      * 创建 ModifyArgs 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param at 调用点定位；当前仅支持 INVOKE
      * @param ordinal 匹配调用点序号；负数表示处理全部匹配调用点
      * @param slice 切片范围；当前 INVOKE 调用点参数组修改支持 INVOKE、FIELD、FIELD_ASSIGN 与 CONSTANT 边界切片
@@ -99,18 +106,20 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createModifyArgsInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         at: At,
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = ModifyArgsInjector(method, asmInfo, at, ordinal, slice)
+    ): AsmInjector = ModifyArgsInjector(method, asmInfo, hierarchy, at, ordinal, slice)
 
     /**
      * 创建 ModifyReceiver 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param at 调用点定位；当前支持 INVOKE、FIELD 与 FIELD_ASSIGN
      * @param ordinal 匹配调用点序号；负数表示处理全部匹配调用点
      * @param slice 切片范围；当前 INVOKE、FIELD 与 FIELD_ASSIGN receiver 改写支持 INVOKE、FIELD、FIELD_ASSIGN 与 CONSTANT 边界切片
@@ -120,18 +129,20 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createModifyReceiverInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         at: At,
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = ModifyReceiverInjector(method, asmInfo, at, ordinal, slice)
+    ): AsmInjector = ModifyReceiverInjector(method, asmInfo, hierarchy, at, ordinal, slice)
 
     /**
      * 创建 WrapOperation 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param at 操作点定位；当前支持 INVOKE、FIELD、FIELD_ASSIGN、NEW、CAST、INSTANCEOF、ARRAY_LENGTH、LOAD、STORE、JUMP、SWITCH、CONSTANT 与 THROW
      * @param ordinal 匹配调用点序号；负数表示处理全部匹配调用点
      * @param slice 切片范围；当前调用、字段、数组、裸 ARRAYLENGTH、NEW、CAST、INSTANCEOF、LOAD、STORE、JUMP、SWITCH、CONSTANT 与 THROW
@@ -142,28 +153,31 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createWrapOperationInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         at: At,
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = WrapOperationInjector(method, asmInfo, at, ordinal, slice)
+    ): AsmInjector = WrapOperationInjector(method, asmInfo, hierarchy, at, ordinal, slice)
 
     /** 带目标类上下文的入口，支持保留 invokedynamic 的 JVM 链接语义。 */
     fun createWrapOperationInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         at: At,
         ordinal: Int,
         slice: Slice,
         targetClass: org.objectweb.asm.tree.ClassNode,
-    ): AsmInjector = WrapOperationInjector(method, asmInfo, at, ordinal, slice, targetClass)
+    ): AsmInjector = WrapOperationInjector(method, asmInfo, hierarchy, at, ordinal, slice, targetClass)
 
     /**
      * 创建 WrapWithCondition 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param at 调用点定位；当前支持 INVOKE、INVOKE_ASSIGN、FIELD、FIELD_ASSIGN、ARRAY_LENGTH、LOAD、STORE、NEW、CAST、INSTANCEOF、CONSTANT、JUMP、SWITCH 与 THROW
      * @param ordinal 匹配点序号；负数表示处理全部匹配点
      * @param slice 切片范围；当前 INVOKE、INVOKE_ASSIGN、FIELD、FIELD_ASSIGN、ARRAY_LENGTH、LOAD、STORE、NEW、CAST、INSTANCEOF、CONSTANT、JUMP、SWITCH 与 THROW 条件包裹支持 INVOKE、FIELD、FIELD_ASSIGN 与 CONSTANT 边界切片
@@ -173,18 +187,20 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createWrapWithConditionInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         at: At,
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = WrapWithConditionInjector(method, asmInfo, at, ordinal, slice)
+    ): AsmInjector = WrapWithConditionInjector(method, asmInfo, hierarchy, at, ordinal, slice)
 
     /**
      * 创建 ModifyExpressionValue 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param at 表达式定位；当前支持 INVOKE、INVOKE_ASSIGN、FIELD、FIELD_ASSIGN、NEW、CAST、INSTANCEOF、ARRAY_LENGTH、LOAD、STORE、JUMP、SWITCH、CONSTANT 与 THROW
      * @param ordinal 匹配调用点序号；负数表示处理全部匹配调用点
      * @param slice 切片范围；当前调用返回、字段读取、字段写入值、数组读取、数组写入值、数组长度、裸 ARRAYLENGTH、NEW、CAST、INSTANCEOF、LOAD、STORE、JUMP、SWITCH、CONSTANT 与 THROW
@@ -195,18 +211,20 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createModifyExpressionValueInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         at: At,
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = ModifyExpressionValueInjector(method, asmInfo, at, ordinal, slice)
+    ): AsmInjector = ModifyExpressionValueInjector(method, asmInfo, hierarchy, at, ordinal, slice)
 
     /**
      * 创建 ModifyVariable 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param injectionPoint 修改位置
      * @param index 要修改的局部变量槽位索引
      * @param names 要匹配的局部变量名集合
@@ -219,8 +237,9 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createModifyVariableInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         injectionPoint: InjectionPoint,
         index: Int,
         names: Array<String>,
@@ -231,6 +250,7 @@ object AsmInjectorFactory {
         ModifyVariableInjector(
             method = method,
             asmInfo = asmInfo,
+            hierarchy = hierarchy,
             injectionPoint = injectionPoint,
             variableIndex = index,
             variableNames = names,
@@ -244,6 +264,7 @@ object AsmInjectorFactory {
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param target 目标调用、构造器、字段、构造类型、类型签名、跳转操作码、常量文本或直接构造异常类型；LOAD、STORE、SWITCH 与 ARRAY_LENGTH 不使用该参数
      * @param injectionPoint Redirect 的定位点类型
      * @param ordinal 匹配调用点序号；负数表示处理全部匹配调用点
@@ -258,20 +279,22 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createRedirectInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         target: String,
         injectionPoint: InjectionPoint = InjectionPoint.INVOKE,
         ordinal: Int = -1,
         slice: Slice = Slice(),
         args: Array<String> = emptyArray(),
-    ): AsmInjector = RedirectInjector(method, asmInfo, target, injectionPoint, ordinal, slice, args)
+    ): AsmInjector = RedirectInjector(method, asmInfo, hierarchy, target, injectionPoint, ordinal, slice, args)
 
     /**
      * 创建 Overwrite 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param copyMethodNames ASM 方法签名到实际复制目标方法名的映射
      * @return Overwrite 注入器
      *
@@ -279,16 +302,18 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createOverwriteInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         copyMethodNames: Map<String, String> = emptyMap(),
-    ): AsmInjector = OverwriteInjector(method, asmInfo, copyMethodNames)
+    ): AsmInjector = OverwriteInjector(method, asmInfo, hierarchy, copyMethodNames)
 
     /**
      * 创建 Copy 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param copyMethodNames ASM 方法签名到实际复制目标方法名的映射
      * @return Copy 注入器
      *
@@ -296,16 +321,18 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createCopyInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         copyMethodNames: Map<String, String> = emptyMap(),
-    ): CopyInjector = CopyInjector(method, asmInfo, copyMethodNames)
+    ): CopyInjector = CopyInjector(method, asmInfo, hierarchy, copyMethodNames)
 
     /**
      * 创建 ModifyReturnValue 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param ordinal 返回点序号；负数表示处理全部非 void 返回点
      * @param slice 切片范围；当前返回值修改支持 INVOKE、FIELD、FIELD_ASSIGN 与 CONSTANT 边界切片
      * @return ModifyReturnValue 注入器
@@ -314,17 +341,19 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createModifyReturnValueInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = ModifyReturnValueInjector(method, asmInfo, ordinal, slice)
+    ): AsmInjector = ModifyReturnValueInjector(method, asmInfo, hierarchy, ordinal, slice)
 
     /**
      * 创建 ModifyConstant 注入器。
      *
      * @param method ASM 方法
      * @param asmInfo ASM 注册信息
+     * @param hierarchy 与参数验证、frame 写入共用的本次转换上下文
      * @param constant 常量值过滤；为 `null` 表示仅按类型匹配
      * @param ordinal 匹配常量序号；负数表示处理全部匹配常量
      * @param slice 切片范围；当前常量修改支持 INVOKE、FIELD、FIELD_ASSIGN 与 CONSTANT 边界切片；
@@ -335,10 +364,11 @@ object AsmInjectorFactory {
      * @date 2025-11-24
      */
     fun createModifyConstantInjector(
-        method: Method,
+        method: MixinMethod,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
         constant: String? = null,
         ordinal: Int = -1,
         slice: Slice = Slice(),
-    ): AsmInjector = ModifyConstantInjector(method, asmInfo, constant, ordinal, slice)
+    ): AsmInjector = ModifyConstantInjector(method, asmInfo, hierarchy, constant, ordinal, slice)
 }

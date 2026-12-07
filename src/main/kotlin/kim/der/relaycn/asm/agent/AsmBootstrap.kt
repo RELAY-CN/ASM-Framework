@@ -63,7 +63,9 @@ class AsmBootstrap :
         classBeingRedefined: Class<*>?,
         protectionDomain: ProtectionDomain?,
         classfileBuffer: ByteArray,
-    ): ByteArray = asmProcessor.transform(className, classfileBuffer, loader)
+    ): ByteArray = asmProcessor.transform(
+        className, classfileBuffer, kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(loader),
+    )
 
     companion object {
         /**

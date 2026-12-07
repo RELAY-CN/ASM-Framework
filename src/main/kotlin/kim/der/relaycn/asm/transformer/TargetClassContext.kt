@@ -25,8 +25,8 @@ import org.objectweb.asm.Handle
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * 目标类改写上下文。
@@ -52,10 +52,15 @@ import java.lang.reflect.Modifier
 class TargetClassContext(
     private val className: String,
     private val classNode: ClassNode,
-    private val asmInfo: AsmInfo,
+    asmInfo: AsmInfo,
     private val hierarchy: ClassHierarchy,
     private val originalFieldAccessBySignature: Map<String, Int> = emptyMap(),
 ) {
+    // 所有工厂路径共用本次转换快照，注册表中的条目不持有可变目标节点。
+    private val asmInfo = asmInfo.copy().also {
+        it.targetClassName = classNode.name
+        it.targetClassNode = classNode
+    }
     private val groupStates = linkedMapOf<String, GroupState>()
 
     /** 仅属于本次转换；放在类体内以保留原公开构造器的 JVM 签名。 */
@@ -75,8 +80,8 @@ class TargetClassContext(
      */
     fun applyAsm(): Boolean {
         var transformed = false
-        val methodsToProcess = asmInfo.asmClass.declaredMethods.toList()
-        val fieldsToProcess = asmInfo.asmClass.declaredFields.toList()
+        val methodsToProcess = asmInfo.asmClass.methods.toList()
+        val fieldsToProcess = asmInfo.asmClass.fields.toList()
         validateInlineInjections(methodsToProcess)
         validateParameterBindings(methodsToProcess)
         validateAtOffsets(methodsToProcess)
@@ -86,7 +91,7 @@ class TargetClassContext(
         ensureSingletonField()
 
         // 检查是否有 @AddInterface 注解
-        val addInterfaceAnnotation = asmInfo.asmClass.getAnnotation(AddInterface::class.java)
+        val addInterfaceAnnotation = asmInfo.asmClass.getAnnotation(MixinAnnotations.ADD_INTERFACE)
         if (addInterfaceAnnotation != null) {
             if (applyAddInterface(addInterfaceAnnotation)) {
                 transformed = true
@@ -94,7 +99,7 @@ class TargetClassContext(
         }
 
         // 检查是否有 @RemoveInterface 注解
-        val removeInterfaceAnnotation = asmInfo.asmClass.getAnnotation(RemoveInterface::class.java)
+        val removeInterfaceAnnotation = asmInfo.asmClass.getAnnotation(MixinAnnotations.REMOVE_INTERFACE)
         if (removeInterfaceAnnotation != null) {
             if (applyRemoveInterface(removeInterfaceAnnotation)) {
                 transformed = true
@@ -102,7 +107,7 @@ class TargetClassContext(
         }
 
         // 检查是否有 @ReplaceAllMethods 注解
-        val replaceAllAnnotation = asmInfo.asmClass.getAnnotation(ReplaceAllMethods::class.java)
+        val replaceAllAnnotation = asmInfo.asmClass.getAnnotation(MixinAnnotations.REPLACE_ALL_METHODS)
         if (replaceAllAnnotation != null) {
             if (applyReplaceAllMethods(replaceAllAnnotation)) {
                 transformed = true
@@ -110,7 +115,7 @@ class TargetClassContext(
         }
 
         // 检查是否有 @RedirectAllMethods 注解
-        val redirectAllAnnotation = asmInfo.asmClass.getAnnotation(RedirectAllMethods::class.java)
+        val redirectAllAnnotation = asmInfo.asmClass.getAnnotation(MixinAnnotations.REDIRECT_ALL_METHODS)
         if (redirectAllAnnotation != null) {
             if (applyRedirectAllMethods(redirectAllAnnotation)) {
                 transformed = true
@@ -139,7 +144,7 @@ class TargetClassContext(
         // - 后处理 HEAD 注入，HEAD 注入创建的 RETURN 指令不会被 RETURN 注入处理
         // - 这样确保：当 HEAD 注入取消方法时，RETURN 注入不会被执行（贴近 Mixin-master 的行为）
         for (method in methodsToProcess) {
-            val injectAnnotation = method.getAnnotation(AsmInject::class.java)
+            val injectAnnotation = method.getAnnotation(MixinAnnotations.ASM_INJECT)
             if (injectAnnotation != null &&
                 (injectAnnotation.target == InjectionPoint.RETURN || injectAnnotation.target == InjectionPoint.TAIL)
             ) {
@@ -152,26 +157,26 @@ class TargetClassContext(
         // 处理其他非 HEAD 注入（如 INVOKE 等）
         // 这些注入不涉及 RETURN 指令的创建，可以在 HEAD 注入之前或之后处理
         for (method in methodsToProcess) {
-            val injectAnnotation = method.getAnnotation(AsmInject::class.java)
-            val modifyArgAnnotation = method.getAnnotation(ModifyArg::class.java)
-            val modifyArgsAnnotation = method.getAnnotation(ModifyArgs::class.java)
-            val modifyReceiverAnnotation = method.getAnnotation(ModifyReceiver::class.java)
-            val wrapOperationAnnotation = method.getAnnotation(WrapOperation::class.java)
-            val wrapMethodAnnotation = method.getAnnotation(WrapMethod::class.java)
-            val wrapWithConditionAnnotation = method.getAnnotation(WrapWithCondition::class.java)
-            val modifyExpressionValueAnnotation = method.getAnnotation(ModifyExpressionValue::class.java)
-            val modifyVariableAnnotation = method.getAnnotation(ModifyVariable::class.java)
-            val redirectAnnotation = method.getAnnotation(Redirect::class.java)
-            val overwriteAnnotation = method.getAnnotation(Overwrite::class.java)
-            val copyAnnotation = method.getAnnotation(Copy::class.java)
-            val modifyReturnValueAnnotation = method.getAnnotation(ModifyReturnValue::class.java)
-            val modifyConstantAnnotation = method.getAnnotation(ModifyConstant::class.java)
-            val removeFieldAnnotation = method.getAnnotation(RemoveField::class.java)
-            val removeMethodAnnotation = method.getAnnotation(RemoveMethod::class.java)
-            val removeSynchronizedAnnotation = method.getAnnotation(RemoveSynchronized::class.java)
-            val accessorAnnotation = method.getAnnotation(Accessor::class.java)
-            val invokerAnnotation = method.getAnnotation(Invoker::class.java)
-            val shadowAnnotation = method.getAnnotation(Shadow::class.java)
+            val injectAnnotation = method.getAnnotation(MixinAnnotations.ASM_INJECT)
+            val modifyArgAnnotation = method.getAnnotation(MixinAnnotations.MODIFY_ARG)
+            val modifyArgsAnnotation = method.getAnnotation(MixinAnnotations.MODIFY_ARGS)
+            val modifyReceiverAnnotation = method.getAnnotation(MixinAnnotations.MODIFY_RECEIVER)
+            val wrapOperationAnnotation = method.getAnnotation(MixinAnnotations.WRAP_OPERATION)
+            val wrapMethodAnnotation = method.getAnnotation(MixinAnnotations.WRAP_METHOD)
+            val wrapWithConditionAnnotation = method.getAnnotation(MixinAnnotations.WRAP_WITH_CONDITION)
+            val modifyExpressionValueAnnotation = method.getAnnotation(MixinAnnotations.MODIFY_EXPRESSION_VALUE)
+            val modifyVariableAnnotation = method.getAnnotation(MixinAnnotations.MODIFY_VARIABLE)
+            val redirectAnnotation = method.getAnnotation(MixinAnnotations.REDIRECT)
+            val overwriteAnnotation = method.getAnnotation(MixinAnnotations.OVERWRITE)
+            val copyAnnotation = method.getAnnotation(MixinAnnotations.COPY)
+            val modifyReturnValueAnnotation = method.getAnnotation(MixinAnnotations.MODIFY_RETURN_VALUE)
+            val modifyConstantAnnotation = method.getAnnotation(MixinAnnotations.MODIFY_CONSTANT)
+            val removeFieldAnnotation = method.getAnnotation(MixinAnnotations.REMOVE_FIELD)
+            val removeMethodAnnotation = method.getAnnotation(MixinAnnotations.REMOVE_METHOD)
+            val removeSynchronizedAnnotation = method.getAnnotation(MixinAnnotations.REMOVE_SYNCHRONIZED)
+            val accessorAnnotation = method.getAnnotation(MixinAnnotations.ACCESSOR)
+            val invokerAnnotation = method.getAnnotation(MixinAnnotations.INVOKER)
+            val shadowAnnotation = method.getAnnotation(MixinAnnotations.SHADOW)
 
             when {
                 injectAnnotation != null -> {
@@ -296,7 +301,7 @@ class TargetClassContext(
         // - 当 HEAD 注入取消方法时，方法立即返回，不会执行方法体
         // - 因此 RETURN 注入不应该被执行（因为方法体从未执行）
         for (method in methodsToProcess) {
-            val injectAnnotation = method.getAnnotation(AsmInject::class.java)
+            val injectAnnotation = method.getAnnotation(MixinAnnotations.ASM_INJECT)
             if (injectAnnotation != null && injectAnnotation.target == InjectionPoint.HEAD) {
                 if (applyInject(method, injectAnnotation, copyMethodNames)) {
                     transformed = true
@@ -306,7 +311,7 @@ class TargetClassContext(
 
         // 异常出口最后包住当前方法，包括已插入的 HEAD；原 catch/finally 保持更高优先级。
         for (method in methodsToProcess) {
-            val annotation = method.getAnnotation(AsmInject::class.java)
+            val annotation = method.getAnnotation(MixinAnnotations.ASM_INJECT)
             if (annotation?.target == InjectionPoint.EXCEPTION_EXIT &&
                 applyInject(method, annotation, copyMethodNames)
             ) {
@@ -322,9 +327,9 @@ class TargetClassContext(
     }
 
     /** 在自动推断目标前拒绝不支持的内联位置，避免配置错误被候选筛选吞掉。 */
-    private fun validateInlineInjections(methods: List<Method>) {
+    private fun validateInlineInjections(methods: List<MixinMethod>) {
         for (method in methods) {
-            val inject = method.getAnnotation(AsmInject::class.java) ?: continue
+            val inject = method.getAnnotation(MixinAnnotations.ASM_INJECT) ?: continue
             if (!inject.inline) continue
             check(inject.target in setOf(InjectionPoint.HEAD, InjectionPoint.TAIL, InjectionPoint.RETURN)) {
                 "${inject.target} does not support inline handlers: ${method.name}"
@@ -338,10 +343,10 @@ class TargetClassContext(
      * @param methods 当前 Mixin 声明的方法
      * @throws IllegalStateException 绑定声明无效，或用于 inline、专用 handler、INVOKE REPLACE
      */
-    private fun validateParameterBindings(methods: List<Method>) {
+    private fun validateParameterBindings(methods: List<MixinMethod>) {
         for (method in methods) {
-            val inject = method.getAnnotation(AsmInject::class.java)
-            val bindings = ParameterMapper.parameterBindings(method)
+            val inject = method.getAnnotation(MixinAnnotations.ASM_INJECT)
+            val bindings = ParameterMapper.parameterBindings(method, hierarchy)
             if (bindings.none { it != null && ParameterMapper.isBinding(it) }) {
                 continue
             }
@@ -355,7 +360,7 @@ class TargetClassContext(
     }
 
     /** 只有普通指令点注入消费 by；在任何类级改写前拒绝其他路径静默丢弃偏移。 */
-    private fun validateAtOffsets(methods: List<Method>) {
+    private fun validateAtOffsets(methods: List<MixinMethod>) {
         for (method in methods) {
             for (annotation in method.declaredAnnotations) {
                 val at = when (annotation) {
@@ -380,7 +385,7 @@ class TargetClassContext(
                 }
                 if (at.by != 0) {
                     throw IllegalStateException(
-                        "@${annotation.annotationClass.simpleName} on ${method.name} does not support At.by=${at.by}",
+                        "$annotation on ${method.name} does not support At.by=${at.by}",
                     )
                 }
             }
@@ -393,10 +398,10 @@ class TargetClassContext(
      * 删除固定在最终阶段执行；预检保证配置错误不会在目标 [ClassNode] 已被部分改写后才暴露。
      */
     private fun buildAsmDeletePlan(
-        methods: List<Method>,
-        fields: List<java.lang.reflect.Field>,
+        methods: List<MixinMethod>,
+        fields: List<kim.der.relaycn.asm.data.MixinField>,
     ): AsmDeletePlan {
-        if (asmInfo.asmClass.getAnnotation(AsmDelete::class.java) != null) {
+        if (asmInfo.asmClass.getAnnotation(MixinAnnotations.ASM_DELETE) != null) {
             throw IllegalStateException(
                 "@AsmDelete on asm class ${asmInfo.asmClass.name} cannot delete target class $className; " +
                     "apply it to a method or field declaration instead",
@@ -405,7 +410,7 @@ class TargetClassContext(
 
         methods
             .firstOrNull { method ->
-                method.getAnnotation(AsmDelete::class.java) != null && hasConflictingAsmDeleteAnnotation(method)
+                method.getAnnotation(MixinAnnotations.ASM_DELETE) != null && hasConflictingAsmDeleteAnnotation(method)
             }?.let { method ->
                 throw IllegalStateException(
                     "@AsmDelete cannot be combined with another transformation annotation on " +
@@ -414,7 +419,7 @@ class TargetClassContext(
             }
         fields
             .firstOrNull { field ->
-                field.getAnnotation(AsmDelete::class.java) != null && hasConflictingAsmDeleteAnnotation(field)
+                field.getAnnotation(MixinAnnotations.ASM_DELETE) != null && hasConflictingAsmDeleteAnnotation(field)
             }?.let { field ->
                 throw IllegalStateException(
                     "@AsmDelete cannot be combined with another field transformation annotation on " +
@@ -424,7 +429,7 @@ class TargetClassContext(
 
         val methodSignatures =
             methods.mapNotNull { method ->
-                val annotation = method.getAnnotation(AsmDelete::class.java) ?: return@mapNotNull null
+                val annotation = method.getAnnotation(MixinAnnotations.ASM_DELETE) ?: return@mapNotNull null
                 val methodSignature = annotation.value.ifEmpty { buildMethodSignature(method) }
                 val (methodName, methodDesc) = parseMethodSignature(methodSignature)
                 if (methodName == "<init>" || methodName == "<clinit>") {
@@ -455,7 +460,7 @@ class TargetClassContext(
             }
         val fieldNames =
             fields.mapNotNull { field ->
-                val annotation = field.getAnnotation(AsmDelete::class.java) ?: return@mapNotNull null
+                val annotation = field.getAnnotation(MixinAnnotations.ASM_DELETE) ?: return@mapNotNull null
                 val fieldName = annotation.value.ifEmpty { field.name }
                 requireTargetField(fieldName)
                 fieldName
@@ -463,12 +468,12 @@ class TargetClassContext(
 
         val removeFieldNames = mutableSetOf<String>()
         methods.forEach { method ->
-            method.getAnnotation(RemoveField::class.java)?.let { annotation ->
+            method.getAnnotation(MixinAnnotations.REMOVE_FIELD)?.let { annotation ->
                 removeFieldNames += annotation.field.ifEmpty { inferFieldNameFromRemoveFieldMethod(method.name) }
             }
         }
         fields.forEach { field ->
-            field.getAnnotation(RemoveField::class.java)?.let { annotation ->
+            field.getAnnotation(MixinAnnotations.REMOVE_FIELD)?.let { annotation ->
                 removeFieldNames += annotation.field.ifEmpty { field.name }
             }
         }
@@ -509,7 +514,7 @@ class TargetClassContext(
 
         val removeMethodSignatures =
             methods.mapNotNull { method ->
-                val annotation = method.getAnnotation(RemoveMethod::class.java) ?: return@mapNotNull null
+                val annotation = method.getAnnotation(MixinAnnotations.REMOVE_METHOD) ?: return@mapNotNull null
                 val selector = annotation.method.ifEmpty { buildMethodSignature(method) }
                 findTargetMethod(selector)?.let { targetMethod -> "${targetMethod.name}${targetMethod.desc}" }
             }.toSet()
@@ -527,7 +532,7 @@ class TargetClassContext(
 
         val generatedMethodReferences = mutableMapOf<String, String>()
         methods.forEach { method ->
-            method.getAnnotation(WrapMethod::class.java)?.let { annotation ->
+            method.getAnnotation(MixinAnnotations.WRAP_METHOD)?.let { annotation ->
                 val targetMethod =
                     if (annotation.method.isNotEmpty()) {
                         findTargetMethod(annotation.method)
@@ -538,19 +543,19 @@ class TargetClassContext(
                     generatedMethodReferences.putIfAbsent("${it.name}${it.desc}", "@WrapMethod")
                 }
             }
-            method.getAnnotation(Invoker::class.java)?.let { annotation ->
+            method.getAnnotation(MixinAnnotations.INVOKER)?.let { annotation ->
                 val targetMethodName = annotation.value.ifEmpty { inferMethodNameFromInvoker(method.name) }
                 if (targetMethodName != "<init>") {
                     generatedMethodReferences.putIfAbsent(
-                        "$targetMethodName${Type.getMethodDescriptor(method)}",
+                        "$targetMethodName${method.descriptor}",
                         "@Invoker",
                     )
                 }
             }
-            method.getAnnotation(Shadow::class.java)?.let { annotation ->
+            method.getAnnotation(MixinAnnotations.SHADOW)?.let { annotation ->
                 val targetMethodName = MixinMemberNames.shadowTargetName(annotation.method, method.name)
                 generatedMethodReferences.putIfAbsent(
-                    "$targetMethodName${Type.getMethodDescriptor(method)}",
+                    "$targetMethodName${method.descriptor}",
                     "@Shadow",
                 )
             }
@@ -564,14 +569,14 @@ class TargetClassContext(
 
         val generatedFieldReferences = mutableMapOf<String, String>()
         methods.forEach { method ->
-            method.getAnnotation(Accessor::class.java)?.let { annotation ->
+            method.getAnnotation(MixinAnnotations.ACCESSOR)?.let { annotation ->
                 val targetFieldName = annotation.value.ifEmpty { inferFieldNameFromMethod(method.name) }
                 generatedFieldReferences.putIfAbsent(targetFieldName, "@Accessor")
             }
         }
         boundFieldNames.forEach { generatedFieldReferences.putIfAbsent(it, "@FieldValue") }
         fields.forEach { field ->
-            field.getAnnotation(Shadow::class.java)?.let { annotation ->
+            field.getAnnotation(MixinAnnotations.SHADOW)?.let { annotation ->
                 val targetFieldName = MixinMemberNames.shadowTargetName(annotation.method, field.name)
                 generatedFieldReferences.putIfAbsent(targetFieldName, "@Shadow")
             }
@@ -604,22 +609,22 @@ class TargetClassContext(
 
         // 检查是否有非静态方法需要实例调用
         val hasNonStaticMethod =
-            asmInfo.asmClass.declaredMethods.any { method ->
-                val isStatic = (method.modifiers and java.lang.reflect.Modifier.STATIC) != 0
+            asmInfo.asmClass.methods.any { method ->
+                val isStatic = (method.modifiers and Opcodes.ACC_STATIC) != 0
                 val hasAnnotation =
                         // 内联代码在目标对象上执行，不需要运行时持有 Mixin 实例。
-                        method.getAnnotation(AsmInject::class.java)?.inline == false ||
-                        method.getAnnotation(ModifyArg::class.java) != null ||
-                        method.getAnnotation(ModifyArgs::class.java) != null ||
-                        method.getAnnotation(ModifyReceiver::class.java) != null ||
-                        method.getAnnotation(WrapOperation::class.java) != null ||
-                        method.getAnnotation(WrapMethod::class.java) != null ||
-                        method.getAnnotation(WrapWithCondition::class.java) != null ||
-                        method.getAnnotation(ModifyExpressionValue::class.java) != null ||
-                        method.getAnnotation(ModifyVariable::class.java) != null ||
-                        method.getAnnotation(Redirect::class.java) != null ||
-                        method.getAnnotation(ModifyReturnValue::class.java) != null ||
-                        method.getAnnotation(ModifyConstant::class.java) != null
+                        method.getAnnotation(MixinAnnotations.ASM_INJECT)?.inline == false ||
+                        method.getAnnotation(MixinAnnotations.MODIFY_ARG) != null ||
+                        method.getAnnotation(MixinAnnotations.MODIFY_ARGS) != null ||
+                        method.getAnnotation(MixinAnnotations.MODIFY_RECEIVER) != null ||
+                        method.getAnnotation(MixinAnnotations.WRAP_OPERATION) != null ||
+                        method.getAnnotation(MixinAnnotations.WRAP_METHOD) != null ||
+                        method.getAnnotation(MixinAnnotations.WRAP_WITH_CONDITION) != null ||
+                        method.getAnnotation(MixinAnnotations.MODIFY_EXPRESSION_VALUE) != null ||
+                        method.getAnnotation(MixinAnnotations.MODIFY_VARIABLE) != null ||
+                        method.getAnnotation(MixinAnnotations.REDIRECT) != null ||
+                        method.getAnnotation(MixinAnnotations.MODIFY_RETURN_VALUE) != null ||
+                        method.getAnnotation(MixinAnnotations.MODIFY_CONSTANT) != null
                 !isStatic && hasAnnotation
             }
 
@@ -630,7 +635,7 @@ class TargetClassContext(
 
         // 创建静态字段名
         val singletonFieldName = "\$asmInstance\$${asmInfo.asmClass.simpleName}"
-        val mixinType = Type.getType(asmInfo.asmClass)
+        val mixinType = asmInfo.asmClass.type
         val singletonFieldDesc = "L${mixinType.internalName};"
 
         // 检查字段是否已存在
@@ -657,14 +662,14 @@ class TargetClassContext(
     private fun applyFields(): Boolean {
         var transformed = false
 
-        for (field in asmInfo.asmClass.declaredFields) {
-            val shadowAnnotation = field.getAnnotation(Shadow::class.java)
-            val mutableAnnotation = field.getAnnotation(Mutable::class.java)
-            val finalAnnotation = field.getAnnotation(Final::class.java)
-            val makeVolatile = field.isAnnotationPresent(VolatileField::class.java)
-            val asmDeleteAnnotation = field.getAnnotation(AsmDelete::class.java)
-            val addFieldAnnotation = field.getAnnotation(AddField::class.java)
-            val removeFieldAnnotation = field.getAnnotation(RemoveField::class.java)
+        for (field in asmInfo.asmClass.fields) {
+            val shadowAnnotation = field.getAnnotation(MixinAnnotations.SHADOW)
+            val mutableAnnotation = field.getAnnotation(MixinAnnotations.MUTABLE)
+            val finalAnnotation = field.getAnnotation(MixinAnnotations.FINAL)
+            val makeVolatile = field.isAnnotationPresent(MixinAnnotations.VOLATILE_FIELD)
+            val asmDeleteAnnotation = field.getAnnotation(MixinAnnotations.ASM_DELETE)
+            val addFieldAnnotation = field.getAnnotation(MixinAnnotations.ADD_FIELD)
+            val removeFieldAnnotation = field.getAnnotation(MixinAnnotations.REMOVE_FIELD)
 
             if (asmDeleteAnnotation != null) {
                 continue
@@ -703,7 +708,7 @@ class TargetClassContext(
      * 应用 @AddField 添加字段。
      */
     private fun applyAddField(
-        field: java.lang.reflect.Field,
+        field: kim.der.relaycn.asm.data.MixinField,
     ): Boolean {
         val targetFieldName = MixinMemberNames.fieldTargetName(field)
         val existingField = classNode.fields.find { it.name == targetFieldName }
@@ -716,7 +721,7 @@ class TargetClassContext(
             FieldNode(
                 toFieldAccess(field),
                 targetFieldName,
-                Type.getDescriptor(field.type),
+                field.descriptor,
                 null,
                 null,
             ),
@@ -724,15 +729,15 @@ class TargetClassContext(
         return true
     }
 
-    private fun toFieldAccess(field: java.lang.reflect.Field): Int {
+    private fun toFieldAccess(field: kim.der.relaycn.asm.data.MixinField): Int {
         var access = field.modifiers and (
-            Modifier.PUBLIC or
-                Modifier.PRIVATE or
-                Modifier.PROTECTED or
-                Modifier.STATIC or
-                Modifier.FINAL or
-                Modifier.VOLATILE or
-                Modifier.TRANSIENT
+            Opcodes.ACC_PUBLIC or
+                Opcodes.ACC_PRIVATE or
+                Opcodes.ACC_PROTECTED or
+                Opcodes.ACC_STATIC or
+                Opcodes.ACC_FINAL or
+                Opcodes.ACC_VOLATILE or
+                Opcodes.ACC_TRANSIENT
         )
 
         if (field.isSynthetic) {
@@ -749,7 +754,7 @@ class TargetClassContext(
      * 应用 Shadow 字段
      */
     private fun applyShadowField(
-        field: java.lang.reflect.Field,
+        field: kim.der.relaycn.asm.data.MixinField,
         annotation: Shadow,
     ) {
         val fieldName = field.name
@@ -763,15 +768,15 @@ class TargetClassContext(
     }
 
     /** 字段指令保留描述符和 opcode，因此同名字段的类型与 static 属性必须一致。 */
-    private fun validateFieldContract(field: java.lang.reflect.Field, targetField: FieldNode, annotationName: String) {
-        val declaredType = Type.getType(field.type)
+    private fun validateFieldContract(field: kim.der.relaycn.asm.data.MixinField, targetField: FieldNode, annotationName: String) {
+        val declaredType = field.type
         val targetType = Type.getType(targetField.desc)
         if (declaredType != targetType) {
             throw IllegalStateException(
                 "$annotationName field ${targetField.name} type ($declaredType) must match target field type ($targetType)",
             )
         }
-        if (Modifier.isStatic(field.modifiers) != (targetField.access and Opcodes.ACC_STATIC != 0)) {
+        if ((field.modifiers and Opcodes.ACC_STATIC != 0) != (targetField.access and Opcodes.ACC_STATIC != 0)) {
             throw IllegalStateException("$annotationName field ${targetField.name} static modifier must match target field in $className")
         }
     }
@@ -780,20 +785,20 @@ class TargetClassContext(
      * 应用 Shadow 方法
      */
     private fun applyShadowMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: Shadow,
     ) {
         val methodName = method.name
         val targetMethodName = MixinMemberNames.shadowTargetName(annotation.method, methodName)
 
         // 验证目标方法是否存在（Shadow 方法只是引用，不需要转换）
-        val methodSignature = "$targetMethodName${Type.getMethodDescriptor(method)}"
+        val methodSignature = "$targetMethodName${method.descriptor}"
         val targetMethod = findShadowTargetMethod(methodSignature)
         if (targetMethod == null) {
             throw IllegalStateException("Shadow method $methodSignature not found in $className")
         }
         // JVM 方法描述符不包含 static 信息，单独校验才能避免改写后调用 opcode 与目标不符。
-        if (Modifier.isStatic(method.modifiers) != (targetMethod.access and Opcodes.ACC_STATIC != 0)) {
+        if ((method.modifiers and Opcodes.ACC_STATIC != 0) != (targetMethod.access and Opcodes.ACC_STATIC != 0)) {
             throw IllegalStateException("Shadow method $methodSignature static modifier must match target method in $className")
         }
     }
@@ -805,7 +810,7 @@ class TargetClassContext(
         var parentName = classNode.superName
         val interfaceNames = classNode.interfaces.toMutableList()
         while (parentName != null && parentName != "java/lang/Object") {
-            val parentClass = loadParentClass(parentName) ?: return null
+            val parentClass = loadParentClass(parentName)
             parentClass.methods.find {
                 "${it.name}${it.desc}" == methodSignature && isShadowInheritedClassMethodVisible(parentName, it)
             }?.let { return it }
@@ -824,7 +829,7 @@ class TargetClassContext(
             if (!visited.add(interfaceName)) {
                 continue
             }
-            val interfaceClass = loadParentClass(interfaceName) ?: continue
+            val interfaceClass = loadParentClass(interfaceName)
             interfaceClass.methods.find {
                 "${it.name}${it.desc}" == methodSignature && isShadowInheritedInterfaceMethodVisible(it)
             }?.let { return it }
@@ -845,7 +850,7 @@ class TargetClassContext(
      * 应用字段修饰符
      */
     private fun applyFieldModifiers(
-        field: java.lang.reflect.Field,
+        field: kim.der.relaycn.asm.data.MixinField,
         mutable: Boolean,
         final: Boolean,
         makeVolatile: Boolean,
@@ -853,8 +858,8 @@ class TargetClassContext(
         val targetFieldName = MixinMemberNames.fieldTargetName(field)
         val targetField = if (makeVolatile) {
             // JVM 字段由名字和描述符共同标识，拒绝把 volatile 加到同名的另一字段。
-            classNode.fields.singleOrNull { it.name == targetFieldName && it.desc == Type.getDescriptor(field.type) }
-                ?: error("VolatileField requires a declared field $className.$targetFieldName:${Type.getDescriptor(field.type)}")
+            classNode.fields.singleOrNull { it.name == targetFieldName && it.desc == field.descriptor }
+                ?: error("VolatileField requires a declared field $className.$targetFieldName:${field.descriptor}")
         } else {
             classNode.fields.find { it.name == targetFieldName } ?: return false
         }
@@ -881,14 +886,14 @@ class TargetClassContext(
      * 应用 @ModifyConstant 修改常量
      */
     private fun applyModifyConstant(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyConstant,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveModifyConstantTargetMethod(method, annotation)
         val injector =
             AsmInjectorFactory.createModifyConstantInjector(
                 method,
-                asmInfo,
+                asmInfo, hierarchy,
                 if (annotation.constant.isEmpty()) null else annotation.constant,
                 annotation.ordinal,
                 annotation.slice,
@@ -912,7 +917,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyConstantTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyConstant,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -942,7 +947,7 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleModifyConstantCandidate(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyConstant,
         targetMethod: MethodNode,
     ): Boolean {
@@ -1037,12 +1042,12 @@ class TargetClassContext(
     }
 
     private fun validateModifyConstantHandlerSignature(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
         constantType: Type,
         nullConstant: Boolean,
     ): Boolean {
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod)
+        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
         if (handlerParamTypes.isEmpty()) {
             return false
         }
@@ -1057,8 +1062,8 @@ class TargetClassContext(
             return false
         }
 
-        val handlerReturnType = Type.getReturnType(handlerMethod)
-        if (!isModifyConstantReturnCompatible(constantType, handlerReturnType, handlerMethod.returnType)) {
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
+        if (!isModifyConstantReturnCompatible(constantType, handlerReturnType)) {
             return false
         }
 
@@ -1094,16 +1099,12 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     private fun isModifyConstantReturnCompatible(
         constantType: Type,
         handlerReturnType: Type,
-        handlerReturnClass: Class<*>,
     ): Boolean {
         if (constantType == handlerReturnType) {
             return true
@@ -1119,10 +1120,7 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val constantClass = loadReferenceClass(constantType)
-            constantClass.isAssignableFrom(handlerReturnClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(constantType, handlerReturnType)
     }
 
     private data class ModifyConstantCandidate(
@@ -1134,7 +1132,7 @@ class TargetClassContext(
      * 应用 @Accessor 访问器
      */
     private fun applyAccessor(
-        method: Method,
+        method: MixinMethod,
         annotation: Accessor,
     ): Boolean {
         val targetFieldName =
@@ -1173,7 +1171,7 @@ class TargetClassContext(
         var parentName = classNode.superName
         val interfaceNames = classNode.interfaces.toMutableList()
         while (parentName != null && parentName != "java/lang/Object") {
-            val parentClass = loadParentClass(parentName) ?: return null
+            val parentClass = loadParentClass(parentName)
             parentClass.fields.find { it.name == fieldName && isAccessorInheritedFieldVisible(parentName, it) }?.let {
                 return AccessorTargetField(
                     parentClass.name,
@@ -1197,7 +1195,7 @@ class TargetClassContext(
             if (!visited.add(interfaceName)) {
                 continue
             }
-            val interfaceClass = loadParentClass(interfaceName) ?: continue
+            val interfaceClass = loadParentClass(interfaceName)
             interfaceClass.fields.find { it.name == fieldName && isAccessorInheritedInterfaceFieldVisible(it) }?.let {
                 return AccessorTargetField(
                     interfaceName,
@@ -1254,7 +1252,7 @@ class TargetClassContext(
      * 应用 @Invoker 调用器
      */
     private fun applyInvoker(
-        method: Method,
+        method: MixinMethod,
         annotation: Invoker,
     ): Boolean {
         val targetMethodName =
@@ -1273,7 +1271,7 @@ class TargetClassContext(
                 }
                     ?: throw IllegalStateException("Invoker target constructor $constructorSignature not found in $className")
             } else {
-                val methodSignature = "$targetMethodName${Type.getMethodDescriptor(method)}"
+                val methodSignature = "$targetMethodName${method.descriptor}"
                 findInvokerTargetMethod(methodSignature)
                     ?: throw IllegalStateException("Invoker target method $targetMethodName not found in $className")
             }
@@ -1344,7 +1342,7 @@ class TargetClassContext(
         var parentName = classNode.superName
         val interfaceNames = classNode.interfaces.toMutableList()
         while (parentName != null && parentName != "java/lang/Object") {
-            val parentClass = loadParentClass(parentName) ?: return null
+            val parentClass = loadParentClass(parentName)
             val parentMethod = parentClass.methods.find { "${it.name}${it.desc}" == methodSignature }
             if (parentMethod != null && isInvokerInheritedMethodVisible(parentName, parentMethod)) {
                 return InvokerTargetMethod(parentName, parentMethod, isInterfaceOwner = false)
@@ -1364,7 +1362,7 @@ class TargetClassContext(
             if (!visited.add(interfaceName)) {
                 continue
             }
-            val interfaceClass = loadParentClass(interfaceName) ?: continue
+            val interfaceClass = loadParentClass(interfaceName)
             val interfaceMethod = interfaceClass.methods.find { "${it.name}${it.desc}" == methodSignature }
             if (interfaceMethod != null && isInvokerInheritedInterfaceMethodVisible(interfaceMethod)) {
                 return InvokerTargetMethod(interfaceName, interfaceMethod, isInterfaceOwner = true)
@@ -1392,7 +1390,7 @@ class TargetClassContext(
      * 生成访问器方法
      */
     private fun generateAccessorMethod(
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         targetField: AccessorTargetField,
         fieldName: String,
     ): MethodNode {
@@ -1401,13 +1399,12 @@ class TargetClassContext(
         val isStatic = (fieldNode.access and Opcodes.ACC_STATIC) != 0
         val fieldType = Type.getType(fieldNode.desc)
         val asmMethodStatic =
-            java.lang.reflect.Modifier
-                .isStatic(asmMethod.modifiers)
+            (asmMethod.modifiers and Opcodes.ACC_STATIC != 0)
 
         // 验证访问器方法签名
         if (isGetter) {
             // Getter 必须返回字段类型且无参数
-            val returnType = Type.getReturnType(asmMethod)
+            val returnType = Type.getReturnType(asmMethod.descriptor)
             if (returnType != fieldType) {
                 throw IllegalStateException("Accessor getter return type ($returnType) must match field type ($fieldType)")
             }
@@ -1416,14 +1413,14 @@ class TargetClassContext(
                 throw IllegalStateException("Accessor setter cannot target interface field $fieldName")
             }
             // Setter 必须返回 void 且有一个参数
-            val returnType = Type.getReturnType(asmMethod)
+            val returnType = Type.getReturnType(asmMethod.descriptor)
             if (returnType != Type.VOID_TYPE) {
                 throw IllegalStateException("Accessor setter must return void")
             }
             if (asmMethod.parameterCount != 1) {
                 throw IllegalStateException("Accessor setter must take exactly 1 argument")
             }
-            val paramType = Type.getType(asmMethod.parameterTypes[0])
+            val paramType = asmMethod.parameterTypes[0]
             if (paramType != fieldType) {
                 throw IllegalStateException("Accessor setter parameter type ($paramType) must match field type ($fieldType)")
             }
@@ -1438,7 +1435,7 @@ class TargetClassContext(
             MethodNode(
                 (Opcodes.ACC_PUBLIC or Opcodes.ACC_SYNTHETIC) or (if (isStatic) Opcodes.ACC_STATIC else 0),
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 null,
                 null,
             )
@@ -1456,7 +1453,7 @@ class TargetClassContext(
             il.add(InstructionUtil.makeReturn(fieldType))
         } else {
             // Setter: 接收参数并设置字段值
-            val mutable = asmMethod.isAnnotationPresent(Mutable::class.java)
+            val mutable = asmMethod.isAnnotationPresent(MixinAnnotations.MUTABLE)
             val finalField = targetField.wasFinalAtTransformStart || (fieldNode.access and Opcodes.ACC_FINAL) != 0
             if (finalField) {
                 if (!mutable) {
@@ -1499,7 +1496,7 @@ class TargetClassContext(
      * 生成调用器方法
      */
     private fun generateInvokerMethod(
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         targetMethod: InvokerTargetMethod,
         methodName: String,
     ): MethodNode {
@@ -1510,8 +1507,7 @@ class TargetClassContext(
         val targetMethodNode = targetMethod.method
         val isStatic = (targetMethodNode.access and Opcodes.ACC_STATIC) != 0
         val asmMethodStatic =
-            java.lang.reflect.Modifier
-                .isStatic(asmMethod.modifiers)
+            (asmMethod.modifiers and Opcodes.ACC_STATIC != 0)
         val paramTypes = Type.getArgumentTypes(targetMethodNode.desc)
         val returnType = Type.getReturnType(targetMethodNode.desc)
         val isInterface = targetMethod.isInterfaceOwner
@@ -1519,8 +1515,8 @@ class TargetClassContext(
         val isSynthetic = (targetMethodNode.access and Opcodes.ACC_SYNTHETIC) != 0
 
         // 验证方法签名匹配
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
-        val asmReturnType = Type.getReturnType(asmMethod)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
+        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!asmParamTypes.contentEquals(paramTypes) || asmReturnType != returnType) {
             throw IllegalStateException("Invoker method signature must match target method signature")
         }
@@ -1534,7 +1530,7 @@ class TargetClassContext(
             MethodNode(
                 (Opcodes.ACC_PUBLIC or Opcodes.ACC_SYNTHETIC) or (if (asmMethodStatic) Opcodes.ACC_STATIC else 0),
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 null,
                 null,
             )
@@ -1596,8 +1592,8 @@ class TargetClassContext(
      *
      * `@Invoker("<init>")` 的 ASM 方法返回类型用于生成工厂方法签名，目标构造器本身始终返回 `void`。
      */
-    private fun buildConstructorSignature(asmMethod: Method): String {
-        val argumentDesc = Type.getArgumentTypes(asmMethod).joinToString(separator = "") { it.descriptor }
+    private fun buildConstructorSignature(asmMethod: MixinMethod): String {
+        val argumentDesc = Type.getArgumentTypes(asmMethod.descriptor).joinToString(separator = "") { it.descriptor }
         return "<init>($argumentDesc)V"
     }
 
@@ -1607,20 +1603,20 @@ class TargetClassContext(
      * 构造器调用器会在目标类中生成一个静态工厂方法，创建目标类实例并调用匹配构造器。
      */
     private fun generateConstructorInvokerMethod(
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         targetMethod: MethodNode,
     ): MethodNode {
-        if (!java.lang.reflect.Modifier.isStatic(asmMethod.modifiers)) {
+        if (!(asmMethod.modifiers and Opcodes.ACC_STATIC != 0)) {
             throw IllegalStateException("Constructor invoker method must be static")
         }
 
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
         val constructorParamTypes = Type.getArgumentTypes(targetMethod.desc)
         if (!asmParamTypes.contentEquals(constructorParamTypes)) {
             throw IllegalStateException("Constructor invoker parameters must match target constructor parameters")
         }
 
-        val returnType = Type.getReturnType(asmMethod)
+        val returnType = Type.getReturnType(asmMethod.descriptor)
         if (!isConstructorInvokerReturnTypeAllowed(returnType)) {
             throw IllegalStateException("Constructor invoker return type must be $className, a declared supertype, or java/lang/Object")
         }
@@ -1629,7 +1625,7 @@ class TargetClassContext(
             MethodNode(
                 Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC or Opcodes.ACC_SYNTHETIC,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 null,
                 null,
             )
@@ -1664,20 +1660,7 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val returnClass = loadReferenceClass(returnType)
-            constructorInvokerDeclaredSupertypes().any { returnClass.isAssignableFrom(it) }
-        }.getOrDefault(false)
-    }
-
-    private fun constructorInvokerDeclaredSupertypes(): List<Class<*>> {
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return sequenceOf(classNode.superName)
-            .plus(classNode.interfaces.asSequence())
-            .filter { it != null && it != "java/lang/Object" }
-            .map { it!!.replace('/', '.') }
-            .mapNotNull { runCatching { Class.forName(it, false, classLoader) }.getOrNull() }
-            .toList()
+        return hierarchy.isAssignableFrom(returnType, Type.getObjectType(className))
     }
 
     private fun ensureGeneratedMethodAbsent(
@@ -1701,14 +1684,14 @@ class TargetClassContext(
      *
      * 这个顺序确保了当 HEAD 注入取消方法时，RETURN 注入不会被执行。
      *
-     * @param method handler 反射方法
+     * @param method handler classfile 方法元数据
      * @param annotation 注入与命中数配置
      * @param copyMethodNames 当前 Mixin 中 Copy 方法的目标名称映射
      * @return 至少命中一次且满足命中数约束时返回 true
      * @throws IllegalStateException 目标无法唯一确定、绑定不兼容或命中数违反约束
      */
     private fun applyInject(
-        method: Method,
+        method: MixinMethod,
         annotation: AsmInject,
         copyMethodNames: Map<String, String>,
     ): Boolean {
@@ -1721,7 +1704,7 @@ class TargetClassContext(
                 injectInlineCode(targetMethod, method, annotation, copyMethodNames)
             } else {
                 // 否则使用普通的注入器在指定位置注入代码
-                val injector = AsmInjectorFactory.createInjector(annotation.target, method, injectionInfo())
+                val injector = AsmInjectorFactory.createInjector(annotation.target, method, injectionInfo(), hierarchy)
                 injector.injectCount(targetMethod)
             }
 
@@ -1735,7 +1718,7 @@ class TargetClassContext(
     }
 
     private fun resolveAsmInjectTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: AsmInject,
         copyMethodNames: Map<String, String>,
     ): Pair<MethodNode, String> {
@@ -1766,7 +1749,7 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleAsmInjectCandidate(
-        method: Method,
+        method: MixinMethod,
         annotation: AsmInject,
         copyMethodNames: Map<String, String>,
         targetMethod: MethodNode,
@@ -1776,7 +1759,7 @@ class TargetClassContext(
             val count = if (annotation.inline) {
                 injectInlineCode(clone, method, annotation, copyMethodNames)
             } else {
-                val injector = AsmInjectorFactory.createInjector(annotation.target, method, injectionInfo())
+                val injector = AsmInjectorFactory.createInjector(annotation.target, method, injectionInfo(), hierarchy)
                 injector.injectCount(clone)
             }
             ParameterBindingValidator.validate(clone, classNode, hierarchy)
@@ -1784,11 +1767,7 @@ class TargetClassContext(
         }
 
     /** 真实注入和候选试注入共享元数据来源，不把本次的可变 ClassNode 放回注册表缓存。 */
-    private fun injectionInfo(): AsmInfo = asmInfo.copy().also {
-        it.targetClassName = classNode.name
-        it.asmClassBytes = asmInfo.asmClassBytes
-        it.targetClassNode = classNode
-    }
+    private fun injectionInfo(): AsmInfo = asmInfo
 
     /**
      * 内联 ASM 方法的字节码到目标方法
@@ -1799,7 +1778,7 @@ class TargetClassContext(
      */
     private fun injectInlineCode(
         target: MethodNode,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         annotation: AsmInject,
         copyMethodNames: Map<String, String>,
     ): Int {
@@ -1902,13 +1881,13 @@ class TargetClassContext(
      * 应用 @ModifyArg 修改参数
      */
     private fun applyModifyArg(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyArg,
     ): Boolean {
         val target = resolveModifyArgTargetMethod(method, annotation)
         val injector = AsmInjectorFactory.createModifyArgInjector(
             method,
-            asmInfo,
+            asmInfo, hierarchy,
             target.index,
             annotation.at,
             annotation.ordinal,
@@ -1932,7 +1911,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyArgTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyArg,
     ): ModifyArgTarget {
         if (annotation.method.isNotEmpty()) {
@@ -1975,7 +1954,7 @@ class TargetClassContext(
     )
 
     private fun resolveModifyArgTarget(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyArg,
         targetMethod: MethodNode,
     ): ModifyArgTarget? =
@@ -1990,7 +1969,7 @@ class TargetClassContext(
         }
 
     private fun isModifyArgTargetCompatible(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyArg,
         targetMethod: MethodNode,
     ): Boolean =
@@ -2003,7 +1982,7 @@ class TargetClassContext(
         }
 
     private fun resolveModifyArgIndex(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyArg,
         targetMethod: MethodNode,
     ): Int {
@@ -2015,7 +1994,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyArgEntryIndex(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyArg,
         targetMethod: MethodNode,
     ): Int {
@@ -2048,14 +2027,14 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleModifyArgInvokeCandidate(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyArg,
         targetMethod: MethodNode,
     ): Boolean =
         runAutoTargetInferenceCandidateCheck {
             val injector = AsmInjectorFactory.createModifyArgInjector(
                 handlerMethod,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.index,
                 annotation.at,
                 annotation.ordinal,
@@ -2065,11 +2044,11 @@ class TargetClassContext(
         }
 
     private fun validateModifyArgEntryHandlerSignature(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
         targetParamType: Type,
     ) {
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod)
+        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
         if (handlerParamTypes.isEmpty() || !isModifyArgParameterCompatible(targetParamType, handlerParamTypes[0])) {
             throw IllegalArgumentException(
                 "@ModifyArg handler ${handlerMethod.name} first parameter must be $targetParamType " +
@@ -2077,8 +2056,8 @@ class TargetClassContext(
             )
         }
 
-        val handlerReturnType = Type.getReturnType(handlerMethod)
-        if (!isModifyArgReturnCompatible(targetParamType, handlerReturnType, handlerMethod.returnType)) {
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
+        if (!isModifyArgReturnCompatible(targetParamType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@ModifyArg handler ${handlerMethod.name} return type $handlerReturnType " +
                     "must match parameter type $targetParamType",
@@ -2121,16 +2100,12 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     private fun isModifyArgReturnCompatible(
         targetParamType: Type,
         handlerReturnType: Type,
-        handlerReturnClass: Class<*>,
     ): Boolean {
         if (targetParamType == handlerReturnType) {
             return true
@@ -2146,23 +2121,20 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val targetParamClass = loadReferenceClass(targetParamType)
-            targetParamClass.isAssignableFrom(handlerReturnClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(targetParamType, handlerReturnType)
     }
 
     /**
      * 应用 @ModifyArgs 修改调用参数组。
      */
     private fun applyModifyArgs(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyArgs,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveModifyArgsTargetMethod(method, annotation)
         val injector = AsmInjectorFactory.createModifyArgsInjector(
             method,
-            asmInfo,
+            asmInfo, hierarchy,
             annotation.at,
             annotation.ordinal,
             annotation.slice,
@@ -2185,7 +2157,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyArgsTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyArgs,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -2215,7 +2187,7 @@ class TargetClassContext(
     }
 
     private fun isModifyArgsTargetCompatible(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyArgs,
         targetMethod: MethodNode,
     ): Boolean =
@@ -2231,11 +2203,11 @@ class TargetClassContext(
         }
 
     private fun validateModifyArgsHandlerSignature(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
     ) {
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod)
-        val argsType = Type.getType(Args::class.java)
+        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
+        val argsType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Args")
         if (handlerParamTypes.isEmpty() || handlerParamTypes[0] != argsType) {
             throw IllegalArgumentException(
                 "@ModifyArgs handler ${handlerMethod.name} first parameter must be Args, " +
@@ -2243,7 +2215,7 @@ class TargetClassContext(
             )
         }
 
-        val handlerReturnType = Type.getReturnType(handlerMethod)
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
         if (handlerReturnType != Type.VOID_TYPE) {
             throw IllegalArgumentException("@ModifyArgs handler ${handlerMethod.name} must return void, actual $handlerReturnType")
         }
@@ -2270,14 +2242,14 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleModifyArgsCandidate(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyArgs,
         targetMethod: MethodNode,
     ): Boolean =
         runAutoTargetInferenceCandidateCheck {
             val injector = AsmInjectorFactory.createModifyArgsInjector(
                 handlerMethod,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.at,
                 annotation.ordinal,
                 annotation.slice,
@@ -2300,23 +2272,20 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
      * 应用 @ModifyReceiver 修改调用 receiver。
      */
     private fun applyModifyReceiver(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyReceiver,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveModifyReceiverTargetMethod(method, annotation)
         val injector = AsmInjectorFactory.createModifyReceiverInjector(
             method,
-            asmInfo,
+            asmInfo, hierarchy,
             annotation.at,
             annotation.ordinal,
             annotation.slice,
@@ -2339,7 +2308,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyReceiverTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyReceiver,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -2369,14 +2338,14 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleModifyReceiverCandidate(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyReceiver,
         targetMethod: MethodNode,
     ): Boolean =
         runAutoTargetInferenceCandidateCheck {
             val injector = AsmInjectorFactory.createModifyReceiverInjector(
                 method,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.at,
                 annotation.ordinal,
                 annotation.slice,
@@ -2400,11 +2369,11 @@ class TargetClassContext(
         }
 
     private fun validateModifyReceiverHandlerSignature(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
         receiverType: Type,
     ) {
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod)
+        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
         if (handlerParamTypes.isEmpty() || !isModifyReceiverParameterCompatible(receiverType, handlerParamTypes[0])) {
             throw IllegalArgumentException(
                 "@ModifyReceiver handler ${handlerMethod.name} first parameter must be $receiverType, " +
@@ -2412,8 +2381,8 @@ class TargetClassContext(
             )
         }
 
-        val handlerReturnType = Type.getReturnType(handlerMethod)
-        if (!isModifyReceiverReturnCompatible(receiverType, handlerReturnType, handlerMethod.returnType)) {
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
+        if (!isModifyReceiverReturnCompatible(receiverType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@ModifyReceiver handler ${handlerMethod.name} return type $handlerReturnType " +
                     "must be compatible with receiver type $receiverType",
@@ -2456,16 +2425,12 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     private fun isModifyReceiverReturnCompatible(
         receiverType: Type,
         handlerReturnType: Type,
-        handlerReturnClass: Class<*>,
     ): Boolean {
         if (handlerReturnType == Type.VOID_TYPE) {
             return false
@@ -2481,23 +2446,20 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val receiverClass = loadReferenceClass(receiverType)
-            receiverClass.isAssignableFrom(handlerReturnClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(receiverType, handlerReturnType)
     }
 
     /**
      * 应用 @WrapOperation 包裹原始操作。
      */
     private fun applyWrapOperation(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapOperation,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveWrapOperationTargetMethod(method, annotation)
         val injector = AsmInjectorFactory.createWrapOperationInjector(
             method,
-            asmInfo,
+            asmInfo, hierarchy,
             annotation.at,
             annotation.ordinal,
             annotation.slice,
@@ -2521,7 +2483,7 @@ class TargetClassContext(
     }
 
     private fun resolveWrapOperationTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapOperation,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -2551,7 +2513,7 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleWrapOperationCandidate(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapOperation,
         targetMethod: MethodNode,
     ): Boolean =
@@ -2565,7 +2527,7 @@ class TargetClassContext(
             }
             val injector = AsmInjectorFactory.createWrapOperationInjector(
                 method,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.at,
                 annotation.ordinal,
                 annotation.slice,
@@ -2578,13 +2540,13 @@ class TargetClassContext(
      * 应用 @WrapWithCondition 条件包裹调用。
      */
     private fun applyWrapWithCondition(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapWithCondition,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveWrapWithConditionTargetMethod(method, annotation)
         val injector = AsmInjectorFactory.createWrapWithConditionInjector(
             method,
-            asmInfo,
+            asmInfo, hierarchy,
             annotation.at,
             annotation.ordinal,
             annotation.slice,
@@ -2607,7 +2569,7 @@ class TargetClassContext(
     }
 
     private fun resolveWrapWithConditionTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapWithCondition,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -2637,14 +2599,14 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleWrapWithConditionCandidate(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapWithCondition,
         targetMethod: MethodNode,
     ): Boolean =
         runAutoTargetInferenceCandidateCheck {
             val injector = AsmInjectorFactory.createWrapWithConditionInjector(
                 method,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.at,
                 annotation.ordinal,
                 annotation.slice,
@@ -2656,13 +2618,13 @@ class TargetClassContext(
      * 应用 @ModifyExpressionValue 修改表达式值。
      */
     private fun applyModifyExpressionValue(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyExpressionValue,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveModifyExpressionValueTargetMethod(method, annotation)
         val injector = AsmInjectorFactory.createModifyExpressionValueInjector(
             method,
-            asmInfo,
+            asmInfo, hierarchy,
             annotation.at,
             annotation.ordinal,
             annotation.slice,
@@ -2685,7 +2647,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyExpressionValueTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyExpressionValue,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -2715,14 +2677,14 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleModifyExpressionValueCandidate(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyExpressionValue,
         targetMethod: MethodNode,
     ): Boolean =
         runAutoTargetInferenceCandidateCheck {
             val injector = AsmInjectorFactory.createModifyExpressionValueInjector(
                 method,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.at,
                 annotation.ordinal,
                 annotation.slice,
@@ -2746,14 +2708,14 @@ class TargetClassContext(
      * 应用 @ModifyVariable 修改局部变量。
      */
     private fun applyModifyVariable(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyVariable,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveModifyVariableTargetMethod(method, annotation)
         val injector =
             AsmInjectorFactory.createModifyVariableInjector(
                 method,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.at.value,
                 annotation.index,
                 annotation.name,
@@ -2779,7 +2741,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyVariableTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyVariable,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -2812,7 +2774,7 @@ class TargetClassContext(
     }
 
     private fun isModifyVariableTargetCompatible(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyVariable,
         targetMethod: MethodNode,
     ): Boolean =
@@ -2826,7 +2788,7 @@ class TargetClassContext(
         }
 
     private fun hasCompatibleModifyVariableInstructionCandidate(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyVariable,
         targetMethod: MethodNode,
     ): Boolean =
@@ -2834,7 +2796,7 @@ class TargetClassContext(
             val injector =
                 AsmInjectorFactory.createModifyVariableInjector(
                     handlerMethod,
-                    asmInfo,
+                    asmInfo, hierarchy,
                     annotation.at.value,
                     annotation.index,
                     annotation.name,
@@ -2846,11 +2808,11 @@ class TargetClassContext(
         }
 
     private fun resolveModifyVariableType(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyVariable,
         targetMethod: MethodNode,
     ): Type {
-        val handlerParams = Type.getArgumentTypes(handlerMethod)
+        val handlerParams = Type.getArgumentTypes(handlerMethod.descriptor)
         if (handlerParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@ModifyVariable handler ${handlerMethod.name} must take at least one argument for the original variable value",
@@ -2938,11 +2900,11 @@ class TargetClassContext(
     }
 
     private fun validateModifyVariableHandlerSignature(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
         variableType: Type,
     ) {
-        val handlerParams = Type.getArgumentTypes(handlerMethod)
+        val handlerParams = Type.getArgumentTypes(handlerMethod.descriptor)
         if (handlerParams.isEmpty() || !isModifyVariableParameterCompatible(variableType, handlerParams[0])) {
             throw IllegalArgumentException(
                 "@ModifyVariable handler ${handlerMethod.name} first parameter must be $variableType " +
@@ -2950,8 +2912,8 @@ class TargetClassContext(
             )
         }
 
-        val handlerReturnType = Type.getReturnType(handlerMethod)
-        if (!isModifyVariableReturnCompatible(variableType, handlerReturnType, handlerMethod.returnType)) {
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
+        if (!isModifyVariableReturnCompatible(variableType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@ModifyVariable handler ${handlerMethod.name} return type $handlerReturnType " +
                     "must match variable type $variableType",
@@ -2994,16 +2956,12 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     private fun isModifyVariableReturnCompatible(
         variableType: Type,
         handlerReturnType: Type,
-        handlerReturnClass: Class<*>,
     ): Boolean {
         if (variableType == handlerReturnType) {
             return true
@@ -3019,17 +2977,14 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val variableClass = loadReferenceClass(variableType)
-            variableClass.isAssignableFrom(handlerReturnClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(variableType, handlerReturnType)
     }
 
     /**
      * 应用 @Redirect 重定向
      */
     private fun applyRedirect(
-        method: Method,
+        method: MixinMethod,
         annotation: Redirect,
     ): Boolean {
         // 组合 target 和 at.target 来构建完整的方法签名
@@ -3039,7 +2994,7 @@ class TargetClassContext(
         val injector =
             AsmInjectorFactory.createRedirectInjector(
                 method,
-                asmInfo,
+                asmInfo, hierarchy,
                 redirectTarget,
                 annotation.at.value,
                 annotation.ordinal,
@@ -3064,7 +3019,7 @@ class TargetClassContext(
     }
 
     private fun resolveRedirectTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: Redirect,
         redirectTarget: String,
     ): Pair<MethodNode, String> {
@@ -3095,7 +3050,7 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleRedirectCandidate(
-        method: Method,
+        method: MixinMethod,
         annotation: Redirect,
         redirectTarget: String,
         targetMethod: MethodNode,
@@ -3104,7 +3059,7 @@ class TargetClassContext(
             val injector =
                 AsmInjectorFactory.createRedirectInjector(
                     method,
-                    asmInfo,
+                    asmInfo, hierarchy,
                     redirectTarget,
                     annotation.at.value,
                     annotation.ordinal,
@@ -3154,7 +3109,7 @@ class TargetClassContext(
      * 多个 @Overwrite 可以依次覆写同一个方法，后面的会覆盖前面的
      */
     private fun applyOverwrite(
-        method: Method,
+        method: MixinMethod,
         annotation: Overwrite,
         copyMethodNames: Map<String, String>,
     ): Boolean {
@@ -3171,7 +3126,7 @@ class TargetClassContext(
 
         // 覆写方法：清空原方法体并替换为 asm 方法的内容
         // 这允许后续的 @Overwrite 再次覆写这个方法
-        val injector = AsmInjectorFactory.createOverwriteInjector(method, asmInfo, copyMethodNames)
+        val injector = AsmInjectorFactory.createOverwriteInjector(method, asmInfo, hierarchy, copyMethodNames)
         return injector.inject(targetMethod)
     }
 
@@ -3181,7 +3136,7 @@ class TargetClassContext(
      * 如果目标方法已存在，会创建失败
      */
     private fun applyCopy(
-        method: Method,
+        method: MixinMethod,
         annotation: Copy,
         copyMethodNames: Map<String, String>,
     ): Boolean {
@@ -3201,7 +3156,7 @@ class TargetClassContext(
         val existingMethod = classNode.methods.find { it.name == methodName && it.desc == methodDesc }
         if (existingMethod != null && copiedMethodName == methodName) {
             System.err.println(
-                "Warning: Method $methodSignature already exists in class $className. " +
+                "Warning: MixinMethod $methodSignature already exists in class $className. " +
                     "Cannot copy method from ${asmInfo.asmClass.name}. Use @Overwrite to replace it.",
             )
             return false
@@ -3218,7 +3173,7 @@ class TargetClassContext(
             )
 
         // 使用 CopyInjector 创建新方法
-        val injector = AsmInjectorFactory.createCopyInjector(method, asmInfo, copyMethodNames)
+        val injector = AsmInjectorFactory.createCopyInjector(method, asmInfo, hierarchy, copyMethodNames)
         val newMethod = injector.createMethod(targetMethod)
 
         // 将新方法添加到目标类
@@ -3227,12 +3182,12 @@ class TargetClassContext(
         return true
     }
 
-    private fun buildCopyMethodNames(methods: List<Method>): Map<String, String> {
+    private fun buildCopyMethodNames(methods: List<MixinMethod>): Map<String, String> {
         val copyMethodNames = mutableMapOf<String, String>()
         val reservedMethodSignatures = classNode.methods.mapTo(mutableSetOf()) { "${it.name}${it.desc}" }
 
         for (method in methods) {
-            val copyAnnotation = method.getAnnotation(Copy::class.java) ?: continue
+            val copyAnnotation = method.getAnnotation(MixinAnnotations.COPY) ?: continue
             val methodSignature =
                 if (copyAnnotation.method.isEmpty()) {
                     buildMethodSignature(method)
@@ -3241,7 +3196,7 @@ class TargetClassContext(
                 }
             val (methodName, methodDesc) = parseMethodSignature(methodSignature)
             val copiedMethodName =
-                if (method.isAnnotationPresent(Unique::class.java) &&
+                if (method.isAnnotationPresent(MixinAnnotations.UNIQUE) &&
                     reservedMethodSignatures.contains("$methodName$methodDesc")
                 ) {
                     nextUniqueCopyMethodName(methodName, methodDesc, reservedMethodSignatures)
@@ -3271,11 +3226,11 @@ class TargetClassContext(
         return candidate
     }
 
-    private fun copyMethodKey(method: Method): String =
-        "${method.name}${Type.getMethodDescriptor(method)}"
+    private fun copyMethodKey(method: MixinMethod): String =
+        "${method.name}${method.descriptor}"
 
     private fun copyMethodAccess(
-        method: Method,
+        method: MixinMethod,
         unique: Boolean,
     ): Int {
         if (!unique) {
@@ -3286,15 +3241,15 @@ class TargetClassContext(
         return Opcodes.ACC_PRIVATE or Opcodes.ACC_SYNTHETIC or copyMethodJvmContractAccess(method)
     }
 
-    private fun copyMethodJvmContractAccess(method: Method): Int {
+    private fun copyMethodJvmContractAccess(method: MixinMethod): Int {
         var access = 0
-        if (Modifier.isStatic(method.modifiers)) {
+        if ((method.modifiers and Opcodes.ACC_STATIC != 0)) {
             access = access or Opcodes.ACC_STATIC
         }
-        if (Modifier.isSynchronized(method.modifiers)) {
+        if (method.modifiers and Opcodes.ACC_SYNCHRONIZED != 0) {
             access = access or Opcodes.ACC_SYNCHRONIZED
         }
-        if (Modifier.isStrict(method.modifiers)) {
+        if (method.modifiers and Opcodes.ACC_STRICT != 0) {
             access = access or Opcodes.ACC_STRICT
         }
         if (method.isVarArgs) {
@@ -3307,7 +3262,7 @@ class TargetClassContext(
      * 应用 @WrapMethod 包裹整个目标方法。
      */
     private fun applyWrapMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapMethod,
     ): Boolean {
         if (annotation.method.isNotEmpty()) {
@@ -3324,7 +3279,7 @@ class TargetClassContext(
     }
 
     private fun resolveWrapMethodTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapMethod,
     ): Pair<MethodNode, String> {
         val inferredSignature = buildWrapMethodSignature(method)
@@ -3356,11 +3311,11 @@ class TargetClassContext(
     }
 
     private fun requireMissingGroupedWrapMethodCount(
-        method: Method,
+        method: MixinMethod,
         annotation: WrapMethod,
         methodSignature: String,
     ): Boolean {
-        if (method.getAnnotation(Group::class.java) == null) {
+        if (method.getAnnotation(MixinAnnotations.GROUP) == null) {
             throw IllegalStateException(buildMissingTargetMethodMessage(methodSignature))
         }
 
@@ -3370,7 +3325,7 @@ class TargetClassContext(
     }
 
     private fun wrapMethod(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
     ) {
         if (targetMethod.name == "<init>" || targetMethod.name == "<clinit>") {
@@ -3429,7 +3384,7 @@ class TargetClassContext(
     }
 
     private fun buildWrapMethodWrapper(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         originalName: String,
         originalAccess: Int,
         originalSignature: String?,
@@ -3447,7 +3402,7 @@ class TargetClassContext(
             )
         val isStaticTarget = (originalAccess and Opcodes.ACC_STATIC) != 0
         val returnType = Type.getReturnType(targetDesc)
-        val handlerReturnType = Type.getReturnType(handlerMethod)
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
         val il = InsnList()
 
         addWrapMethodHandlerOwner(il, handlerMethod)
@@ -3456,9 +3411,9 @@ class TargetClassContext(
         il.add(
             MethodInsnNode(
                 wrapMethodHandlerOpcode(handlerMethod),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 handlerMethod.name,
-                Type.getMethodDescriptor(handlerMethod),
+                handlerMethod.descriptor,
                 false,
             ),
         )
@@ -3473,24 +3428,24 @@ class TargetClassContext(
         return wrapper
     }
 
-    private fun buildWrapMethodSignature(method: Method): String {
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(method)
+    private fun buildWrapMethodSignature(method: MixinMethod): String {
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(method.descriptor)
         val operationIndex = actualParams.indexOfFirst { it == operationType }
         if (operationIndex < 0) {
             throw IllegalStateException("@WrapMethod handler ${method.name} must declare Operation parameter")
         }
         val targetParamTypes = actualParams.take(operationIndex).toTypedArray()
-        return method.name + Type.getMethodDescriptor(Type.getReturnType(method), *targetParamTypes)
+        return method.name + Type.getMethodDescriptor(Type.getReturnType(method.descriptor), *targetParamTypes)
     }
 
     private fun validateWrapMethodHandlerSignature(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
     ) {
         val targetParamTypes = Type.getArgumentTypes(targetMethod.desc)
-        val actualParams = Type.getArgumentTypes(handlerMethod)
-        val operationType = Type.getType(Operation::class.java)
+        val actualParams = Type.getArgumentTypes(handlerMethod.descriptor)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         val operationIndex = targetParamTypes.size
 
         if (actualParams.size != operationIndex + 1 || actualParams[operationIndex] != operationType) {
@@ -3511,7 +3466,7 @@ class TargetClassContext(
         }
 
         val targetReturnType = Type.getReturnType(targetMethod.desc)
-        val handlerReturnType = Type.getReturnType(handlerMethod)
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
         if (!isWrapMethodReturnCompatible(targetReturnType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapMethod handler ${handlerMethod.name} return type mismatch: " +
@@ -3526,7 +3481,7 @@ class TargetClassContext(
         methodDesc: String,
         isStaticTarget: Boolean,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         OperationLinker.append(il, Handle(
             if (isStaticTarget) Opcodes.H_INVOKESTATIC else Opcodes.H_INVOKESPECIAL,
             className, methodName, methodDesc, classNode.access and Opcodes.ACC_INTERFACE != 0,
@@ -3547,13 +3502,13 @@ class TargetClassContext(
 
     private fun addWrapMethodHandlerOwner(
         il: InsnList,
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
     ) {
-        if (Modifier.isStatic(handlerMethod.modifiers)) {
+        if ((handlerMethod.modifiers and Opcodes.ACC_STATIC != 0)) {
             return
         }
 
-        val ownerType = Type.getType(asmInfo.asmClass)
+        val ownerType = asmInfo.asmClass.type
         if (HandlerInstances.singletonField(asmInfo.asmClass) != null) {
             il.add(
                 FieldInsnNode(
@@ -3594,8 +3549,8 @@ class TargetClassContext(
         return count
     }
 
-    private fun wrapMethodHandlerOpcode(handlerMethod: Method): Int =
-        if (Modifier.isStatic(handlerMethod.modifiers)) {
+    private fun wrapMethodHandlerOpcode(handlerMethod: MixinMethod): Int =
+        if ((handlerMethod.modifiers and Opcodes.ACC_STATIC != 0)) {
             Opcodes.INVOKESTATIC
         } else {
             Opcodes.INVOKEVIRTUAL
@@ -3635,10 +3590,7 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     private fun isWrapMethodReturnCompatible(
@@ -3659,70 +3611,29 @@ class TargetClassContext(
 
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
 
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 收集父类和接口的方法信息
      */
     private fun collectParentMethods(): Map<String, List<String>> {
         val result = mutableMapOf<String, List<String>>()
-
-        // 尝试加载父类
-        if (classNode.superName != null && classNode.superName != "java/lang/Object") {
-            try {
-                val parentClassNode = loadParentClass(classNode.superName)
-                if (parentClassNode != null) {
-                    val methods = parentClassNode.methods.map { "${it.name}${it.desc}" }
-                    result[classNode.superName] = methods
-                }
-            } catch (e: Exception) {
-                // 忽略加载失败
-            }
+        val parents = listOfNotNull(classNode.superName).filter { it != "java/lang/Object" } + classNode.interfaces
+        for (name in parents) {
+            val parent = loadParentClass(name)
+            result[name] = parent.methods.map { "${it.name}${it.desc}" }
         }
-
-        // 尝试加载接口
-        for (interfaceName in classNode.interfaces) {
-            try {
-                val interfaceClassNode = loadParentClass(interfaceName)
-                if (interfaceClassNode != null) {
-                    val methods = interfaceClassNode.methods.map { "${it.name}${it.desc}" }
-                    result[interfaceName] = methods
-                }
-            } catch (e: Exception) {
-                // 忽略加载失败
-            }
-        }
-
         return result
     }
 
     /**
      * 加载父类的 ClassNode
      */
-    private fun loadParentClass(parentClassName: String): ClassNode? {
-        return try {
-            val resource = parentClassName + ".class"
-            val inputStream =
-                asmInfo.asmClass.classLoader?.getResourceAsStream(resource)
-                    ?: ClassLoader.getSystemClassLoader().getResourceAsStream(resource)
-                    ?: return null
-
-            val bytes = inputStream.use { it.readBytes() }
-            val reader = ClassReader(bytes)
-            val classNode = ClassNode()
-            reader.accept(classNode, ClassReader.EXPAND_FRAMES)
-            classNode
-        } catch (e: Exception) {
-            null
+    private fun loadParentClass(parentClassName: String): ClassNode {
+        val bytes = checkNotNull(hierarchy.source.read(parentClassName)) { "Missing classfile: $parentClassName" }
+        val reader = ClassReader(bytes)
+        check(reader.className == parentClassName) { "Classfile name mismatch: $parentClassName" }
+        return ClassNode().also {
+            reader.accept(it, ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
         }
     }
 
@@ -3730,12 +3641,12 @@ class TargetClassContext(
      * 应用 @ModifyReturnValue 修改返回值
      */
     private fun applyModifyReturnValue(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyReturnValue,
     ): Boolean {
         val (targetMethod, methodSignature) = resolveModifyReturnValueTargetMethod(method, annotation)
         val injector =
-            AsmInjectorFactory.createModifyReturnValueInjector(method, asmInfo, annotation.ordinal, annotation.slice)
+            AsmInjectorFactory.createModifyReturnValueInjector(method, asmInfo, hierarchy, annotation.ordinal, annotation.slice)
         val injectionCount = injector.injectCount(targetMethod)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyReturnValueCount(
@@ -3754,7 +3665,7 @@ class TargetClassContext(
     }
 
     private fun resolveModifyReturnValueTargetMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: ModifyReturnValue,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
@@ -3784,7 +3695,7 @@ class TargetClassContext(
     }
 
     private fun hasCompatibleModifyReturnValueCandidate(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         annotation: ModifyReturnValue,
         targetMethod: MethodNode,
     ): Boolean =
@@ -3792,7 +3703,7 @@ class TargetClassContext(
             validateModifyReturnValueHandlerSignature(handlerMethod, targetMethod)
             val injector = AsmInjectorFactory.createModifyReturnValueInjector(
                 handlerMethod,
-                asmInfo,
+                asmInfo, hierarchy,
                 annotation.ordinal,
                 annotation.slice,
             )
@@ -3800,7 +3711,7 @@ class TargetClassContext(
         }
 
     private fun validateModifyReturnValueHandlerSignature(
-        handlerMethod: Method,
+        handlerMethod: MixinMethod,
         targetMethod: MethodNode,
     ) {
         val targetReturnType = Type.getReturnType(targetMethod.desc)
@@ -3808,15 +3719,15 @@ class TargetClassContext(
             throw IllegalArgumentException("@ModifyReturnValue cannot modify void target ${targetMethod.name}${targetMethod.desc}")
         }
 
-        val handlerReturnType = Type.getReturnType(handlerMethod)
-        if (!isModifyReturnValueReturnCompatible(targetReturnType, handlerReturnType, handlerMethod.returnType)) {
+        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
+        if (!isModifyReturnValueReturnCompatible(targetReturnType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@ModifyReturnValue handler ${handlerMethod.name} return type $handlerReturnType " +
                     "must be compatible with target return type $targetReturnType",
             )
         }
 
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod)
+        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
         val firstParamIsReturnValue =
             handlerParamTypes.isNotEmpty() && isModifyReturnValueParameterCompatible(targetReturnType, handlerParamTypes[0])
         val targetParamStart = if (firstParamIsReturnValue) 1 else 0
@@ -3856,16 +3767,12 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     private fun isModifyReturnValueReturnCompatible(
         targetReturnType: Type,
         handlerReturnType: Type,
-        handlerReturnClass: Class<*>,
     ): Boolean {
         if (targetReturnType == handlerReturnType) {
             return true
@@ -3881,10 +3788,7 @@ class TargetClassContext(
         ) {
             return true
         }
-        return runCatching {
-            val targetClass = loadReferenceClass(targetReturnType)
-            targetClass.isAssignableFrom(handlerReturnClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(targetReturnType, handlerReturnType)
     }
 
     /**
@@ -3922,10 +3826,10 @@ class TargetClassContext(
             ?: throw IllegalStateException(buildMissingTargetFieldMessage(fieldName))
 
     private fun recordGroupCount(
-        method: Method,
+        method: MixinMethod,
         injectionCount: Int,
     ): Boolean {
-        val group = method.getAnnotation(Group::class.java) ?: return false
+        val group = method.getAnnotation(MixinAnnotations.GROUP) ?: return false
         validateGroupAnnotation(group, method)
 
         val state =
@@ -3946,7 +3850,7 @@ class TargetClassContext(
 
     private fun validateGroupAnnotation(
         group: Group,
-        method: Method,
+        method: MixinMethod,
     ) {
         if (group.name.isBlank()) {
             throw IllegalStateException("@Group on handler ${method.name} must declare a non-blank name in class $className")
@@ -3992,7 +3896,7 @@ class TargetClassContext(
     private fun requireAsmInjectCount(
         injectionCount: Int,
         annotation: AsmInject,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4008,7 +3912,7 @@ class TargetClassContext(
     private fun requireModifyArgCount(
         injectionCount: Int,
         annotation: ModifyArg,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4024,7 +3928,7 @@ class TargetClassContext(
     private fun requireModifyArgsCount(
         injectionCount: Int,
         annotation: ModifyArgs,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4040,7 +3944,7 @@ class TargetClassContext(
     private fun requireModifyExpressionValueCount(
         injectionCount: Int,
         annotation: ModifyExpressionValue,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4056,7 +3960,7 @@ class TargetClassContext(
     private fun requireModifyReceiverCount(
         injectionCount: Int,
         annotation: ModifyReceiver,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4072,7 +3976,7 @@ class TargetClassContext(
     private fun requireWrapOperationCount(
         injectionCount: Int,
         annotation: WrapOperation,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4088,7 +3992,7 @@ class TargetClassContext(
     private fun requireWrapMethodCount(
         injectionCount: Int,
         annotation: WrapMethod,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4104,7 +4008,7 @@ class TargetClassContext(
     private fun requireWrapWithConditionCount(
         injectionCount: Int,
         annotation: WrapWithCondition,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4120,7 +4024,7 @@ class TargetClassContext(
     private fun requireModifyVariableCount(
         injectionCount: Int,
         annotation: ModifyVariable,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4136,7 +4040,7 @@ class TargetClassContext(
     private fun requireModifyReturnValueCount(
         injectionCount: Int,
         annotation: ModifyReturnValue,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4152,7 +4056,7 @@ class TargetClassContext(
     private fun requireModifyConstantCount(
         injectionCount: Int,
         annotation: ModifyConstant,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4168,7 +4072,7 @@ class TargetClassContext(
     private fun requireRedirectCount(
         injectionCount: Int,
         annotation: Redirect,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean =
         requireHandlerCount(
@@ -4184,7 +4088,7 @@ class TargetClassContext(
     private fun requireInjectorMatched(
         injectionCount: Int,
         annotationName: String,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
     ): Boolean {
         if (recordGroupCount(method, injectionCount)) {
@@ -4202,7 +4106,7 @@ class TargetClassContext(
     private fun requireHandlerCount(
         injectionCount: Int,
         annotationName: String,
-        method: Method,
+        method: MixinMethod,
         targetMethodSignature: String,
         require: Int,
         allow: Int,
@@ -4320,7 +4224,7 @@ class TargetClassContext(
      * 应用 @RemoveField 移除字段。
      */
     private fun applyRemoveField(
-        field: java.lang.reflect.Field,
+        field: kim.der.relaycn.asm.data.MixinField,
         annotation: RemoveField,
     ): Boolean {
         val targetFieldName =
@@ -4334,7 +4238,7 @@ class TargetClassContext(
      * 应用 @RemoveField 移除字段。
      */
     private fun applyRemoveField(
-        method: Method,
+        method: MixinMethod,
         annotation: RemoveField,
     ): Boolean {
         val targetFieldName =
@@ -4348,7 +4252,7 @@ class TargetClassContext(
      * 应用 @RemoveMethod 移除方法
      */
     private fun applyRemoveMethod(
-        method: Method,
+        method: MixinMethod,
         annotation: RemoveMethod,
     ): Boolean {
         val methodSignature =
@@ -4362,43 +4266,24 @@ class TargetClassContext(
         return removeTargetMethod(methodSignature)
     }
 
-    private fun hasConflictingAsmDeleteAnnotation(method: Method): Boolean =
-        method.annotations.any { annotation ->
-            annotation.annotationClass.java != AsmDelete::class.java &&
-                annotation.annotationClass.java in setOf(
-                    Group::class.java,
-                    RemoveMethod::class.java,
-                    RemoveField::class.java,
-                    RemoveSynchronized::class.java,
-                    AsmInject::class.java,
-                    ModifyArg::class.java,
-                    ModifyArgs::class.java,
-                    ModifyReceiver::class.java,
-                    WrapOperation::class.java,
-                    WrapMethod::class.java,
-                    WrapWithCondition::class.java,
-                    ModifyExpressionValue::class.java,
-                    ModifyVariable::class.java,
-                    Redirect::class.java,
-                    Overwrite::class.java,
-                    Copy::class.java,
-                    Unique::class.java,
-                    Mutable::class.java,
-                    ModifyReturnValue::class.java,
-                    ModifyConstant::class.java,
-                    Accessor::class.java,
-                    Invoker::class.java,
-                    Shadow::class.java,
-                )
-        }
+    private fun hasConflictingAsmDeleteAnnotation(method: MixinMethod): Boolean = listOf(
+        MixinAnnotations.GROUP, MixinAnnotations.REMOVE_METHOD, MixinAnnotations.REMOVE_FIELD,
+        MixinAnnotations.REMOVE_SYNCHRONIZED, MixinAnnotations.ASM_INJECT, MixinAnnotations.MODIFY_ARG,
+        MixinAnnotations.MODIFY_ARGS, MixinAnnotations.MODIFY_RECEIVER, MixinAnnotations.WRAP_OPERATION,
+        MixinAnnotations.WRAP_METHOD, MixinAnnotations.WRAP_WITH_CONDITION, MixinAnnotations.MODIFY_EXPRESSION_VALUE,
+        MixinAnnotations.MODIFY_VARIABLE, MixinAnnotations.REDIRECT, MixinAnnotations.OVERWRITE,
+        MixinAnnotations.COPY, MixinAnnotations.UNIQUE, MixinAnnotations.MUTABLE,
+        MixinAnnotations.MODIFY_RETURN_VALUE, MixinAnnotations.MODIFY_CONSTANT, MixinAnnotations.ACCESSOR,
+        MixinAnnotations.INVOKER, MixinAnnotations.SHADOW,
+    ).any(method::isAnnotationPresent)
 
-    private fun hasConflictingAsmDeleteAnnotation(field: java.lang.reflect.Field): Boolean =
-        field.getAnnotation(AddField::class.java) != null ||
-            field.getAnnotation(RemoveField::class.java) != null ||
-            field.getAnnotation(Shadow::class.java) != null ||
-            field.getAnnotation(Unique::class.java) != null ||
-            field.getAnnotation(Mutable::class.java) != null ||
-            field.getAnnotation(Final::class.java) != null
+    private fun hasConflictingAsmDeleteAnnotation(field: kim.der.relaycn.asm.data.MixinField): Boolean =
+        field.getAnnotation(MixinAnnotations.ADD_FIELD) != null ||
+            field.getAnnotation(MixinAnnotations.REMOVE_FIELD) != null ||
+            field.getAnnotation(MixinAnnotations.SHADOW) != null ||
+            field.getAnnotation(MixinAnnotations.UNIQUE) != null ||
+            field.getAnnotation(MixinAnnotations.MUTABLE) != null ||
+            field.getAnnotation(MixinAnnotations.FINAL) != null
 
     private fun removeTargetMethod(methodSignature: String): Boolean {
         val targetMethod = findTargetMethod(methodSignature)
@@ -4417,7 +4302,7 @@ class TargetClassContext(
      * 应用 @RemoveSynchronized 移除方法同步
      */
     private fun applyRemoveSynchronized(
-        method: Method,
+        method: MixinMethod,
         annotation: RemoveSynchronized,
     ): Boolean {
         val methodSignature =
@@ -4494,11 +4379,11 @@ class TargetClassContext(
 
     /**
      * 构建方法签名
-     * 从 Java Method 对象构建 ASM 方法签名
+     * 从 Java MixinMethod 对象构建 ASM 方法签名
      */
-    private fun buildMethodSignature(method: Method): String {
+    private fun buildMethodSignature(method: MixinMethod): String {
         val methodName = method.name
-        val methodDesc = Type.getMethodDescriptor(method)
+        val methodDesc = method.descriptor
         return "$methodName$methodDesc"
     }
 
@@ -4606,7 +4491,7 @@ class TargetClassContext(
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESTATIC,
-                Type.getInternalName(DefaultReturnValueProvider::class.java),
+                "kim/der/relaycn/asm/injector/impl/DefaultReturnValueProvider",
                 "defaultValue",
                 "(Ljava/lang/Class;)Ljava/lang/Object;",
             ),
@@ -4682,8 +4567,8 @@ class TargetClassContext(
         var transformed = false
 
         // 收集所有 @Redirect 注解的方法
-        val redirectMethods = asmInfo.asmClass.declaredMethods.filter { method ->
-            method.getAnnotation(Redirect::class.java) != null
+        val redirectMethods = asmInfo.asmClass.methods.filter { method ->
+            method.getAnnotation(MixinAnnotations.REDIRECT) != null
         }
 
         if (redirectMethods.isEmpty()) {
@@ -4697,7 +4582,7 @@ class TargetClassContext(
 
         // 为每个 @Redirect 方法应用到所有目标方法
         for (redirectMethod in redirectMethods) {
-            val redirectAnnotation = redirectMethod.getAnnotation(Redirect::class.java) ?: continue
+            val redirectAnnotation = redirectMethod.getAnnotation(MixinAnnotations.REDIRECT) ?: continue
 
             // 构建重定向目标
             val redirectTarget = buildRedirectTarget(redirectAnnotation.target, redirectAnnotation.at.target)
@@ -4708,7 +4593,7 @@ class TargetClassContext(
                 val injector =
                     AsmInjectorFactory.createRedirectInjector(
                         redirectMethod,
-                        asmInfo,
+                        asmInfo, hierarchy,
                         redirectTarget,
                         redirectAnnotation.at.value,
                         redirectAnnotation.ordinal,

@@ -73,6 +73,7 @@ abstract class AsmTransformer {
         val reader = ClassReader(basicClass)
         val node = ClassNode()
         reader.accept(node, ClassReader.EXPAND_FRAMES)
+        require(node.name == className) { "Expected classfile $className, got ${node.name}" }
         return ReadClassResult(node, reader)
     }
 
@@ -82,7 +83,7 @@ abstract class AsmTransformer {
      * 该入口不复用 [ClassReader]，适合由外部构造或无法拿到读取器的 [ClassNode]。
      *
      * @param classNode ClassNode 要写入
-     * @param loader 类加载器（可选）
+     * @param source 依赖字节码来源
      * @return 生成的字节码
      * @throws RuntimeException 字节码写入或 frame 计算失败时透出底层异常
      *
@@ -91,8 +92,8 @@ abstract class AsmTransformer {
      */
     protected fun writeClass(
         classNode: ClassNode,
-        loader: ClassLoader? = null,
-    ): ByteArray = writeClass(classNode, loader, null)
+        source: ClassFileSource,
+    ): ByteArray = writeClass(classNode, ClassHierarchy(source, classNode), null)
 
     /**
      * 将 [ClassNode] 写入为字节码，可复用本次读取得到的 [ClassReader]。
@@ -100,7 +101,7 @@ abstract class AsmTransformer {
      * 写入时使用 [ClassWriter.COMPUTE_FRAMES]，并通过 [SafeClassWriter] 解析公共父类。
      *
      * @param classNode ClassNode 要写入
-     * @param loader 类加载器（可选）
+     * @param source 依赖字节码来源
      * @param classReader 同一次读取产生的 ClassReader（可选）
      * @return 生成的字节码
      * @throws RuntimeException 字节码写入或 frame 计算失败时透出底层异常
@@ -110,10 +111,10 @@ abstract class AsmTransformer {
      */
     protected fun writeClass(
         classNode: ClassNode,
-        loader: ClassLoader? = null,
+        source: ClassFileSource,
         classReader: ClassReader? = null,
     ): ByteArray {
-        val hierarchy = ClassHierarchy(ClassFileSource.fromLoader(loader), classNode)
+        val hierarchy = ClassHierarchy(source, classNode)
         return writeClass(classNode, hierarchy, classReader)
     }
 
@@ -142,7 +143,7 @@ abstract class AsmTransformer {
      *
      * @param className 类名（内部名称）
      * @param classfileBuffer 原始字节码
-     * @param loader 类加载器（可选）
+     * @param source 本次转换的依赖字节码来源
      * @return 转换后的字节码，如果未转换则返回原字节码
      * @throws RuntimeException 转换或写回失败时可抛出实现方定义的运行时异常
      *
@@ -152,7 +153,7 @@ abstract class AsmTransformer {
     abstract fun transform(
         className: String,
         classfileBuffer: ByteArray,
-        loader: ClassLoader?,
+        source: ClassFileSource,
     ): ByteArray
 
     /**

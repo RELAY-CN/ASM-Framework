@@ -63,7 +63,7 @@ class AsmProcessor : AsmTransformer() {
 
         // 删除和绑定可能属于不同优先级的 Mixin；约束覆盖整次转换，不能只检查当前 Mixin。
         val boundFieldNames = asms.flatMap { info ->
-            info.asmClass.declaredMethods.flatMap { method ->
+            info.asmClass.methods.flatMap { method ->
                 method.parameterAnnotations.flatMap { annotations ->
                     annotations.filterIsInstance<FieldValue>().map { it.value }
                 }
@@ -93,7 +93,7 @@ class AsmProcessor : AsmTransformer() {
      *
      * @param className 类名（内部名称）
      * @param classfileBuffer 原始 classfile 字节码
-     * @param loader 目标类加载器；可为 `null`
+     * @param source 本次转换唯一的依赖字节码来源；可直接使用内存或离线 classfile
      * @return 转换后的字节码；未转换时返回原始字节码
      * @throws AsmTransformException ASM 应用失败时抛出
      *
@@ -103,7 +103,7 @@ class AsmProcessor : AsmTransformer() {
     override fun transform(
         className: String,
         classfileBuffer: ByteArray,
-        loader: ClassLoader?,
+        source: ClassFileSource,
     ): ByteArray {
         val asms = AsmRegistry.getForTarget(className)
         if (asms.isEmpty()) {
@@ -111,8 +111,8 @@ class AsmProcessor : AsmTransformer() {
         }
 
         val readResult = readClassWithReader(className, classfileBuffer)
-        // 入口加载器只转换一次；参数验证和写帧共享来源及当前目标节点。
-        val hierarchy = ClassHierarchy(ClassFileSource.fromLoader(loader), readResult.classNode)
+        // 参数验证和写帧共享来源及当前目标节点，禁止从 handler 选择另一套类型视图。
+        val hierarchy = ClassHierarchy(source, readResult.classNode)
         val transformed = applyAsms(className, readResult.classNode, asms, hierarchy)
 
         return if (transformed) {

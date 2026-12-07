@@ -3,6 +3,8 @@
  */
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.fixture.StaticShadowReferenceFixtures.*
 import kim.der.relaycn.asm.transformer.AsmProcessor
@@ -253,8 +255,8 @@ class MemberMappingContractTest {
         fieldAccess: Int = Opcodes.ACC_PUBLIC,
         methodAccess: Int = Opcodes.ACC_PUBLIC,
     ): ByteArray {
-        AsmRegistry.register(mixin)
-        return AsmProcessor().transform("MemberTarget", targetBytes(fieldDesc, fieldAccess, methodAccess), javaClass.classLoader)
+        TestMixins.register(mixin)
+        return AsmProcessor().transform("MemberTarget", targetBytes(fieldDesc, fieldAccess, methodAccess), TestMixins.source(javaClass))
     }
 
     private fun define(bytes: ByteArray): Class<*> {

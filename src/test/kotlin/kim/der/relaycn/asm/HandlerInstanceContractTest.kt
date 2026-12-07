@@ -3,6 +3,8 @@
  */
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.fixture.SingletonHandlerFixtures
@@ -70,20 +72,17 @@ class HandlerInstanceContractTest {
     }
 
     @Test
-    fun protectedInstanceHelperStillSupportsNonPublicSingletonClasses() {
-        val injector = object : AbstractAsmInjector(
-            TestReflection.method(HiddenSingleton::class.java, "head()V"),
-            AsmInfo(HiddenSingleton::class.java, listOf(TARGET)),
-        ) {
-            override fun inject(target: MethodNode) = false
-            fun instance(): Any = getAsmInstance()
-        }
-        assertSame(HiddenSingleton, injector.instance())
+    fun singletonReceiverIsIdentifiedFromFieldMetadata() {
+        val metadata = TestMixins.metadata(HiddenSingleton::class.java)
+        val field = kim.der.relaycn.asm.injector.util.HandlerInstances.singletonField(metadata)
+        assertNotNull(field)
+        assertEquals("INSTANCE", field!!.name)
+        assertEquals(metadata.type, field.type)
     }
 
     private fun transform(mixin: Class<*>): Class<*> {
-        AsmRegistry.register(mixin)
-        return TestBytecode.verifyAndLoad(AsmProcessor().transform(TARGET, targetBytes(), javaClass.classLoader))
+        TestMixins.register(mixin)
+        return TestBytecode.verifyAndLoad(AsmProcessor().transform(TARGET, targetBytes(), TestMixins.source(javaClass)))
     }
 
     private fun targetBytes(): ByteArray = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS).apply {
@@ -106,7 +105,7 @@ class HandlerInstanceContractTest {
         private const val TARGET = SingletonHandlerFixtures.TARGET
     }
 
-    // 仅验证受保护的反射兼容入口；非公开 handler 不能从其他类的生成字节码直接访问。
+    // 元数据识别不要求初始化单例；跨类访问限制仍由生成代码的访问契约决定。
     private object HiddenSingleton {
         fun head() = Unit
     }

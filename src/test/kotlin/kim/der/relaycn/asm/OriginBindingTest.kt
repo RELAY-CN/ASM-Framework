@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.fixture.ConvenienceFixtures
@@ -95,9 +97,12 @@ class OriginBindingTest {
                 ClassReader(it).accept(target, ClassReader.EXPAND_FRAMES)
             }
         }
-        val handler = TestReflection.method(ObserveMixin::class.java, "$handlerName(Ljava/lang/String;JI)V")
-        val point = handler.getAnnotation(AsmInject::class.java).target
-        val injector = AsmInjectorFactory.createInjector(point, handler, AsmInfo(ObserveMixin::class.java, listOf(JAVA_TARGET)))
+        val handler = TestMixins.method(ObserveMixin::class.java, "$handlerName(Ljava/lang/String;JI)V")
+        val point = handler.getAnnotation(kim.der.relaycn.asm.data.MixinAnnotations.ASM_INJECT)!!.target
+        val injector = AsmInjectorFactory.createInjector(
+            point, handler, TestMixins.info(ObserveMixin::class.java, listOf(JAVA_TARGET)),
+            TestMixins.hierarchy(javaClass),
+        )
         assertEquals(1, injector.injectCount(node.methods.single { it.name == "unique" }))
         val writer = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS)
         node.accept(writer)
@@ -138,8 +143,8 @@ class OriginBindingTest {
             ClassReader(source).accept(writer, ClassReader.SKIP_DEBUG)
             source = writer.toByteArray()
         }
-        AsmRegistry.register(mixin)
-        return AsmProcessor().transform(name, source, javaClass.classLoader)
+        TestMixins.register(mixin)
+        return AsmProcessor().transform(name, source, TestMixins.source(javaClass))
     }
 
     companion object {

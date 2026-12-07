@@ -4,6 +4,8 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.mixin.*
 import kim.der.relaycn.asm.transformer.AsmProcessor
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -33,7 +35,7 @@ class TestMixin {
     @Test
     fun testOverwrite() {
         AsmRegistry.clear()
-        AsmRegistry.register(OverwriteMixin::class.java)
+        TestMixins.register(OverwriteMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -65,7 +67,7 @@ class TestMixin {
     @Test
     fun testInject() {
         AsmRegistry.clear()
-        AsmRegistry.register(InjectMixin::class.java)
+        TestMixins.register(InjectMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -87,7 +89,7 @@ class TestMixin {
     @Test
     fun testInvokeInject() {
         AsmRegistry.clear()
-        AsmRegistry.register(InvokeInjectMixin::class.java)
+        TestMixins.register(InvokeInjectMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -106,7 +108,7 @@ class TestMixin {
     @Test
     fun testModifyArg() {
         AsmRegistry.clear()
-        AsmRegistry.register(ModifyArgMixin::class.java)
+        TestMixins.register(ModifyArgMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -128,7 +130,7 @@ class TestMixin {
     @Test
     fun testModifyReturnValue() {
         AsmRegistry.clear()
-        AsmRegistry.register(ModifyReturnValueMixin::class.java)
+        TestMixins.register(ModifyReturnValueMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -160,7 +162,7 @@ class TestMixin {
     @Test
     fun testAccessor() {
         AsmRegistry.clear()
-        AsmRegistry.register(AccessorMixin::class.java)
+        TestMixins.register(AccessorMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -202,7 +204,7 @@ class TestMixin {
     @Test
     fun testInvoker() {
         AsmRegistry.clear()
-        AsmRegistry.register(InvokerMixin::class.java)
+        TestMixins.register(InvokerMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -235,7 +237,7 @@ class TestMixin {
     @Test
     fun testShadow() {
         AsmRegistry.clear()
-        AsmRegistry.register(ShadowMixin::class.java)
+        TestMixins.register(ShadowMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -257,7 +259,7 @@ class TestMixin {
     @Test
     fun testAccessorShadowCombined() {
         AsmRegistry.clear()
-        AsmRegistry.register(AccessorShadowMixin::class.java)
+        TestMixins.register(AccessorShadowMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -294,7 +296,7 @@ class TestMixin {
     @Test
     fun testRedirect() {
         AsmRegistry.clear()
-        AsmRegistry.register(RedirectMixin::class.java)
+        TestMixins.register(RedirectMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -327,7 +329,7 @@ class TestMixin {
     @Test
     fun testThisAccess() {
         AsmRegistry.clear()
-        AsmRegistry.register(ThisAccessMixin::class.java)
+        TestMixins.register(ThisAccessMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -349,8 +351,8 @@ class TestMixin {
     @Test
     fun testMultipleMixins() {
         AsmRegistry.clear()
-        AsmRegistry.register(ModifyReturnValueMixin::class.java)
-        AsmRegistry.register(ModifyArgMixin::class.java)
+        TestMixins.register(ModifyReturnValueMixin::class.java)
+        TestMixins.register(ModifyArgMixin::class.java)
         val originalBytes = loadLegacyClass()
         val transformed = transformClass(originalBytes)
 
@@ -598,7 +600,7 @@ class TestMixin {
 
         for ((name, mixinClass) in mixins) {
             AsmRegistry.clear()
-            AsmRegistry.register(mixinClass)
+            TestMixins.register(mixinClass)
             val transformed = transformClass(originalBytes)
             val outputFile = outputDir.resolve("Test_$name.class")
             Files.write(outputFile, transformed)
@@ -607,8 +609,8 @@ class TestMixin {
 
         // 生成多个 Mixin 组合的 class
         AsmRegistry.clear()
-        AsmRegistry.register(ModifyReturnValueMixin::class.java)
-        AsmRegistry.register(ModifyArgMixin::class.java)
+        TestMixins.register(ModifyReturnValueMixin::class.java)
+        TestMixins.register(ModifyArgMixin::class.java)
         val combined = transformClass(originalBytes)
         val combinedFile = outputDir.resolve("Test_MultipleMixins.class")
         Files.write(combinedFile, combined)
@@ -639,7 +641,7 @@ class TestMixin {
             .readAllBytes()
 
     private fun transformClass(originalBytes: ByteArray): ByteArray = 
-        asmProcessor.transform("Test", originalBytes, testClassLoader)
+        asmProcessor.transform("Test", originalBytes, kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(testClassLoader))
 
     private fun loadClass(
         transformedBytes: ByteArray,

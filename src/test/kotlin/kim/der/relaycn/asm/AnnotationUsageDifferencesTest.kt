@@ -3,6 +3,8 @@
  */
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.fixture.AnnotationUsageFixtures.*
 import kim.der.relaycn.asm.fixture.KotlinAnnotationUsageFixtures
@@ -122,8 +124,8 @@ class AnnotationUsageDifferencesTest {
         removed.getMethod("run").invoke(instance)
         assertEquals(1, removed.getField("calls").getInt(instance))
         AsmRegistry.clear()
-        AsmRegistry.register(RemoveRunnable::class.java)
-        AsmRegistry.register(AddRunnable::class.java)
+        TestMixins.register(RemoveRunnable::class.java)
+        TestMixins.register(AddRunnable::class.java)
         val restored = define(RunnableTarget::class.java,
             transformBytes(RunnableTarget::class.java, RemoveRunnable::class.java, AddRunnable::class.java))
         val runnable = restored.getConstructor().newInstance() as Runnable
@@ -155,7 +157,7 @@ class AnnotationUsageDifferencesTest {
         val type = transform(InterfaceGetter::class.java, Constants::class.java)
         assertEquals(7, type.getMethod("read").invoke(null))
         AsmRegistry.clear()
-        AsmRegistry.register(InterfaceSetter::class.java)
+        TestMixins.register(InterfaceSetter::class.java)
         val error = assertThrows(AsmTransformException::class.java) { transformBytes(Constants::class.java) }
         assertTrue(error.cause!!.message!!.contains("interface field"), error.toString())
     }
@@ -171,7 +173,7 @@ class AnnotationUsageDifferencesTest {
     @ParameterizedTest
     @MethodSource("unsupportedOffsets")
     fun unsupportedAtOffsetsFailDuringTransform(mixin: Class<*>) {
-        AsmRegistry.register(mixin)
+        TestMixins.register(mixin)
         val error = assertThrows(AsmTransformException::class.java) { transformBytes(Calls::class.java) }
         assertTrue(error.cause!!.message!!.contains("by"), error.toString())
     }
@@ -195,7 +197,7 @@ class AnnotationUsageDifferencesTest {
     /** 同时检查方法标志、同步块指令与副作用，避免只删 ACC_SYNCHRONIZED 的弱断言。 */
     @Test
     fun removeSynchronizedPreservesBodyAndRemovesMonitors() {
-        AsmRegistry.register(Unlock::class.java)
+        TestMixins.register(Unlock::class.java)
         val bytes = transformBytes(Structure::class.java, Unlock::class.java)
         val node = ClassNode().also { ClassReader(bytes).accept(it, 0) }
         val method = node.methods.single { it.name == "locked" }
@@ -236,7 +238,7 @@ class AnnotationUsageDifferencesTest {
     /** Group 计数发生在目标方法解析之后，不能把 ModifyConstant 的缺失方法变为可选。 */
     @Test
     fun groupDoesNotMakeModifyConstantTargetMethodOptional() {
-        AsmRegistry.register(MissingVersionMethod::class.java)
+        TestMixins.register(MissingVersionMethod::class.java)
         val error = assertThrows(AsmTransformException::class.java) { transformBytes(Structure::class.java) }
         assertTrue(error.cause!!.message!!.contains("Cannot find target method oldVersion()Ljava/lang/String;"))
     }
@@ -264,7 +266,7 @@ class AnnotationUsageDifferencesTest {
     }
 
     private fun transform(mixin: Class<*>, target: Class<*>): Class<*> {
-        AsmRegistry.register(mixin)
+        TestMixins.register(mixin)
         return define(target, transformBytes(target, mixin))
     }
 
@@ -274,7 +276,7 @@ class AnnotationUsageDifferencesTest {
         val resource = "test/$language/$name.class"
         val bytes = javaClass.classLoader.getResourceAsStream(resource)?.use { it.readBytes() }
             ?: error("Missing compiled fixture: $resource; run prepareMixinFixtures")
-        val transformed = AsmProcessor().transform(name, bytes, javaClass.classLoader)
+        val transformed = AsmProcessor().transform(name, bytes, TestMixins.source(javaClass))
         val diagnostics = StringWriter()
         CheckClassAdapter.verify(ClassReader(transformed), javaClass.classLoader, false, PrintWriter(diagnostics))
         assertEquals("", diagnostics.toString(), "ASM 数据流校验: $name")

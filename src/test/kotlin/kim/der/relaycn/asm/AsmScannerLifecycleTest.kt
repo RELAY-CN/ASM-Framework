@@ -4,6 +4,10 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+import kim.der.relaycn.asm.support.TestReflection
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
+
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.AsmMixin
 import kim.der.relaycn.asm.api.annotation.Copy
@@ -50,14 +54,13 @@ class AsmScannerLifecycleTest {
     }
 
     @Test
-    fun registeredJarLoaderClosesWhenRegistryClears() {
+    fun scannedJarReleasesHandlesBeforeRegistryClears() {
         assertNull(javaClass.classLoader.getResource("$MIXIN.class"))
         val jar = createJar(mixinBytes(42))
         val result = AsmScanner.scanJarWithResult(jar.toFile(), "lifecycle.external")
 
         assertEquals(listOf(MIXIN.replace('/', '.')), result.registeredClasses)
         assertTrue(result.failures.isEmpty(), result.failures.toString())
-        val info = AsmRegistry.getForTarget(TARGET).single()
 
         val target = transformAndLoad()
         assertEquals(42, target.getMethod("value").invoke(null))
@@ -65,22 +68,18 @@ class AsmScannerLifecycleTest {
         assertEquals(1, target.getMethod("inlineValue").invoke(null))
         assertEquals(1, target.getField("touches").getInt(null))
 
-        AsmRegistry.clear()
-        assertNull(info.asmClass.classLoader.getResourceAsStream("$MIXIN.class"))
-        // 注册生命周期结束后必须释放句柄，Windows 下也应允许删除原 JAR。
+        // 注册仍有效时也不能持有 JAR 句柄，Windows 下必须可删除。
         Files.delete(jar)
+        AsmRegistry.clear()
+        assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
     }
 
     @Test
-    fun parentDefinedMixinDoesNotUseShadowedJarBytecode() {
+    fun scannedBytesTakePrecedenceOverSameNamedParentResource() {
         val parentBytes = mixinBytes(7)
         val parent = object : ClassLoader(javaClass.classLoader) {
-            override fun findClass(name: String): Class<*> {
-                if (name == MIXIN.replace('/', '.')) {
-                    return defineClass(name, parentBytes, 0, parentBytes.size)
-                }
-                return super.findClass(name)
-            }
+            override fun loadClass(name: String, resolve: Boolean): Class<*> =
+                error("Scanning must not load $name")
 
             override fun getResourceAsStream(name: String): InputStream? =
                 if (name == "$MIXIN.class") ByteArrayInputStream(parentBytes) else super.getResourceAsStream(name)
@@ -89,9 +88,8 @@ class AsmScannerLifecycleTest {
         val result = scanWithParent(jar, parent)
 
         assertTrue(result.failures.isEmpty(), result.failures.toString())
-        assertSame(parent, AsmRegistry.getForTarget(TARGET).single().asmClass.classLoader)
-        assertEquals(0, scannerLoaderCount())
-        assertEquals(7, transformAndLoad().getMethod("value").invoke(null))
+        assertTrue(AsmRegistry.getForTarget(TARGET).single().asmClass.bytes().contentEquals(mixinBytes(42)))
+        assertEquals(42, transformAndLoad().getMethod("value").invoke(null))
         Files.delete(jar)
     }
 
@@ -104,7 +102,7 @@ class AsmScannerLifecycleTest {
         assertTrue(result.failures.isEmpty(), result.failures.toString())
         assertEquals(listOf(MIXIN.replace('/', '.')), result.registeredClasses)
         val mixin = AsmRegistry.getForTarget(TARGET).single().asmClass
-        assertEquals(7, mixin.getMethod("value").invoke(null))
+        assertTrue(mixin.bytes().contentEquals(mixinBytes(7)))
         assertEquals(7, transformAndLoad().getMethod("value").invoke(null))
     }
 
@@ -189,10 +187,27 @@ class AsmScannerLifecycleTest {
     }
 
     @Test
+    fun relativePackageDirectoryUsesAnAbsoluteClasspathRoot() {
+        val folder = Files.createTempDirectory(Path.of("").toAbsolutePath(), "scannerRelative")
+        val packageName = folder.fileName.toString()
+        val classfile = folder.resolve("Handler.class")
+        try {
+            Files.write(classfile, mixinBytes(42, mixinName = "$packageName/Handler"))
+            val result = AsmScanner.scanDirectoryWithResult(Path.of(packageName).toFile(), packageName)
+            assertTrue(result.failures.isEmpty(), result.failures.toString())
+            assertEquals(listOf("$packageName.Handler"), result.registeredClasses)
+            assertEquals(42, transformAndLoad().getMethod("value").invoke(null))
+        } finally {
+            Files.deleteIfExists(classfile)
+            Files.delete(folder)
+        }
+    }
+
+    @Test
     fun pathMatcherCanWaitForJarScanOnAnotherThread() {
         val jar = createJar(mixinBytes(42))
         val executor = Executors.newSingleThreadExecutor()
-        AsmRegistry.registerWithPathMatcher(javaClass) {
+        TestMixins.registerWithPathMatcher(javaClass) {
             // 使用有超时的等待暴露状态锁被回调占用的问题，失败时仍能释放测试线程。
             val scan = executor.submit<AsmScanResult> {
                 AsmScanner.scanJarWithResult(jar.toFile(), "lifecycle.external")
@@ -213,14 +228,16 @@ class AsmScannerLifecycleTest {
     @Test
     fun scanningSameJarTwiceKeepsOneRegistration() {
         val jar = createJar(mixinBytes(42))
+        var firstSource: ClassFileSource? = null
         repeat(2) { index ->
             val source = if (index == 0) jar else directory.resolve(".").resolve(jar.fileName)
             val result = AsmScanner.scanJarWithResult(source.toFile(), "lifecycle.external")
             assertTrue(result.failures.isEmpty(), result.failures.toString())
+            val registeredSource = AsmRegistry.getForTarget(TARGET).single().asmClass.source
+            if (index == 0) firstSource = registeredSource else assertSame(firstSource, registeredSource)
         }
 
         assertEquals(1, AsmRegistry.getForTarget(TARGET).size)
-        assertEquals(1, scannerLoaderCount())
         val target = transformAndLoad()
         assertEquals(1, target.getMethod("inlineValue").invoke(null))
         assertEquals(1, target.getField("touches").getInt(null))
@@ -236,14 +253,16 @@ class AsmScannerLifecycleTest {
 
         assertEquals(listOf(MIXIN.replace('/', '.')), result.registeredClasses)
         assertTrue(result.failures.isEmpty(), result.failures.toString())
-        val mixin = AsmRegistry.getForTarget(TARGET).single().asmClass
-        // 签名和非内联 handler 分别依赖不同的包外类，避免签名解析提前加载运行时依赖。
-        val target = transformAndLoad(mixin.classLoader)
-        assertEquals(42, target.getMethod("value").invoke(null))
-        assertEquals(1, target.getMethod("dependencyValue").invoke(null))
-        val runtimeHelper = Class.forName(RUNTIME_HELPER.replace('/', '.'), false, mixin.classLoader)
-        assertEquals(1, runtimeHelper.getField("calls").getInt(null))
-        assertEquals(73, mixin.getMethod("dependentValue").invoke(null))
+        // 扫描只读取资源；执行生成代码时，由宿主显式提供 handler 的运行时加载器。
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { runtime ->
+            val target = transformAndLoad(runtime)
+            assertEquals(42, target.getMethod("value").invoke(null))
+            assertEquals(1, target.getMethod("dependencyValue").invoke(null))
+            val runtimeHelper = runtime.loadClass(RUNTIME_HELPER.replace('/', '.'))
+            assertEquals(1, TestReflection.staticField(runtimeHelper, "calls"))
+            val mixin = runtime.loadClass(MIXIN.replace('/', '.'))
+            assertEquals(73, TestReflection.method(mixin, "dependentValue()I").invoke(null))
+        }
     }
 
     @Test
@@ -253,12 +272,12 @@ class AsmScannerLifecycleTest {
         val original = AsmRegistry.getForTarget(TARGET).single().asmClass
 
         AsmRegistry.clear()
-        assertEquals(0, scannerLoaderCount())
+        assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
         createJar(mixinBytes(7))
         val result = AsmScanner.scanJarWithResult(jar.toFile(), "lifecycle.external")
 
         assertTrue(result.failures.isEmpty(), result.failures.toString())
-        assertNotSame(original, AsmRegistry.getForTarget(TARGET).single().asmClass)
+        assertNotSame(original.source, AsmRegistry.getForTarget(TARGET).single().asmClass.source)
         assertEquals(7, transformAndLoad().getMethod("value").invoke(null))
     }
 
@@ -272,13 +291,12 @@ class AsmScannerLifecycleTest {
                 val entries = AsmRegistry.getForTarget(TARGET)
                 assertEquals(2, entries.size)
                 assertNotSame(entries[0].asmClass, entries[1].asmClass)
-                assertSame(first, entries[0].asmClass.classLoader.parent)
-                assertSame(second, entries[1].asmClass.classLoader.parent)
+                assertNotSame(entries[0].asmClass.source, entries[1].asmClass.source)
 
                 AsmRegistry.clear()
                 assertFalse(first.closed)
                 assertFalse(second.closed)
-                assertEquals(0, scannerLoaderCount())
+                assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
             }
         }
     }
@@ -292,22 +310,48 @@ class AsmScannerLifecycleTest {
             assertTrue(result.failures.isEmpty())
         }
 
-        assertEquals(0, scannerLoaderCount())
+        assertEquals(0, scannerSourceCount())
         Files.delete(jar)
     }
 
     @Test
-    fun classLoadingDoesNotBlockRegistryQueriesOnAnotherThread() {
+    fun unmarkedClassDoesNotReadMemberAnnotationDependencies() {
+        val bytes = ClassWriter(0).apply {
+            visit(Opcodes.V11, Opcodes.ACC_PUBLIC, MIXIN, null, "java/lang/Object", null)
+            visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "unused", "(I)V", null, null).apply {
+                visitParameterAnnotation(0, "Lkim/der/relaycn/asm/api/annotation/Argument;", false).visit("index", 0)
+                visitCode()
+                visitInsn(Opcodes.RETURN)
+                visitMaxs(0, 1)
+            }
+        }.toByteArray()
+        val parent = object : ClassLoader(null) {
+            override fun getResourceAsStream(name: String): InputStream? = error("Unmarked class must not read $name")
+            override fun loadClass(name: String, resolve: Boolean): Class<*> = error("Unexpected loadClass: $name")
+        }
+        val result = scanWithParent(createJar(bytes), parent)
+        assertTrue(result.failures.isEmpty(), result.failures.toString())
+        assertEquals(listOf(MIXIN.replace('/', '.')), result.skippedClasses)
+        assertTrue(result.registeredClasses.isEmpty())
+        AsmRegistry.register(bytes, ClassFileSource { error("Unmarked class must not read $it") })
+        assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
+    }
+
+    @Test
+    fun resourceReadingDoesNotBlockRegistryQueriesOnAnotherThread() {
         val jar = createJar(mixinBytes(42))
         val executor = Executors.newSingleThreadExecutor()
+        var read = false
         val parent = object : ClassLoader(javaClass.classLoader) {
-            override fun loadClass(name: String, resolve: Boolean): Class<*> {
-                if (name == MIXIN.replace('/', '.')) {
-                    // 模拟另一个类加载线程在 agent 转换回调中查询注册表。
+            override fun getResourceAsStream(name: String): InputStream? {
+                if (name == "kim/der/relaycn/asm/api/annotation/AsmMixin.class") {
+                    read = true
+                    // 资源回调可能间接触发另一个 agent 线程查询注册表。
                     executor.submit<Boolean> { AsmRegistry.getForTarget(TARGET).isEmpty() }.get(5, TimeUnit.SECONDS)
                 }
-                return super.loadClass(name, resolve)
+                return super.getResourceAsStream(name)
             }
+            override fun loadClass(name: String, resolve: Boolean): Class<*> = error("Unexpected loadClass: $name")
         }
 
         val result = try {
@@ -318,6 +362,7 @@ class AsmScannerLifecycleTest {
         }
         assertTrue(result.failures.isEmpty(), result.failures.toString())
         assertEquals(listOf(MIXIN.replace('/', '.')), result.registeredClasses)
+        assertTrue(read, "资源读取钩子必须实际执行，避免并发测试空跑")
     }
 
     @Test
@@ -328,13 +373,14 @@ class AsmScannerLifecycleTest {
         val clearStarted = CountDownLatch(1)
         val executor = Executors.newFixedThreadPool(2)
         val parent = object : ClassLoader(javaClass.classLoader) {
-            override fun loadClass(name: String, resolve: Boolean): Class<*> {
-                if (name == MIXIN.replace('/', '.')) {
+            override fun getResourceAsStream(name: String): InputStream? {
+                if (name == "kim/der/relaycn/asm/api/annotation/AsmMixin.class") {
                     entered.countDown()
                     check(release.await(5, TimeUnit.SECONDS))
                 }
-                return super.loadClass(name, resolve)
+                return super.getResourceAsStream(name)
             }
+            override fun loadClass(name: String, resolve: Boolean): Class<*> = error("Unexpected loadClass: $name")
         }
         try {
             val scanning = executor.submit<AsmScanResult> { scanWithParent(jar, parent) }
@@ -349,7 +395,7 @@ class AsmScannerLifecycleTest {
             assertTrue(scanning.get(5, TimeUnit.SECONDS).failures.isEmpty())
             clearing.get(5, TimeUnit.SECONDS)
             assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
-            assertEquals(0, scannerLoaderCount())
+            assertEquals(0, scannerSourceCount())
         } finally {
             release.countDown()
             executor.shutdown()
@@ -367,10 +413,11 @@ class AsmScannerLifecycleTest {
 
         assertEquals(listOf(MIXIN.replace('/', '.')), result.registeredClasses)
         assertEquals("lifecycle.external.Broken", result.failures.single().className)
-        val mixin = AsmRegistry.getForTarget(TARGET).single().asmClass
-        val target = transformAndLoad(mixin.classLoader)
-        assertEquals(42, target.getMethod("value").invoke(null))
-        assertEquals(1, target.getMethod("dependencyValue").invoke(null))
+        URLClassLoader(arrayOf(jar.toUri().toURL()), javaClass.classLoader).use { runtime ->
+            val target = transformAndLoad(runtime)
+            assertEquals(42, target.getMethod("value").invoke(null))
+            assertEquals(1, target.getMethod("dependencyValue").invoke(null))
+        }
     }
 
     private fun createJar(
@@ -526,7 +573,7 @@ class AsmScannerLifecycleTest {
             }
         }
         writer.visitEnd()
-        val bytes = AsmProcessor().transform(TARGET, writer.toByteArray(), parent)
+        val bytes = AsmProcessor().transform(TARGET, writer.toByteArray(), ClassFileSource.fromLoader(parent))
         return object : ClassLoader(parent) {
             fun loadTarget(): Class<*> = defineClass(TARGET.replace('/', '.'), bytes, 0, bytes.size)
         }.loadTarget()
@@ -543,11 +590,10 @@ class AsmScannerLifecycleTest {
         }
     }
 
-    private fun scannerLoaderCount(): Int {
-        val field = AsmRegistry::class.java.getDeclaredField("scannedClassLoaders")
-        field.isAccessible = true
-        return (field.get(null) as Map<*, *>).values.sumOf { (it as Map<*, *>).size }
-    }
+    // 仅核验空扫描不会保留入口 loader；无须为内部缓存增加生产 API。
+    private fun scannerSourceCount(): Int =
+        (TestReflection.staticField(AsmRegistry::class.java, "scannedSources") as Map<*, *>)
+            .values.sumOf { (it as Map<*, *>).size }
 
     private class TrackingParent(parent: ClassLoader) : URLClassLoader(emptyArray(), parent) {
         var closed = false

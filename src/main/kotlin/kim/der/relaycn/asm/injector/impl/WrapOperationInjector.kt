@@ -10,6 +10,7 @@ import kim.der.relaycn.asm.api.annotation.Operation
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.api.annotation.WrapOperation
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.OperationLinker
@@ -36,8 +37,8 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * WrapOperation 注入器。
@@ -84,17 +85,18 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class WrapOperationInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val at: At,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     private var targetClass: ClassNode? = null
 
     /** 动态调用必须在目标类内保留原指令，才能保持 caller Lookup 和 CallSite 生命周期。 */
-    constructor(method: Method, asmInfo: AsmInfo, at: At, ordinal: Int, slice: Slice, targetClass: ClassNode) :
-        this(method, asmInfo, at, ordinal, slice) {
+    constructor(method: MixinMethod, asmInfo: AsmInfo, hierarchy: ClassHierarchy, at: At, ordinal: Int, slice: Slice, targetClass: ClassNode) :
+        this(method, asmInfo, hierarchy, at, ordinal, slice) {
         this.targetClass = targetClass
     }
 
@@ -646,7 +648,7 @@ class WrapOperationInjector(
      * @return handler 返回类型可放回该 cast 结果位置时返回 `true`
      */
     private fun isCastReturnCompatible(castType: Type): Boolean =
-        isReturnCompatible(castType, Type.getReturnType(asmMethod))
+        isReturnCompatible(castType, Type.getReturnType(asmMethod.descriptor))
 
     /**
      * 包裹 `INSTANCEOF` 类型判断操作。
@@ -1096,15 +1098,15 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
         val callReturnType = Type.getReturnType(callInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (
             callReturnType != Type.VOID_TYPE &&
             callReturnType != handlerReturnType &&
@@ -1157,15 +1159,15 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
         val callReturnType = Type.getReturnType(callInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (
             callReturnType != Type.VOID_TYPE &&
             callReturnType != handlerReturnType &&
@@ -1218,15 +1220,15 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
         val constructedType = Type.getObjectType(constructorInsn.owner)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (constructedType != handlerReturnType && constructedType.sort >= Type.ARRAY) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, constructedType.internalName))
         }
@@ -1280,9 +1282,9 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1333,14 +1335,14 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (fieldType != handlerReturnType && fieldType.sort >= Type.ARRAY) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, fieldType.internalName))
         }
@@ -1409,15 +1411,15 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
         if (mode == ArrayAccessMode.GET) {
-            val handlerReturnType = Type.getReturnType(asmMethod)
+            val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
             if (elementType != handlerReturnType && elementType.sort >= Type.ARRAY) {
                 il.add(TypeInsnNode(Opcodes.CHECKCAST, elementType.internalName))
             }
@@ -1441,7 +1443,7 @@ class WrapOperationInjector(
         targetParamCount: Int,
     ): InsnList {
         val il = InsnList()
-        val arrayType = Type.getType(Any::class.java)
+        val arrayType = Type.getObjectType("java/lang/Object")
         var nextTempIndex = nextLocalIndex(target)
         val arrayIndex = nextTempIndex.also { nextTempIndex += 1 }
         val operationIndex = nextTempIndex
@@ -1457,9 +1459,9 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1500,14 +1502,14 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (castType != handlerReturnType) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, castType.internalName))
         }
@@ -1549,9 +1551,9 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1591,14 +1593,14 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (loadType != handlerReturnType && loadType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, loadType.internalName))
         }
@@ -1638,14 +1640,14 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (storeType != handlerReturnType && storeType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, storeType.internalName))
         }
@@ -1686,9 +1688,9 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1758,9 +1760,9 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1799,9 +1801,9 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -1824,7 +1826,7 @@ class WrapOperationInjector(
         targetParamCount: Int,
     ): InsnList {
         val il = InsnList()
-        val throwableType = Type.getType(Throwable::class.java)
+        val throwableType = Type.getObjectType("java/lang/Throwable")
         var nextTempIndex = nextLocalIndex(target)
         val throwableIndex = nextTempIndex.also { nextTempIndex += 1 }
         val operationIndex = nextTempIndex
@@ -1841,14 +1843,14 @@ class WrapOperationInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
 
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (throwableType != handlerReturnType) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, throwableType.internalName))
         }
@@ -1927,7 +1929,7 @@ class WrapOperationInjector(
         constructorInsn: MethodInsnNode,
         constructorParamTypes: Array<Type>,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(Type.getObjectType(constructorInsn.owner)))
@@ -1963,7 +1965,7 @@ class WrapOperationInjector(
         il: InsnList,
         fieldInsn: FieldInsnNode,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(Type.getObjectType(fieldInsn.owner)))
@@ -1993,7 +1995,7 @@ class WrapOperationInjector(
         il: InsnList,
         fieldInsn: FieldInsnNode,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(Type.getObjectType(fieldInsn.owner)))
@@ -2026,7 +2028,7 @@ class WrapOperationInjector(
         arrayType: Type,
         mode: ArrayAccessMode,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(arrayType))
@@ -2066,7 +2068,7 @@ class WrapOperationInjector(
         il: InsnList,
         castType: Type,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(castType))
@@ -2094,7 +2096,7 @@ class WrapOperationInjector(
         il: InsnList,
         instanceofType: Type,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(instanceofType))
@@ -2122,7 +2124,7 @@ class WrapOperationInjector(
         il: InsnList,
         loadType: Type,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(loadType))
@@ -2150,7 +2152,7 @@ class WrapOperationInjector(
         il: InsnList,
         storeType: Type,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(storeType))
@@ -2174,7 +2176,7 @@ class WrapOperationInjector(
      * @param il 待追加的指令列表
      */
     private fun createJumpOperation(il: InsnList) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(Type.BOOLEAN_TYPE))
@@ -2198,7 +2200,7 @@ class WrapOperationInjector(
      * @param il 待追加的指令列表
      */
     private fun createSwitchOperation(il: InsnList) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(Type.INT_TYPE))
@@ -2228,7 +2230,7 @@ class WrapOperationInjector(
         constantInsn: AbstractInsnNode,
         constantType: Type,
     ) {
-        val operationType = Type.getType(Operation::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         loadConstant(il, constantInsn)
@@ -2253,8 +2255,8 @@ class WrapOperationInjector(
      * @param il 待追加的指令列表
      */
     private fun createThrowOperation(il: InsnList) {
-        val operationType = Type.getType(Operation::class.java)
-        val throwableType = Type.getType(Throwable::class.java)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val throwableType = Type.getObjectType("java/lang/Throwable")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(LdcInsnNode(throwableType))
@@ -2286,8 +2288,8 @@ class WrapOperationInjector(
         callInsn: MethodInsnNode,
     ): Int {
         val expectedStackParams = buildExpectedStackParams(callInsn)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2308,7 +2310,7 @@ class WrapOperationInjector(
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
         val callReturnType = Type.getReturnType(callInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(callReturnType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2334,8 +2336,8 @@ class WrapOperationInjector(
         callInsn: InvokeDynamicInsnNode,
     ): Int {
         val expectedStackParams = Type.getArgumentTypes(callInsn.desc)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2356,7 +2358,7 @@ class WrapOperationInjector(
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
         val callReturnType = Type.getReturnType(callInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(callReturnType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2380,9 +2382,9 @@ class WrapOperationInjector(
         target: MethodNode,
         instanceofInsn: TypeInsnNode,
     ): Int {
-        val expectedStackParams = arrayOf(Type.getType(Any::class.java))
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val expectedStackParams = arrayOf(Type.getObjectType("java/lang/Object"))
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2402,7 +2404,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(Type.BOOLEAN_TYPE, handlerReturnType)) {
             val instanceofType = Type.getObjectType(instanceofInsn.desc)
             throw IllegalArgumentException(
@@ -2427,9 +2429,9 @@ class WrapOperationInjector(
         target: MethodNode,
         castInsn: TypeInsnNode,
     ): Int {
-        val expectedStackParams = arrayOf(Type.getType(Any::class.java))
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val expectedStackParams = arrayOf(Type.getObjectType("java/lang/Object"))
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2450,7 +2452,7 @@ class WrapOperationInjector(
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
         val castType = Type.getObjectType(castInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(castType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2476,8 +2478,8 @@ class WrapOperationInjector(
         constructorInsn: MethodInsnNode,
     ): Int {
         val expectedStackParams = Type.getArgumentTypes(constructorInsn.desc)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2498,7 +2500,7 @@ class WrapOperationInjector(
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
         val constructedType = Type.getObjectType(constructorInsn.owner)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(constructedType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2524,8 +2526,8 @@ class WrapOperationInjector(
         fieldInsn: FieldInsnNode,
     ): Int {
         val expectedStackParams = buildExpectedFieldAssignStackParams(fieldInsn)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2545,7 +2547,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(Type.VOID_TYPE, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2571,8 +2573,8 @@ class WrapOperationInjector(
         fieldInsn: FieldInsnNode,
     ): Int {
         val expectedStackParams = buildExpectedFieldStackParams(fieldInsn)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2593,7 +2595,7 @@ class WrapOperationInjector(
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
         val fieldType = Type.getType(fieldInsn.desc)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(fieldType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2621,8 +2623,8 @@ class WrapOperationInjector(
         mode: ArrayAccessMode,
     ): Int {
         val expectedStackParams = buildExpectedArrayAccessStackParams(fieldInsn, mode)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2642,7 +2644,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         when (mode) {
             ArrayAccessMode.GET -> {
                 val elementType = Type.getType(fieldInsn.desc).elementType
@@ -2684,9 +2686,9 @@ class WrapOperationInjector(
      * @throws IllegalArgumentException handler 参数、[Operation] 位置、追加参数或返回类型不兼容时抛出
      */
     private fun validateArrayLengthInstructionHandlerSignature(target: MethodNode): Int {
-        val expectedStackParams = arrayOf(Type.getType(Any::class.java))
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val expectedStackParams = arrayOf(Type.getObjectType("java/lang/Object"))
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2703,7 +2705,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(Type.INT_TYPE, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation ARRAY_LENGTH handler ${asmMethod.name} return type mismatch: " +
@@ -2729,8 +2731,8 @@ class WrapOperationInjector(
         loadType: Type,
     ): Int {
         val expectedStackParams = arrayOf(loadType)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2750,7 +2752,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(loadType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2776,8 +2778,8 @@ class WrapOperationInjector(
         constantType: Type,
     ): Int {
         val expectedStackParams = arrayOf(constantType)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2797,7 +2799,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(constantType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2819,8 +2821,8 @@ class WrapOperationInjector(
      */
     private fun validateJumpHandlerSignature(target: MethodNode): Int {
         val expectedStackParams = arrayOf(Type.BOOLEAN_TYPE)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2840,7 +2842,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(Type.BOOLEAN_TYPE, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2862,8 +2864,8 @@ class WrapOperationInjector(
      */
     private fun validateSwitchHandlerSignature(target: MethodNode): Int {
         val expectedStackParams = arrayOf(Type.INT_TYPE)
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2883,7 +2885,7 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(Type.INT_TYPE, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -2904,9 +2906,9 @@ class WrapOperationInjector(
      * @throws IllegalArgumentException handler 参数、[Operation] 位置、追加参数或返回类型不兼容时抛出
      */
     private fun validateThrowHandlerSignature(target: MethodNode): Int {
-        val expectedStackParams = arrayOf(Type.getType(Throwable::class.java))
-        val operationType = Type.getType(Operation::class.java)
-        val actualParams = Type.getArgumentTypes(asmMethod)
+        val expectedStackParams = arrayOf(Type.getObjectType("java/lang/Throwable"))
+        val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
+        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val operationIndex = expectedStackParams.size
         if (actualParams.size <= operationIndex || actualParams[operationIndex] != operationType) {
             throw IllegalArgumentException(
@@ -2926,8 +2928,8 @@ class WrapOperationInjector(
         }
 
         val targetParamCount = validateTargetMethodParameters(target, actualParams, operationIndex + 1)
-        val throwableType = Type.getType(Throwable::class.java)
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val throwableType = Type.getObjectType("java/lang/Throwable")
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(throwableType, handlerReturnType)) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} return type mismatch: " +
@@ -3197,7 +3199,7 @@ class WrapOperationInjector(
      * @throws IllegalArgumentException handler 没有参数时抛出
      */
     private fun requireHandlerLocalArgumentType(pointName: String): Type {
-        val handlerParams = Type.getArgumentTypes(asmMethod)
+        val handlerParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (handlerParams.isEmpty()) {
             throw IllegalArgumentException(
                 "@WrapOperation handler ${asmMethod.name} must take at least one argument for the local variable $pointName value",
@@ -3318,7 +3320,7 @@ class WrapOperationInjector(
                 return Type.getObjectType(previous.desc)
             }
             if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getType(String::class.java)
+                return Type.getObjectType("java/lang/String")
             }
             inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
             return null
@@ -3623,10 +3625,7 @@ class WrapOperationInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -3660,10 +3659,7 @@ class WrapOperationInjector(
         ) {
             return true
         }
-        return runCatching {
-            val originalClass = loadReferenceClass(original)
-            originalClass.isAssignableFrom(loadReferenceClass(handler))
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(original, handler)
     }
 
     /**
@@ -3687,7 +3683,7 @@ class WrapOperationInjector(
         constantType: Type,
     ): Type {
         if (insn.opcode == Opcodes.ACONST_NULL) {
-            val firstParamType = Type.getArgumentTypes(asmMethod).firstOrNull()
+            val firstParamType = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
             if (firstParamType?.isReferenceType() == true) {
                 return firstParamType
             }
@@ -3709,13 +3705,13 @@ class WrapOperationInjector(
         constantType: Type,
     ): Type {
         if (insn.opcode == Opcodes.ACONST_NULL) {
-            val firstParamType = Type.getArgumentTypes(asmMethod).firstOrNull()
+            val firstParamType = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
             if (firstParamType?.isReferenceType() == true) {
                 return firstParamType
             }
         }
         if (constantType.sort == Type.OBJECT && constantType.internalName == "java/lang/Object") {
-            return Type.getReturnType(asmMethod)
+            return Type.getReturnType(asmMethod.descriptor)
         }
         return constantType
     }
@@ -3730,7 +3726,7 @@ class WrapOperationInjector(
         il: InsnList,
         replacementType: Type,
     ) {
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (replacementType != handlerReturnType && replacementType.isReferenceType()) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, replacementType.internalName))
         }
@@ -3770,25 +3766,6 @@ class WrapOperationInjector(
         InstructionUtil.box(type)?.let { il.add(it) }
     }
 
-    /**
-     * 使用 ASM 类所在 ClassLoader 加载引用类型对应的运行时类。
-     *
-     * 数组类型使用描述符转换出的二进制名称，普通对象类型使用 ASM 的 class name。
-     *
-     * @param type 待加载的引用类型
-     * @return 对应的运行时 [Class]
-     * @throws ClassNotFoundException 运行时类无法加载时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 按 handler 请求数量加载目标方法的前若干参数。
@@ -3867,7 +3844,7 @@ class WrapOperationInjector(
             return
         }
 
-        val ownerType = Type.getType(asmInfo.asmClass)
+        val ownerType = asmInfo.asmClass.type
         if (isKotlinObject()) {
             il.add(
                 FieldInsnNode(
@@ -3900,9 +3877,9 @@ class WrapOperationInjector(
     /**
      * 判断 handler 方法是否为静态方法。
      *
-     * @return handler 带有 [Modifier.STATIC] 标志时返回 `true`
+     * @return handler 带有 [Opcodes.ACC_STATIC] 标志时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Modifier.STATIC) != 0
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
     /**
      * 判断当前操作匹配序号是否满足用户声明的 ordinal 过滤。

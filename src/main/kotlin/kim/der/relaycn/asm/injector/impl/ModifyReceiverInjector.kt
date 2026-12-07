@@ -9,6 +9,7 @@ import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.ModifyReceiver
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
@@ -24,8 +25,8 @@ import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyReceiver 注入器。
@@ -50,12 +51,13 @@ import java.lang.reflect.Modifier
  * @date 2025-11-24
  */
 class ModifyReceiverInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
+    hierarchy: ClassHierarchy,
     private val at: At,
     private val ordinal: Int = -1,
     private val slice: Slice = Slice(),
-) : AbstractAsmInjector(method, asmInfo) {
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在匹配实例调用点或字段访问点前改写 receiver。
      *
@@ -358,9 +360,9 @@ class ModifyReceiverInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -399,9 +401,9 @@ class ModifyReceiverInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -440,9 +442,9 @@ class ModifyReceiverInjector(
         il.add(
             MethodInsnNode(
                 handlerOpcode(),
-                Type.getType(asmInfo.asmClass).internalName,
+                asmInfo.asmClass.type.internalName,
                 asmMethod.name,
-                Type.getMethodDescriptor(asmMethod),
+                asmMethod.descriptor,
                 false,
             ),
         )
@@ -465,7 +467,7 @@ class ModifyReceiverInjector(
         il: InsnList,
         receiverType: Type,
     ) {
-        val handlerReturnType = Type.getReturnType(asmMethod)
+        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != receiverType) {
             il.add(TypeInsnNode(Opcodes.CHECKCAST, receiverType.internalName))
         }
@@ -486,7 +488,7 @@ class ModifyReceiverInjector(
         target: MethodNode,
         receiverType: Type,
     ): Int {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod)
+        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
         if (asmParamTypes.isEmpty() || !isHandlerParameterCompatible(receiverType, asmParamTypes[0])) {
             throw IllegalArgumentException(
                 "@ModifyReceiver handler ${asmMethod.name} first parameter must be $receiverType, " +
@@ -494,7 +496,7 @@ class ModifyReceiverInjector(
             )
         }
 
-        val asmReturnType = Type.getReturnType(asmMethod)
+        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReceiverReturnCompatible(receiverType, asmReturnType)) {
             throw IllegalArgumentException(
                 "@ModifyReceiver handler ${asmMethod.name} return type $asmReturnType must be compatible with receiver type $receiverType",
@@ -549,10 +551,7 @@ class ModifyReceiverInjector(
         ) {
             return true
         }
-        return runCatching {
-            val expectedClass = loadReferenceClass(expected)
-            loadReferenceClass(actual).isAssignableFrom(expectedClass)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(actual, expected)
     }
 
     /**
@@ -562,25 +561,6 @@ class ModifyReceiverInjector(
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
 
-    /**
-     * 使用 Mixin 类加载器解析引用类型对应的 Java Class。
-     *
-     * 引用兼容性校验需要真实类层级；数组类型使用描述符形式解析，对象类型使用类名解析。
-     *
-     * @param type 待解析的 ASM 引用类型
-     * @return 对应的 Java Class
-     * @throws ClassNotFoundException 类加载器无法解析该类型时抛出
-     */
-    private fun loadReferenceClass(type: Type): Class<*> {
-        val className =
-            if (type.sort == Type.ARRAY) {
-                type.descriptor.replace('/', '.')
-            } else {
-                type.className
-            }
-        val classLoader = asmInfo.asmClass.classLoader ?: ClassLoader.getSystemClassLoader()
-        return Class.forName(className, false, classLoader)
-    }
 
     /**
      * 判断 handler 返回类型是否可作为替换后的 receiver。
@@ -610,10 +590,7 @@ class ModifyReceiverInjector(
         ) {
             return true
         }
-        return runCatching {
-            val receiverClass = loadReferenceClass(receiverType)
-            receiverClass.isAssignableFrom(asmMethod.returnType)
-        }.getOrDefault(false)
+        return hierarchy.isAssignableFrom(receiverType, asmMethod.returnType)
     }
 
     /**
@@ -695,7 +672,7 @@ class ModifyReceiverInjector(
             return
         }
 
-        val ownerType = Type.getType(asmInfo.asmClass)
+        val ownerType = asmInfo.asmClass.type
         if (isKotlinObject()) {
             il.add(
                 FieldInsnNode(
@@ -730,9 +707,9 @@ class ModifyReceiverInjector(
      *
      * Kotlin companion 或 object 中带 `@JvmStatic` 的方法会按静态 handler 调用。
      *
-     * @return handler 具有 [Modifier.STATIC] 标记时返回 `true`
+     * @return handler 具有 [Opcodes.ACC_STATIC] 标记时返回 `true`
      */
-    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Modifier.STATIC) != 0
+    private fun isHandlerStatic(): Boolean = (asmMethod.modifiers and Opcodes.ACC_STATIC) != 0
 
     /**
      * 判断当前匹配 receiver 候选序号是否满足用户声明的 ordinal 过滤。

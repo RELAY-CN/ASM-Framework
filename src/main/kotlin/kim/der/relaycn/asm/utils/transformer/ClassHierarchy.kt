@@ -19,7 +19,7 @@ import org.objectweb.asm.tree.ClassNode
  * @author Codex
  * @date 2026-12-07
  */
-class ClassHierarchy(private val source: ClassFileSource, private val current: ClassNode? = null) {
+class ClassHierarchy(internal val source: ClassFileSource, private val current: ClassNode? = null) {
     private data class Header(val access: Int, val parent: String?, val interfaces: List<String>)
     private val headers = HashMap<String, Header>()
 

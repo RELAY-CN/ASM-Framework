@@ -15,7 +15,7 @@ internal object OperationLinker {
         if (targetClass != null && (targetClass.version and 0xffff) < Opcodes.V1_7) {
             targetClass.version = Opcodes.V1_7
         }
-        val owner = Type.getInternalName(Operation::class.java)
+        val owner = "kim/der/relaycn/asm/api/annotation/Operation"
         il.add(InvokeDynamicInsnNode(
             "original", "()L$owner;",
             Handle(Opcodes.H_INVOKESTATIC, owner, "bootstrap",

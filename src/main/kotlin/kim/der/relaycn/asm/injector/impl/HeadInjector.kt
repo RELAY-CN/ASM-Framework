@@ -7,12 +7,14 @@ package kim.der.relaycn.asm.injector.impl
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * HEAD 注入器。
@@ -25,9 +27,10 @@ import java.lang.reflect.Method
  * @date 2025-11-24
  */
 class HeadInjector(
-    method: Method,
+    method: MixinMethod,
     asmInfo: AsmInfo,
-) : AbstractAsmInjector(method, asmInfo) {
+    hierarchy: ClassHierarchy,
+) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     /**
      * 在目标方法开头注入 ASM 调用。
      *
@@ -39,16 +42,16 @@ class HeadInjector(
      * @date 2025-11-24
      */
     override fun inject(target: MethodNode): Boolean {
-        val injectAnnotation = asmMethod.getAnnotation(AsmInject::class.java)
+        val injectAnnotation = asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT)
         val il = InsnList()
 
         // 创建 CallbackInfo 实例（如果需要）
-        val needsCallbackInfo = AsmMethodCallGenerator.needsCallbackInfo(asmMethod)
+        val needsCallbackInfo = AsmMethodCallGenerator.needsCallbackInfo(asmMethod, hierarchy)
 
         var callbackVarIndex: Int? = null
         if (needsCallbackInfo) {
-            AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod, injectAnnotation?.cancellable == true)
-            callbackVarIndex = allocateLocalVariable(target, Type.getType(CallbackInfo::class.java))
+            AsmMethodCallGenerator.generateCallbackInfoCreation(il, asmMethod, hierarchy, injectAnnotation?.cancellable == true)
+            callbackVarIndex = allocateLocalVariable(target, Type.getObjectType("kim/der/relaycn/asm/api/annotation/CallbackInfo"))
             il.add(VarInsnNode(Opcodes.ASTORE, callbackVarIndex))
         }
 
@@ -56,13 +59,13 @@ class HeadInjector(
         AsmMethodCallGenerator.generateMethodCall(
             il,
             asmMethod,
-            asmInfo,
+            asmInfo, hierarchy,
             target,
             callbackVarIndex,
         )
 
         // HEAD handler 的返回值不参与目标方法结果，必须始终丢弃。
-        if (Type.getReturnType(asmMethod) != Type.VOID_TYPE) {
+        if (Type.getReturnType(asmMethod.descriptor) != Type.VOID_TYPE) {
             AsmMethodCallGenerator.generatePopReturnValue(il, asmMethod)
         }
 

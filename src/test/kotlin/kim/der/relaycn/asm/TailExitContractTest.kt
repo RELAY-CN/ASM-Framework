@@ -3,6 +3,8 @@
  */
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.support.TestMixins
+
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.support.TestBytecode
 import kim.der.relaycn.asm.support.TestReflection
@@ -29,8 +31,8 @@ class TailExitContractTest {
     @ValueSource(classes = [OptionalTail::class, OptionalInlineTail::class])
     fun missingReturnKeepsOriginalFailureAndDoesNotInjectDeadCode(mixin: Class<*>) {
         val original = targetBytes()
-        AsmRegistry.register(mixin)
-        val bytes = AsmProcessor().transform(TARGET, original, javaClass.classLoader)
+        TestMixins.register(mixin)
+        val bytes = AsmProcessor().transform(TARGET, original, TestMixins.source(javaClass))
         val type = TestBytecode.verifyAndLoad(bytes)
         val failure = IllegalArgumentException("original")
         for (signature in listOf("fail(Ljava/lang/Throwable;)I", "failVoid(Ljava/lang/Throwable;)V")) {
@@ -49,9 +51,9 @@ class TailExitContractTest {
     @ParameterizedTest
     @ValueSource(classes = [RequiredTail::class, RequiredInlineTail::class])
     fun requiredTailFailsDuringTransformationWhenThereIsNoReturn(mixin: Class<*>) {
-        AsmRegistry.register(mixin)
+        TestMixins.register(mixin)
         val failure = assertThrows(AsmTransformException::class.java) {
-            AsmProcessor().transform(TARGET, targetBytes(), javaClass.classLoader)
+            AsmProcessor().transform(TARGET, targetBytes(), TestMixins.source(javaClass))
         }
         assertTrue(failure.cause?.message.orEmpty().contains("actual 0"), failure.toString() + failure.cause)
     }

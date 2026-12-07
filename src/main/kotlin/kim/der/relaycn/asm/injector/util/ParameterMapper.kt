@@ -28,7 +28,9 @@ import org.objectweb.asm.tree.LocalVariableNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
-import java.lang.reflect.Method
+import kim.der.relaycn.asm.data.MixinMethod
+import kim.der.relaycn.asm.data.MixinAnnotations
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 
 /**
  * 参数映射工具。
@@ -63,12 +65,13 @@ object ParameterMapper {
     fun loadParameters(
         il: InsnList,
         targetMethod: MethodNode,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
+        hierarchy: ClassHierarchy,
         skipCallbackInfo: Boolean = true,
         targetClassName: String? = null,
         localCaptureContext: LocalCaptureContext? = null,
     ) = loadParameters(
-        il, targetMethod, asmMethod, skipCallbackInfo, targetClassName, localCaptureContext, BindingContext(),
+        il, targetMethod, asmMethod, hierarchy, skipCallbackInfo, targetClassName, localCaptureContext, BindingContext(),
     )
 
     /**
@@ -78,7 +81,7 @@ object ParameterMapper {
      *
      * @param il 待追加读取指令的列表
      * @param targetMethod 目标方法
-     * @param asmMethod handler 反射方法
+     * @param asmMethod handler classfile 方法元数据
      * @param skipCallbackInfo 框架回调首参是否已由调用方压栈
      * @param targetClassName 目标类名，用于显式或隐式 receiver 绑定
      * @param localCaptureContext 局部变量捕获上下文；不支持的路径传 null
@@ -90,7 +93,8 @@ object ParameterMapper {
     internal fun loadParameters(
         il: InsnList,
         targetMethod: MethodNode,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
+        hierarchy: ClassHierarchy,
         skipCallbackInfo: Boolean,
         targetClassName: String?,
         localCaptureContext: LocalCaptureContext?,
@@ -99,7 +103,7 @@ object ParameterMapper {
         val isStatic = (targetMethod.access and Opcodes.ACC_STATIC) != 0
         val paramTypes = asmMethod.parameterTypes
         val targetParamTypes = Type.getArgumentTypes(targetMethod.desc)
-        val annotations = parameterBindings(asmMethod)
+        val annotations = parameterBindings(asmMethod, hierarchy)
         var nextSlot = if (isStatic) 0 else 1
         val targetSlots = bindings.argumentSlots ?: IntArray(targetParamTypes.size) { index ->
             nextSlot.also { nextSlot += targetParamTypes[index].size }
@@ -111,7 +115,9 @@ object ParameterMapper {
         var callParamIndex = 0
 
         // 第一个参数可能是 CallbackInfo
-        if (skipCallbackInfo && paramTypes.isNotEmpty() && AsmMethodCallGenerator.isCallbackInfoType(paramTypes[0])) {
+        if (skipCallbackInfo && paramTypes.isNotEmpty() &&
+            AsmMethodCallGenerator.isCallbackInfoType(paramTypes[0], hierarchy)
+        ) {
             check(annotations[0] == null) { "CallbackInfo cannot declare a parameter binding" }
             asmParamIndex++
         }
@@ -135,7 +141,7 @@ object ParameterMapper {
             val targetClassType = Type.getObjectType(targetClassName.replace('.', '/'))
 
             // 如果第一个参数是目标类的类型，加载 this (ALOAD 0)
-            if (canAssign(firstParamType, targetClassType, asmMethod.declaringClass.classLoader)) {
+            if (canAssign(firstParamType, targetClassType, hierarchy)) {
                 il.add(VarInsnNode(Opcodes.ALOAD, bindings.receiverSlot))
                 asmParamIndex++
             }
@@ -154,6 +160,7 @@ object ParameterMapper {
                     asmParamType = asmParamType,
                     local = binding,
                     localCaptureContext = localCaptureContext,
+                    hierarchy = hierarchy,
                 )
                 asmParamIndex++
                 continue
@@ -170,10 +177,10 @@ object ParameterMapper {
                             )
                         }
                         val type = targetParamTypes[binding.index]
-                        if (!canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
+                        if (!canAssign(asmParamType, type, hierarchy)) {
                             throw ParameterBindingException(
                                 "@Argument(index=${binding.index}) cannot assign $type " +
-                                    "to ${Type.getType(asmParamType)}",
+                                    "to ${asmParamType}",
                             )
                         }
                         il.add(ParameterBindingValidator.Load(type, targetSlots[binding.index]))
@@ -187,10 +194,10 @@ object ParameterMapper {
                         }
                         if (!canAssign(
                             asmParamType, Type.getObjectType(targetClassName.replace('.', '/')),
-                            asmMethod.declaringClass.classLoader,
+                            hierarchy,
                         )) {
                             throw ParameterBindingException(
-                                "@This cannot assign $targetClassName to ${asmParamType.name}",
+                                "@This cannot assign $targetClassName to ${asmParamType}",
                             )
                         }
                         il.add(ParameterBindingValidator.Load(
@@ -222,9 +229,9 @@ object ParameterMapper {
                         }
                         val field = resolveField(binding, owner)
                         val type = Type.getType(field.desc)
-                        if (!canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
+                        if (!canAssign(asmParamType, type, hierarchy)) {
                             throw ParameterBindingException(
-                                "@FieldValue(${binding.value}) cannot assign $type to ${Type.getType(asmParamType)}",
+                                "@FieldValue(${binding.value}) cannot assign $type to ${asmParamType}",
                             )
                         }
                         val staticField = field.access and Opcodes.ACC_STATIC != 0
@@ -251,7 +258,7 @@ object ParameterMapper {
 
             if (callParamIndex < bindings.callArgumentTypes.size) {
                 val type = bindings.callArgumentTypes[callParamIndex]
-                if (!canAssign(asmParamType, type, asmMethod.declaringClass.classLoader)) {
+                if (!canAssign(asmParamType, type, hierarchy)) {
                     throw ParameterBindingException(
                         "Invoke handler ${asmMethod.name} parameter #$asmParamIndex mismatch: " +
                             "expected call argument $type",
@@ -266,21 +273,21 @@ object ParameterMapper {
             if (targetParamIndex < targetParamTypes.size) {
                 val targetParamType = targetParamTypes[targetParamIndex]
 
-                if (canAssign(asmParamType, targetParamType, asmMethod.declaringClass.classLoader)) {
+                if (canAssign(asmParamType, targetParamType, hierarchy)) {
                     loadParameter(il, targetParamType, targetSlots[targetParamIndex])
                     targetParamIndex++
                     asmParamIndex++
                 } else {
                     throw ParameterBindingException(
                         "Cannot map ASM method parameter #$asmParamIndex " +
-                            "(${Type.getType(asmParamType)}) to target method ${targetMethod.name}${targetMethod.desc}: " +
+                            "(${asmParamType}) to target method ${targetMethod.name}${targetMethod.desc}: " +
                             "target parameter type is $targetParamType",
                     )
                 }
             } else {
                 throw ParameterBindingException(
                     "Cannot map ASM method parameter #$asmParamIndex " +
-                        "(${Type.getType(asmParamType)}) to target method ${targetMethod.name}${targetMethod.desc}: " +
+                        "(${asmParamType}) to target method ${targetMethod.name}${targetMethod.desc}: " +
                         "target method has only ${targetParamTypes.size} parameter(s)",
                 )
             }
@@ -314,11 +321,12 @@ object ParameterMapper {
     private fun loadLocalParameter(
         il: InsnList,
         targetMethod: MethodNode,
-        asmMethod: Method,
+        asmMethod: MixinMethod,
         asmParamIndex: Int,
-        asmParamType: Class<*>,
+        asmParamType: Type,
         local: Local,
         localCaptureContext: LocalCaptureContext?,
+        hierarchy: ClassHierarchy,
     ) {
         val context =
             localCaptureContext
@@ -327,7 +335,7 @@ object ParameterMapper {
                 )
         val requestedName = local.name.ifBlank { local.value }
         val inferType = requestedName.isBlank() && local.index < 0
-        val descriptor = Type.getDescriptor(asmParamType)
+        val descriptor = asmParamType.descriptor
         val label = if (inferType) "${localLabel(local)} type=$descriptor" else localLabel(local)
         val visibleLocals = visibleLocals(targetMethod, context.anchor)
         val matchedLocals = if (inferType) {
@@ -350,14 +358,14 @@ object ParameterMapper {
         }
 
         val compatibleLocals = matchedLocals.filter {
-            canAssign(asmParamType, Type.getType(it.desc), asmMethod.declaringClass.classLoader)
+            canAssign(asmParamType, Type.getType(it.desc), hierarchy)
         }
         if (compatibleLocals.isEmpty()) {
             val actualTypes = matchedLocals.joinToString { "${it.name}:${it.desc}@${it.index}" }
             throw ParameterBindingException(
                 "$label cannot assign visible local variable for " +
                     "${context.targetClassName}.${targetMethod.name}${targetMethod.desc} " +
-                    "to handler parameter #$asmParamIndex ${Type.getType(asmParamType)}; candidates: $actualTypes",
+                    "to handler parameter #$asmParamIndex ${asmParamType}; candidates: $actualTypes",
             )
         }
         if (local.ordinal >= compatibleLocals.size || local.ordinal < 0 && compatibleLocals.size > 1) {
@@ -427,13 +435,13 @@ object ParameterMapper {
     /**
      * 解析并校验与目标候选无关的绑定声明，零命中与自动推断也必须先执行此检查。
      *
-     * @param method handler 反射方法
+     * @param method handler classfile 方法元数据
      * @return 按 handler 参数顺序排列的绑定；未声明绑定的位置为 null
      * @throws IllegalStateException 绑定冲突、非法序号或选择器组合、错误参数类型或非法 Thrown 声明
      * @author Codex
      * @date 2026-12-04
      */
-    internal fun parameterBindings(method: Method): List<Annotation?> =
+    internal fun parameterBindings(method: MixinMethod, hierarchy: ClassHierarchy): List<Annotation?> =
         method.parameterAnnotations.mapIndexed { index, values ->
             val bindings = values.filter { isBinding(it) || it is Local }
             check(bindings.size <= 1) { "Handler ${method.name} parameter #$index has multiple parameter bindings" }
@@ -441,10 +449,10 @@ object ParameterMapper {
             when (binding) {
                 is Argument -> check(binding.index >= 0) { "@Argument(index=${binding.index}) must be non-negative" }
                 is FieldValue -> check(binding.value.isNotBlank()) { "@FieldValue requires a non-blank field name" }
-                is AllArguments -> check(method.parameterTypes[index] == Array<Any>::class.java) {
+                is AllArguments -> check(method.parameterTypes[index] == Type.getType("[Ljava/lang/Object;")) {
                     "@AllArguments requires Object[] / Array<Any?>"
                 }
-                is Origin -> check(method.parameterTypes[index] == String::class.java) {
+                is Origin -> check(method.parameterTypes[index] == Type.getObjectType("java/lang/String")) {
                     "@Origin requires java.lang.String"
                 }
                 is Local -> {
@@ -454,10 +462,10 @@ object ParameterMapper {
                     }
                 }
                 is Thrown -> {
-                    check(method.getAnnotation(AsmInject::class.java)?.target == InjectionPoint.EXCEPTION_EXIT) {
+                    check(method.getAnnotation(MixinAnnotations.ASM_INJECT)?.target == InjectionPoint.EXCEPTION_EXIT) {
                         "@Thrown requires EXCEPTION_EXIT"
                     }
-                    check(method.parameterTypes[index].isAssignableFrom(Throwable::class.java)) {
+                    check(hierarchy.isAssignableFrom(method.parameterTypes[index], Type.getObjectType("java/lang/Throwable"))) {
                         "@Thrown parameter must accept java.lang.Throwable"
                     }
                 }
@@ -466,7 +474,7 @@ object ParameterMapper {
         }
 
     /** 字段添加完成后、候选匹配前校验字段名，避免可选零命中或重载推断掩盖配置错误。 */
-    internal fun validateFieldBindings(method: Method, owner: ClassNode) {
+    internal fun validateFieldBindings(method: MixinMethod, owner: ClassNode) {
         method.parameterAnnotations.forEach { annotations ->
             annotations.filterIsInstance<FieldValue>().forEach { resolveField(it, owner) }
         }
@@ -516,53 +524,21 @@ object ParameterMapper {
     /**
      * 检查 ASM 方法参数类型是否可以接收目标方法参数类型。
      *
-     * 基本类型必须完全匹配；引用类型按完整描述符或不触发初始化的继承关系判断，无法解析时拒绝赋值。
+     * 基本类型必须完全匹配；引用类型按 classfile 继承关系判断，缺少必要资源时转换失败。
      *
      * @param from ASM 方法参数类型
      * @param toType 目标方法参数类型
-     * @param loader handler 所属类加载器，用于解析目标引用类型
+     * @param hierarchy 与 frame 写入共用的本次转换上下文
      * @return 可以赋值时返回 `true`
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     private fun canAssign(
-        from: Class<*>,
+        from: Type,
         toType: Type,
-        loader: ClassLoader?,
-    ): Boolean {
-        val fromType = Type.getType(from)
-
-        // 基本类型必须完全匹配
-        if (fromType.sort in PRIMITIVE_TYPES || toType.sort in PRIMITIVE_TYPES) {
-            return fromType.sort == toType.sort
-        }
-
-        if (fromType == toType || from == Any::class.java) {
-            return true
-        }
-        // 数组的维数和协变关系交给 JVM 判断；只解析类型，不初始化目标类。
-        val className = if (toType.sort == Type.ARRAY) toType.descriptor.replace('/', '.') else toType.className
-        return try {
-            from.isAssignableFrom(Class.forName(className, false, loader))
-        } catch (_: ClassNotFoundException) {
-            false
-        } catch (_: LinkageError) {
-            false
-        }
-    }
-
-    private val PRIMITIVE_TYPES =
-        setOf(
-            Type.BOOLEAN,
-            Type.BYTE,
-            Type.CHAR,
-            Type.SHORT,
-            Type.INT,
-            Type.LONG,
-            Type.FLOAT,
-            Type.DOUBLE,
-        )
+        hierarchy: ClassHierarchy,
+    ): Boolean = hierarchy.isAssignableFrom(from, toType)
 
     /**
      * 局部变量捕获上下文。
