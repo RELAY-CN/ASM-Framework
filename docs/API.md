@@ -97,7 +97,7 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 注册一个按目标类路径动态匹配的 ASM 类。`pathMatcher` 接收目标类 internal name，返回 `true` 表示该 ASM 应用于该目标类。
 
 该入口适合批量处理某个包、前缀或运行时才能确定的目标类。路径匹配注册不会强制校验 classfile
-是否带 `@AsmMixin`，调用方需要保证类中的 handler 声明符合框架约定；未标注 `@AsmMixin` 时使用默认 priority `1000`。
+是否带 `@AsmMixin`，调用方需要保证类中的 handler 声明符合框架约定；未标注 `@AsmMixin` 时使用默认 priority `-1`。
 
 ##### `registerWithPathMatcher(type: Class<*>, pathMatcher: Find<String, Boolean>)`
 
@@ -108,8 +108,8 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 
 返回目标类匹配到的 ASM 列表。
 
-`targetClass` 使用 JVM internal name，例如 `com/example/TargetClass`。返回顺序固定为路径匹配命中的 ASM 在前、
-精确目标注册命中的 ASM 在后；同一匹配来源内按 priority 从高到低排序，priority 相同保持注册顺序。
+`targetClass` 使用 JVM internal name，例如 `com/example/TargetClass`。路径匹配和精确注册合并后按 priority
+从高到低排序，priority 相同保持注册顺序。
 注册关系变化后会清空缓存，下一次查询重新计算匹配结果。
 
 路径匹配器在注册表锁外执行，可并发调用，也可在回调内注册或扫描；回调自身的线程安全由调用方保证。
@@ -141,11 +141,11 @@ AsmRegistry.clear()
 - `asmClass: MixinClass` - classfile 元数据快照，通常带有 `@AsmMixin`，也可由路径匹配入口显式注册
 - `targets: List<String>` - 精确匹配的目标类 internal name 列表
 - `pathMatcher: Find<String, Boolean>?` - 可选路径匹配器；返回 `true` 表示该 ASM 应用于给定目标类
-- `priority: Int = 1000` - Mixin 应用优先级；同一匹配来源内数值越高越先应用
+- `priority: Int = -1` - Mixin 应用优先级；数值越高越先应用，-1 禁止跨 Mixin 重复修改同一方法
 - `registrationOrder: Long = 0L` - 注册序号；同 priority 时保持注册顺序
 
 精确目标注册会填充 `targets`，并保持 `pathMatcher` 为空；路径匹配注册会填充 `pathMatcher`，并保持 `targets` 为空。
-`priority` 与 `registrationOrder` 只决定同一匹配来源内的顺序，不改变路径匹配来源先于精确目标来源的公开契约。
+`priority` 与 `registrationOrder` 统一决定两种注册来源的应用顺序。
 
 ### Find
 
@@ -227,8 +227,8 @@ ASM 处理器，负责应用所有注册的 ASM 到目标类。
 - `applyAsms(className: String, classNode: ClassNode, source: ClassFileSource): Boolean` - 使用显式 classfile 来源修改传入节点，至少一个 ASM 生效时返回 `true`
 - `shouldTransform(className: String): Boolean` - 仅查询 `AsmRegistry`，判断目标类是否存在匹配 ASM，不读取或解析 classfile 字节码
 
-多个 ASM 的执行顺序由 `AsmRegistry.getForTarget(className)` 决定：路径匹配命中在前，精确目标命中在后；
-同一匹配来源内 priority 高的 Mixin 先应用，priority 相同则保持注册顺序。任一 ASM 应用失败时会抛出
+多个 ASM 的执行顺序由 `AsmRegistry.getForTarget(className)` 决定：所有匹配统一按 priority 从高到低应用，
+priority 相同则保持注册顺序。任一 ASM 应用失败时会抛出
 `AsmTransformException`，本次转换不会继续写出部分改写后的字节码。
 
 **示例：**
@@ -357,7 +357,7 @@ Agent 安装后、目标类加载前，通过 `AsmRegistry` / `AsmScanner` 注�
 - `value: String = ""` - 单个目标类名（内部名称）
 - `targets: Array<String> = []` - 多个目标类名数组
 - `remap: Boolean = false` - 是否启用重映射（当前实现未启用，字段仅作为元数据保留）
-- `priority: Int = 1000` - Mixin 应用优先级；同一匹配来源内数值越高越先应用，同 priority 保持注册顺序
+- `priority: Int = -1` - Mixin 应用优先级；数值越高越先应用，同 priority 保持注册顺序；-1 不允许方法叠加
 
 **示例：**
 
@@ -377,7 +377,7 @@ object MultiTargetMixin
 把同一个 Mixin 类中的多个注入、修改或重定向处理器合并为一个组级命中数契约。
 
 `@Group` 作用于处理器方法本身，不改变 Mixin 应用顺序；跨 Mixin 的顺序仍由 `@AsmMixin(priority = ...)`、
-路径匹配和注册顺序决定。它适合多版本目标字节码适配：不同版本中只有某个候选常量、调用点或字段访问存在时，
+同优先级时的注册顺序决定。它适合多版本目标字节码适配：不同版本中只有某个候选常量、调用点或字段访问存在时，
 单个处理器可以 0 命中，但整个分组必须满足最小命中数。
 
 **参数：**
@@ -588,7 +588,7 @@ object FailureTrace {
 当前不支持构造方法、inline、cancellable、非默认 `At` / `Slice` / `ordinal`，也不支持 `@Local`。
 不支持的组合会在转换阶段失败。抽象/native 方法没有可包裹的方法体，按未命中处理。
 每个 Mixin 在 HEAD 等改写后添加自己的异常出口；后续 Mixin 按注册表的应用顺序处理：
-路径匹配在前、精确匹配在后，同一来源内 priority 从高到低，同优先级再按注册顺序。
+路径匹配与精确匹配统一按 priority 从高到低，同优先级再按注册顺序。
 后应用的 HEAD 位于先前出口的快照与保护区之前，其异常不会被先前出口观察，入口参数改写也会先于采样。
 需要观察某个 HEAD 的失败时，应让异常出口所属 Mixin 在该 HEAD 所属 Mixin 之后应用。
 后续插入的 inline handler 自身 catch 保持高于外围异常出口的优先级，已由该 catch 恢复的异常不通知出口。
@@ -2038,9 +2038,32 @@ AsmRegistry.register(requireNotNull(source.read("com/example/ModifyArgMixin")), 
 AsmRegistry.register(requireNotNull(source.read("com/example/ModifyReturnValueMixin")), source)
 ```
 
-多个 ASM 的实际应用顺序由 `AsmRegistry.getForTarget(className)` 决定：路径匹配命中的 ASM 在前，
-精确目标注册命中的 ASM 在后；同一匹配来源内按 `@AsmMixin(priority = ...)` 从高到低排序，
-priority 相同时保持注册顺序。
+多个 ASM 的实际应用顺序由 `AsmRegistry.getForTarget(className)` 决定：路径匹配与精确注册统一按
+`@AsmMixin(priority = ...)` 从高到低排序，priority 相同时保持注册顺序。
+
+默认 priority 为 `-1`。同一次转换中，多个 Mixin 实际修改同一方法（名称及完整描述符）且任一方为 `-1` 时，
+抛出 `AsmTransformException`，原因包含冲突方法、双方 Mixin 名称和 priority。需要叠加时，为所有参与者显式设置非 `-1` 的值。
+同一 Mixin 的多个 handler、不同重载、仅改字段或未命中的可选注入不会构成方法冲突；移除、复制、覆盖和方法包装（含生成的辅助方法）也参与检查。
+每次 `AsmProcessor` 调用独立检查，不跨多次转换缓存历史。直接调用单个 `TargetClassContext` 的工具需自行管理组合顺序。
+
+```kotlin
+@AsmMixin("example/Target", priority = 20)
+object AddOne {
+    @JvmStatic @ModifyReturnValue(method = "value()I")
+    fun add(value: Int) = value + 1
+}
+
+@AsmMixin("example/Target", priority = 10)
+object DoubleValue {
+    @JvmStatic @ModifyReturnValue(method = "value()I")
+    fun double(value: Int) = value * 2
+}
+```
+
+原返回值为 `3` 时，结果为 `(3 + 1) * 2 = 8`。第二个 handler 接收第一个 handler 的结果。
+priority 控制转换应用顺序；运行时调用顺序还取决于注入位置，例如后应用的 HEAD 注入可以先执行。
+后续 Mixin 基于当前字节码继续匹配；`@Overwrite` 会替换整个方法体，已删除的方法则不能继续修改。
+从旧版本升级时，请为已有的同方法组合明确设置 priority；路径匹配不再自动领先于精确注册。
 
 ### 内联代码注入
 

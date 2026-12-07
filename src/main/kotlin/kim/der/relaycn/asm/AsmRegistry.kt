@@ -20,8 +20,8 @@ import java.util.jar.JarFile
  * ASM 注册器。
  *
  * 负责维护目标类 internal name 到 ASM 类的映射，并为转换阶段提供稳定的匹配列表。
- * 注册表同时支持精确目标注册与路径匹配注册；查询时会先返回路径匹配命中的 ASM，再返回精确目标命中的 ASM。
- * 同一匹配来源内按 [AsmMixin.priority] 从高到低排序，同优先级保持注册顺序，因此一个目标类存在多个 Mixin
+ * 注册表同时支持精确目标注册与路径匹配注册；查询时合并两种来源的匹配结果。
+ * 所有匹配按 [AsmMixin.priority] 从高到低排序，同优先级保持注册顺序，因此一个目标类存在多个 Mixin
  * 时会按该顺序依次应用。
  *
  * 注册表状态使用同步锁保护，用户路径匹配器在锁外基于注册快照执行。
@@ -215,8 +215,7 @@ object AsmRegistry {
      * 获取目标类的所有 ASM。
      *
      * 非空结果会被有限缓存，直到下一次注册、清理或淘汰。未命中结果不缓存，避免动态类名无限增长。
-     * 结果顺序固定为路径匹配命中在前、精确目标命中在后；
-     * 同一匹配来源内按 priority 从高到低排序，priority 相同时保持注册顺序。
+     * 路径匹配与精确注册合并后按 priority 从高到低排序，priority 相同时保持注册顺序。
      * 该顺序会直接影响 [kim.der.relaycn.asm.transformer.AsmProcessor] 对多个 Mixin 的应用顺序。
      * 若路径匹配器抛出异常，异常会原样传播给调用方，本方法不会吞掉匹配阶段错误。
      * 回调可并发执行，也可重入注册或扫描；调用方负责回调自身的线程安全。
@@ -243,12 +242,9 @@ object AsmRegistry {
             // 用户回调可能重入注册或扫描，不能在 registryLock 内执行。
             snapshot.pathMatchers
                 .filter { asmInfo -> asmInfo.pathMatcher?.invoke(targetClass) == true }
-                .sortedByPriority()
-                .forEach { add(it.forTarget(targetClass)) }
-            snapshot.exactMatches
-                .sortedByPriority()
-                .forEach { add(it.forTarget(targetClass)) }
-        }
+                .forEach { add(it) }
+            addAll(snapshot.exactMatches)
+        }.sortedByPriority().map { it.forTarget(targetClass) }
 
         synchronized(registryLock) {
             // 查询允许返回捕获时快照，但只有注册表未变化时才能写缓存。
@@ -306,6 +302,6 @@ object AsmRegistry {
         val exactMatches: List<AsmInfo>,
     )
 
-    private const val DEFAULT_PRIORITY = 1000
+    private const val DEFAULT_PRIORITY = -1
     private const val MAX_TARGET_CACHE_ENTRIES = 4096
 }

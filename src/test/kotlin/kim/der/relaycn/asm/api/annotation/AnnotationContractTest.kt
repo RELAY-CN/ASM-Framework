@@ -358,7 +358,7 @@ class AnnotationContractTest {
                         "value" to "",
                         "remap" to false,
                         "targets" to emptyArray<String>(),
-                        "priority" to 1000,
+                        "priority" to -1,
                     ),
                 ),
                 defaultContract(

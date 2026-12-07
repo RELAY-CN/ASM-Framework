@@ -12,7 +12,7 @@ import kim.der.relaycn.asm.api.annotation.ModifyArg
  * - testC0(String): 修改参数为 "Modified_原参数"
  * - testC1(String): 修改参数为 "Modified_原参数"
  */
-@AsmMixin("Test")
+@AsmMixin("Test", priority = 0)
 object ModifyArgMixin {
     @ModifyArg(
         method = "testC0(Ljava/lang/String;)Ljava/lang/String;",

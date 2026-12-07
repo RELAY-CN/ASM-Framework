@@ -96,8 +96,9 @@ Class 便捷入口只读取名称与定义加载器，再解析资源字节；�
 类字面量本身允许 JVM 加载声明类。离线转换、资源已回收或资源委派与类定义不一致时，使用
 `AsmRegistry.register(mixinBytes, mixinSource)`，直接传入准确的 classfile 和依赖来源。
 
-同一目标类匹配多个 Mixin 时，框架会先应用路径匹配命中的 Mixin，再应用精确目标注册命中的 Mixin；
-同一匹配来源内按 `@AsmMixin(priority = ...)` 从高到低应用，priority 相同则保持注册顺序。未显式声明 priority 时默认 `1000`。
+同一目标类匹配多个 Mixin 时，路径匹配与精确注册统一按 `@AsmMixin(priority = ...)` 从高到低应用，
+priority 相同则保持注册顺序。默认 `-1` 不允许跨 Mixin 重复修改同一方法；需要组合时，每个参与者都必须设置非 `-1` 的 priority。
+后执行的 Mixin 使用前一次改写结果，例如 `@ModifyReturnValue` 依次接收前一个 handler 的返回值。
 
 如果需要排查哪些类已注册、被跳过或 classfile 解析失败，可使用带结果的扫描入口：
 
@@ -2144,7 +2145,7 @@ Kotlin `object` 实例方法本身是支持的，不要把所有 handler 都改�
 
 ### 多个 Mixin 冲突
 
-- 检查 Mixin 应用顺序：路径匹配命中的 Mixin 会先于精确目标注册的 Mixin；同一匹配来源内 priority 高的 Mixin 先应用，priority 相同保持注册顺序
+- 检查 Mixin 应用顺序：所有来源统一按 priority 从高到低应用，同优先级保持注册顺序；同方法组合不能使用默认 -1
 - 使用 `ordinal` 参数选择第 N 个匹配点，避免同一个注入处理器命中过多返回点、调用点或指令点
 - 使用 `@Group(max = 1)` 约束多版本候选只允许一个命中；`@Group` 不会调整 Mixin 应用顺序
 - 考虑合并冲突的 Mixin

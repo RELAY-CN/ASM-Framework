@@ -28,7 +28,8 @@ class AsmProcessor : AsmTransformer() {
      * 应用所有相关的 ASM 到目标类。
      *
      * 该方法会直接修改传入的 [classNode]。多个 ASM 的执行顺序由 [AsmRegistry.getForTarget] 返回顺序决定；
-     * 任一 ASM 失败时立即抛出 [AsmTransformException]。
+     * 任一 ASM 失败时立即抛出 [AsmTransformException]。跨 Mixin 实际修改同一方法时，所有参与者都必须
+     * 声明显式优先级（不为 -1）；后续 Mixin 基于前一次改写的节点继续处理。
      *
      * @param className 类名（内部名称）
      * @param classNode 目标类节点
@@ -70,11 +71,23 @@ class AsmProcessor : AsmTransformer() {
             }
         }.toSet()
 
+        // 只属于本次转换，方法以名称和完整描述符区分；不把候选试注入或字段修改当作方法冲突。
+        val methodOwners = mutableMapOf<String, AsmInfo>()
         asms.forEach { asmInfo ->
             try {
                 val context = TargetClassContext(className, classNode, asmInfo, hierarchy, originalFieldAccessBySignature)
                 context.transformationBoundFieldNames = boundFieldNames
                 if (context.applyAsm()) {
+                    for (signature in context.modifiedMethodSignatures) {
+                        val previous = methodOwners[signature]
+                        check(previous == null || (previous.priority != -1 && asmInfo.priority != -1)) {
+                            "Multiple Mixins modify $className.$signature: " +
+                                "${previous?.asmClass?.name} (priority=${previous?.priority}) and " +
+                                "${asmInfo.asmClass.name} (priority=${asmInfo.priority}); " +
+                                "set an explicit priority other than -1 on every overlapping Mixin"
+                        }
+                        methodOwners[signature] = asmInfo
+                    }
                     transformed = true
                 }
             } catch (throwable: Throwable) {

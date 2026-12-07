@@ -36,7 +36,7 @@ object TestMixins {
         asmClass: Class<*>,
         targets: List<String>,
         pathMatcher: Find<String, Boolean>? = null,
-        priority: Int = 1000,
+        priority: Int = -1,
         registrationOrder: Long = 0,
     ): AsmInfo = AsmInfo(metadata(asmClass), targets, pathMatcher, priority, registrationOrder)
 }

@@ -66,6 +66,13 @@ class TargetClassContext(
     /** 仅属于本次转换；放在类体内以保留原公开构造器的 JVM 签名。 */
     internal var transformationBoundFieldNames: Set<String> = emptySet()
 
+    /** 只记录真实改写；同一 Mixin 多个 handler 合并，供处理器检查跨 Mixin 优先级冲突。 */
+    internal val modifiedMethodSignatures = linkedSetOf<String>()
+
+    private fun recordMethodChange(method: MethodNode, count: Int = 1) {
+        if (count > 0) modifiedMethodSignatures += method.name + method.desc
+    }
+
     private data class AsmDeletePlan(
         val methodSignatures: List<String>,
         val fieldNames: List<String>,
@@ -899,6 +906,7 @@ class TargetClassContext(
                 annotation.slice,
             )
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyConstantCount(
                 injectionCount,
@@ -1151,6 +1159,7 @@ class TargetClassContext(
         val accessorMethod = generateAccessorMethod(method, targetField, targetFieldName)
         ensureGeneratedMethodAbsent(accessorMethod.name, accessorMethod.desc)
         classNode.methods.add(accessorMethod)
+        recordMethodChange(accessorMethod)
 
         return true
     }
@@ -1280,6 +1289,7 @@ class TargetClassContext(
         val invokerMethod = generateInvokerMethod(method, targetMethod, targetMethodName)
         ensureGeneratedMethodAbsent(invokerMethod.name, invokerMethod.desc)
         classNode.methods.add(invokerMethod)
+        recordMethodChange(invokerMethod)
 
         return true
     }
@@ -1708,6 +1718,7 @@ class TargetClassContext(
                 injector.injectCount(targetMethod)
             }
 
+        recordMethodChange(targetMethod, injectionCount)
         ParameterBindingValidator.validate(targetMethod, classNode, hierarchy)
         return requireAsmInjectCount(
             injectionCount,
@@ -1894,6 +1905,7 @@ class TargetClassContext(
             annotation.slice,
         )
         val injectionCount = injector.injectCount(target.method)
+        recordMethodChange(target.method, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyArgCount(
                 injectionCount,
@@ -2140,6 +2152,7 @@ class TargetClassContext(
             annotation.slice,
         )
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyArgsCount(
                 injectionCount,
@@ -2291,6 +2304,7 @@ class TargetClassContext(
             annotation.slice,
         )
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyReceiverCount(
                 injectionCount,
@@ -2465,7 +2479,13 @@ class TargetClassContext(
             annotation.slice,
             classNode,
         )
+        val originalMethodCount = classNode.methods.size
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
+        // invokedynamic 包装会追加辅助方法，后续 Mixin 修改它时同样需要显式叠加顺序。
+        for (index in originalMethodCount until classNode.methods.size) {
+            recordMethodChange(classNode.methods[index])
+        }
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireWrapOperationCount(
                 injectionCount,
@@ -2552,6 +2572,7 @@ class TargetClassContext(
             annotation.slice,
         )
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireWrapWithConditionCount(
                 injectionCount,
@@ -2630,6 +2651,7 @@ class TargetClassContext(
             annotation.slice,
         )
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyExpressionValueCount(
                 injectionCount,
@@ -2724,6 +2746,7 @@ class TargetClassContext(
                 argsOnly = annotation.argsOnly,
             )
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyVariableCount(
                 injectionCount,
@@ -3002,6 +3025,7 @@ class TargetClassContext(
                 annotation.at.args,
             )
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireRedirectCount(
                 injectionCount,
@@ -3127,7 +3151,7 @@ class TargetClassContext(
         // 覆写方法：清空原方法体并替换为 asm 方法的内容
         // 这允许后续的 @Overwrite 再次覆写这个方法
         val injector = AsmInjectorFactory.createOverwriteInjector(method, asmInfo, hierarchy, copyMethodNames)
-        return injector.inject(targetMethod)
+        return injector.inject(targetMethod).also { if (it) recordMethodChange(targetMethod) }
     }
 
     /**
@@ -3178,6 +3202,7 @@ class TargetClassContext(
 
         // 将新方法添加到目标类
         classNode.methods.add(newMethod)
+        recordMethodChange(newMethod)
 
         return true
     }
@@ -3343,8 +3368,10 @@ class TargetClassContext(
         val originalExceptions = targetMethod.exceptions?.toTypedArray()
         val wrappedOriginalName = nextWrappedOriginalMethodName(originalName, targetMethod.desc)
 
+        recordMethodChange(targetMethod)
         targetMethod.name = wrappedOriginalName
         targetMethod.access = toWrappedOriginalAccess(originalAccess)
+        recordMethodChange(targetMethod)
 
         classNode.methods.add(
             buildWrapMethodWrapper(
@@ -3648,6 +3675,7 @@ class TargetClassContext(
         val injector =
             AsmInjectorFactory.createModifyReturnValueInjector(method, asmInfo, hierarchy, annotation.ordinal, annotation.slice)
         val injectionCount = injector.injectCount(targetMethod)
+        recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
             return requireModifyReturnValueCount(
                 injectionCount,
@@ -4289,6 +4317,7 @@ class TargetClassContext(
         val targetMethod = findTargetMethod(methodSignature)
             ?: throw IllegalStateException(buildMissingTargetMethodMessage(methodSignature))
         classNode.methods.remove(targetMethod)
+        recordMethodChange(targetMethod)
         return true
     }
 
@@ -4328,13 +4357,16 @@ class TargetClassContext(
      */
     private fun removeSynchronizedSemantics(methodNode: MethodNode) {
         val instructions = methodNode.instructions
+        var changed = methodNode.access and Opcodes.ACC_SYNCHRONIZED != 0
         for (insnNode in instructions.toArray()) {
             if (insnNode.opcode == Opcodes.MONITORENTER || insnNode.opcode == Opcodes.MONITOREXIT) {
                 instructions[insnNode] = InsnNode(Opcodes.POP)
+                changed = true
             }
         }
 
         methodNode.access = methodNode.access and Opcodes.ACC_SYNCHRONIZED.inv()
+        if (changed) recordMethodChange(methodNode)
     }
 
     private fun buildMissingTargetMethodMessage(methodSignature: String): String {
@@ -4430,6 +4462,7 @@ class TargetClassContext(
 
             // 处理每个方法
             if (replaceMethod(methodNode, annotation.removeSync)) {
+                recordMethodChange(methodNode)
                 transformed = true
             }
         }
@@ -4600,7 +4633,9 @@ class TargetClassContext(
                         redirectAnnotation.slice,
                         redirectAnnotation.at.args,
                     )
-                redirectCount += injector.injectCount(methodNode)
+                val count = injector.injectCount(methodNode)
+                recordMethodChange(methodNode, count)
+                redirectCount += count
             }
 
             if (requireRedirectCount(redirectCount, redirectAnnotation, redirectMethod, "<all methods>")) {

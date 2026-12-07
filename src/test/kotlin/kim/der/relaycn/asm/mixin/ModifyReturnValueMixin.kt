@@ -14,7 +14,7 @@ import kim.der.relaycn.asm.api.annotation.ModifyReturnValue
  * - testC0(String): 返回 "ModifiedReturnC0"
  * - testC1(String): 返回 "ModifiedReturnC1"
  */
-@AsmMixin("Test")
+@AsmMixin("Test", priority = 0)
 object ModifyReturnValueMixin {
     @ModifyReturnValue(method = "testA0()Ljava/lang/String;")
     @JvmStatic

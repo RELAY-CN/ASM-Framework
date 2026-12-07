@@ -530,21 +530,21 @@ class ExplicitBindingTest {
         fun observe(@This receiver: Any) { ReceiverMixin.receiver = receiver }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object InterfaceArgumentMixin {
         @JvmStatic
         @AsmInject(method = "interfaces$INTERFACES", target = InjectionPoint.RETURN)
         fun observe(@Argument(0) task: Runnable?) { task?.run() }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object InterfaceArrayMixin {
         @JvmStatic
         @AsmInject(method = "interfaces$INTERFACES", target = InjectionPoint.RETURN)
         fun observe(@Argument(1) tasks: Array<Runnable>?) { tasks?.forEach(Runnable::run) }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object InterfaceArgumentsMixin {
         @JvmStatic
         @AsmInject(method = "interfaces$INTERFACES", target = InjectionPoint.RETURN)
@@ -562,14 +562,14 @@ class ExplicitBindingTest {
         fun observe(@This receiver: Any) { ReceiverMixin.receiver = receiver }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object BeforeStoreMixin {
         @JvmStatic
         @AsmInject(method = "run$DESCRIPTOR", target = InjectionPoint.STORE, at = At(args = ["index=0"]))
         fun observe(@Argument(0) number: Long) { Calls.values.add(number.toString()) }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object AfterStoreMixin {
         @JvmStatic
         @AsmInject(
@@ -579,7 +579,7 @@ class ExplicitBindingTest {
         fun observe(@Argument(0) number: Long) { Calls.values.add(number.toString()) }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object BeforeCallMixin {
         @JvmStatic
         @AsmInject(
@@ -591,7 +591,7 @@ class ExplicitBindingTest {
         }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object AfterCallMixin {
         @JvmStatic
         @AsmInject(

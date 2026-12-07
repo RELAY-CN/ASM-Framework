@@ -3051,10 +3051,10 @@ class FrameworkReliabilityTest {
     }
 
     @Test
-    fun asmMixinDefaultPriorityIsCompatibleWithMixinStyleDefault() {
+    fun asmMixinDefaultPriorityRequiresExplicitOptInForOverlappingMethods() {
         val annotation = DefaultPriorityMixin::class.java.getAnnotation(AsmMixin::class.java)
 
-        assertEquals(1000, annotation.priority)
+        assertEquals(-1, annotation.priority)
     }
 
     @Test
@@ -3088,13 +3088,13 @@ class FrameworkReliabilityTest {
     }
 
     @Test
-    fun registryKeepsPathGroupBeforeExactGroupEvenWhenExactPriorityIsHigher() {
+    fun registryOrdersExactAndPathMatchesByPriorityTogether() {
         TestMixins.registerWithPathMatcher(LowPriorityPathMixin::class.java) { it == "PriorityTarget" }
         TestMixins.register(HighPriorityExactMixin::class.java)
 
         val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass.name }
 
-        assertEquals(listOf(LowPriorityPathMixin::class.java, HighPriorityExactMixin::class.java).map { it.name }, mixins)
+        assertEquals(listOf(HighPriorityExactMixin::class.java, LowPriorityPathMixin::class.java).map { it.name }, mixins)
     }
 
     @Test
@@ -3104,7 +3104,7 @@ class FrameworkReliabilityTest {
 
         val mixins = AsmRegistry.getForTarget("PriorityTarget").map { it.asmClass.name }
 
-        assertEquals(listOf(UnannotatedPathMixin::class.java, LowPriorityPathMixin::class.java).map { it.name }, mixins)
+        assertEquals(listOf(LowPriorityPathMixin::class.java, UnannotatedPathMixin::class.java).map { it.name }, mixins)
     }
 
     @Test

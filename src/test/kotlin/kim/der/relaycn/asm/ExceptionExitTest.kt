@@ -221,7 +221,7 @@ class ExceptionExitTest {
         val handlerFailure = IllegalStateException("handler failure")
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object ObserveMixin {
         @JvmStatic
         @AsmInject(method = METHOD, target = InjectionPoint.EXCEPTION_EXIT)
@@ -233,14 +233,14 @@ class ExceptionExitTest {
         }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object SecondMixin {
         @JvmStatic
         @AsmInject(method = METHOD, target = InjectionPoint.EXCEPTION_EXIT)
         fun observe(@Thrown failure: Throwable) { Events.failures.add(failure) }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object FailingMixin {
         @JvmStatic
         @AsmInject(method = METHOD, target = InjectionPoint.EXCEPTION_EXIT)
@@ -250,21 +250,21 @@ class ExceptionExitTest {
         }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object EmptyObserverMixin {
         @JvmStatic
         @AsmInject(method = "empty()V", target = InjectionPoint.EXCEPTION_EXIT)
         fun observe(@Thrown failure: Throwable) { Events.failures.add(failure) }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object FailingHeadMixin {
         @JvmStatic
         @AsmInject(method = "empty()V")
         fun observe() { throw Events.handlerFailure }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object InlineCatchMixin {
         @JvmStatic
         @AsmInject(method = "empty()V", target = InjectionPoint.RETURN, inline = true)
@@ -277,7 +277,7 @@ class ExceptionExitTest {
         }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object StringObserverMixin {
         @JvmStatic
         @AsmInject(method = "stringCall(I)V", target = InjectionPoint.EXCEPTION_EXIT)
@@ -287,7 +287,7 @@ class ExceptionExitTest {
         }
     }
 
-    @AsmMixin(TARGET)
+    @AsmMixin(TARGET, priority = 0)
     object StringCallMixin {
         @JvmStatic
         @AsmInject(
