@@ -5,6 +5,7 @@
 package kim.der.relaycn.asm.transformer
 
 import kim.der.relaycn.asm.AsmRegistry
+import kim.der.relaycn.asm.MixinRegistry
 import kim.der.relaycn.asm.api.annotation.FieldValue
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.utils.transformer.ClassFileSource
@@ -14,20 +15,23 @@ import org.objectweb.asm.tree.ClassNode
 /**
  * ASM 处理器。
  *
- * 负责按 [AsmRegistry] 的注册结果，为目标类收集匹配的 [AsmInfo] 并依次应用改写。
+ * 负责按传入注册表的结果，为目标类收集匹配的 [AsmInfo] 并依次应用改写。
  * 任一 ASM 应用失败都会终止本次转换，避免输出部分转换后的类。
  *
  * 处理器实例不持有跨转换的可变读写状态，因此可被复用；实际 ASM 方法的副作用与线程安全仍由
- * ASM 实现方负责。
+ * ASM 实现方负责。独立注册表不合并默认全局规则；注册表清理后，该处理器的后续查询立即使用新状态。
  *
+ * @param registry 本处理器唯一的规则来源；默认使用全局 [AsmRegistry]
  * @author Dr (dr@der.kim)
  * @date 2025-11-24
  */
-class AsmProcessor : AsmTransformer() {
+class AsmProcessor(
+    private val registry: MixinRegistry = AsmRegistry.defaultRegistry,
+) : AsmTransformer() {
     /**
      * 应用所有相关的 ASM 到目标类。
      *
-     * 该方法会直接修改传入的 [classNode]。多个 ASM 的执行顺序由 [AsmRegistry.getForTarget] 返回顺序决定；
+     * 该方法会直接修改传入的 [classNode]。多个 ASM 的执行顺序由 [MixinRegistry.getForTarget] 返回顺序决定；
      * 任一 ASM 失败时立即抛出 [AsmTransformException]。跨 Mixin 实际修改同一方法时，所有参与者都必须
      * 声明显式优先级（不为 -1）；后续 Mixin 基于前一次改写的节点继续处理。
      *
@@ -44,7 +48,7 @@ class AsmProcessor : AsmTransformer() {
         className: String,
         classNode: ClassNode,
         source: ClassFileSource,
-    ): Boolean = applyAsms(className, classNode, AsmRegistry.getForTarget(className), ClassHierarchy(source, classNode))
+    ): Boolean = applyAsms(className, classNode, registry.getForTarget(className), ClassHierarchy(source, classNode))
 
     private fun applyAsms(
         className: String,
@@ -118,7 +122,7 @@ class AsmProcessor : AsmTransformer() {
         classfileBuffer: ByteArray,
         source: ClassFileSource,
     ): ByteArray {
-        val asms = AsmRegistry.getForTarget(className)
+        val asms = registry.getForTarget(className)
         if (asms.isEmpty()) {
             return classfileBuffer
         }
@@ -138,7 +142,7 @@ class AsmProcessor : AsmTransformer() {
     /**
      * 判断目标类是否存在匹配 ASM。
      *
-     * 该方法只查询 [AsmRegistry]，不会读取或解析 classfile 字节码。
+     * 该方法只查询构造时传入的注册表，不会读取或解析 classfile 字节码。
      *
      * @param className 类名（内部名称）
      * @return 存在至少一个匹配 ASM 时返回 `true`
@@ -148,6 +152,6 @@ class AsmProcessor : AsmTransformer() {
      */
     override fun shouldTransform(className: String): Boolean {
         // 检查是否有 ASM 针对这个类（包括精确匹配和路径匹配）
-        return AsmRegistry.getForTarget(className).isNotEmpty()
+        return registry.getForTarget(className).isNotEmpty()
     }
 }

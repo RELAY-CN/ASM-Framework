@@ -243,6 +243,41 @@ class AsmScannerLifecycleTest {
         assertEquals(1, target.getField("touches").getInt(null))
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun scanningAndClearingOneRegistryDoesNotChangeAnother(fromJar: Boolean) {
+        val first = MixinRegistry()
+        val second = MixinRegistry()
+        val classfile = directory.resolve("$MIXIN.class")
+        Files.createDirectories(classfile.parent)
+        fun write(value: Int) {
+            if (fromJar) createJar(mixinBytes(value)) else Files.write(classfile, mixinBytes(value))
+        }
+        fun scan(registry: MixinRegistry): AsmScanResult = if (fromJar) {
+            AsmScanner.scanJarWithResult(directory.resolve("mixin.jar").toFile(), "lifecycle.external", registry)
+        } else {
+            AsmScanner.scanDirectoryWithResult(classfile.parent.toFile(), "lifecycle.external", registry)
+        }
+        write(42)
+        for (registry in listOf(first, first, second)) {
+            assertTrue(scan(registry).failures.isEmpty())
+            assertEquals(1, registry.getForTarget(TARGET).size)
+        }
+        val secondSource = second.getForTarget(TARGET).single().asmClass.source
+        assertNotSame(first.getForTarget(TARGET).single().asmClass.source, secondSource)
+        first.clear()
+        assertTrue(first.getForTarget(TARGET).isEmpty())
+        assertSame(secondSource, second.getForTarget(TARGET).single().asmClass.source)
+        write(7)
+        assertTrue(scan(first).failures.isEmpty())
+        assertEquals(7, transformAndLoad(registry = first).getMethod("value").invoke(null))
+        assertEquals(42, transformAndLoad(registry = second).getMethod("value").invoke(null))
+        val target = transformAndLoad(registry = second)
+        assertEquals(1, target.getMethod("inlineValue").invoke(null))
+        assertEquals(1, target.getField("touches").getInt(null), "重复扫描不能叠加 handler")
+        assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
+    }
+
     @Test
     fun scannedMixinResolvesDependenciesOutsideScannedPackage() {
         val jar = createJar(
@@ -559,7 +594,10 @@ class AsmScannerLifecycleTest {
         return writer.toByteArray()
     }
 
-    private fun transformAndLoad(parent: ClassLoader = javaClass.classLoader): Class<*> {
+    private fun transformAndLoad(
+        parent: ClassLoader = javaClass.classLoader,
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
+    ): Class<*> {
         val writer = ClassWriter(0)
         writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, TARGET, null, "java/lang/Object", null)
         writer.visitField(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "touches", "I", null, null).visitEnd()
@@ -573,7 +611,7 @@ class AsmScannerLifecycleTest {
             }
         }
         writer.visitEnd()
-        val bytes = AsmProcessor().transform(TARGET, writer.toByteArray(), ClassFileSource.fromLoader(parent))
+        val bytes = AsmProcessor(registry).transform(TARGET, writer.toByteArray(), ClassFileSource.fromLoader(parent))
         return object : ClassLoader(parent) {
             fun loadTarget(): Class<*> = defineClass(TARGET.replace('/', '.'), bytes, 0, bytes.size)
         }.loadTarget()
@@ -592,7 +630,7 @@ class AsmScannerLifecycleTest {
 
     // 仅核验空扫描不会保留入口 loader；无须为内部缓存增加生产 API。
     private fun scannerSourceCount(): Int =
-        (TestReflection.staticField(AsmRegistry::class.java, "scannedSources") as Map<*, *>)
+        (TestReflection.instanceField(AsmRegistry.defaultRegistry, "scannedSources") as Map<*, *>)
             .values.sumOf { (it as Map<*, *>).size }
 
     private class TrackingParent(parent: ClassLoader) : URLClassLoader(emptyArray(), parent) {

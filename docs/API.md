@@ -49,7 +49,8 @@ Class 不能恢复 `defineClass` 时的原始字节。类定义优先本地、�
 动态生成类、隐藏类、已回收资源或需要精确字节时，使用 `read(bytes, source)` / `register(bytes, source)`。
 `ClassFileSource.fromLoader(null)` 使用平台资源视图；目标所需依赖不在该视图时，使用显式 classfile 来源。
 
-同一 Class 复用来源身份，不同定义加载器的同名类保持隔离；Class 入口每次读取当前资源，不缓存解析结果。
+同一 Class 复用来源身份，不同定义加载器的同名类保留各自的注册条目；Class 入口每次读取当前资源，不缓存解析结果。
+来源身份用于去重，不会自动划分目标加载器的规则范围；独立环境需要下文的 `MixinRegistry`。
 精确目标注册保留首次快照，修改资源后应先 `clear()` 再注册；路径匹配每次调用追加独立快照。Class 入口与单独创建的 `ClassFileSource`
 具有不同来源身份，混用两种入口不保证去重。注册或外部快照持有期间仍保留来源；`clear()` 不关闭调用方加载器。
 
@@ -71,7 +72,7 @@ Kotlin `object` 的实例 handler 通过公开、静态、同类型 `INSTANCE` �
 
 ### AsmRegistry
 
-ASM 注册器，负责管理所有注册的 ASM 类。
+默认全局注册表门面，所有静态入口共享同一份规则。需要独立作用域时创建 `MixinRegistry()`。
 
 #### 方法
 
@@ -89,7 +90,8 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 - `bytes`: 完整 Mixin classfile；未标注 `@AsmMixin` 或未声明目标类时会被跳过
 - `source`: 显式依赖字节码来源，用于读取注解默认值；不会调用业务类加载或初始化
 
-同一 `source` 实例中的相同 internal name 不会重复注册；不同来源的同名 Mixin 保持隔离。
+同一 `source` 实例中的相同 internal name 不会重复注册；不同来源的同名 Mixin 保留为独立条目。
+同一个注册表中匹配相同目标的条目仍会一起应用。
 复用来源对象才能保持注册身份稳定。`targets` 中重复的目标名只注册一次；同一来源、同名类保留首次快照，更新前先 `clear()`。
 
 ##### `registerWithPathMatcher(bytes: ByteArray, source: ClassFileSource, pathMatcher: Find<String, Boolean>)`
@@ -121,6 +123,7 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 清空所有注册的 ASM、路径匹配器与目标缓存。该入口主要用于测试隔离、重新扫描或 agent 生命周期重置。
 同时释放扫描来源引用；扫描器不创建类加载器，每次资源读取及时关闭 JAR 和流。
 调用方提供的加载器不会被关闭。清理后重新扫描会建立新来源，适用于读取更新后的 JAR。
+`AsmRegistry.clear()` 不清理独立注册表或 Agent 绑定，也不撤销已经定义的类。
 
 **示例：**
 
@@ -129,6 +132,26 @@ AsmRegistry.register(MyMixin::class.java)
 val asms = AsmRegistry.getForTarget("com/example/TargetClass")
 AsmRegistry.clear()
 ```
+
+### MixinRegistry
+
+实例注册表，提供与 `AsmRegistry` 相同的注册、路径匹配、查询和清理方法。
+每个实例独立持有规则、扫描来源、注册顺序和匹配缓存，不合并默认全局规则。
+
+```kotlin
+val registry = MixinRegistry()
+registry.register(mixinBytes, mixinSource)
+val processor = AsmProcessor(registry)
+val output = processor.transform(targetName, targetBytes, targetSource)
+```
+
+扫描器的全部 `scan*` 方法均可在最后传入 `registry`，例如
+`AsmScanner.scanJarWithResult(File("mixins.jar"), "example.mixins", registry)`；省略时仍使用全局表，
+Java 原有参数数量的静态重载仍可调用。扫描、处理器和 Agent 绑定应使用同一个实例。
+
+`clear()` 仅清理该实例；后续查询立即使用新状态，已经取得快照的转换仍可完成。
+它不会解除 Agent 绑定、关闭 loader 或回滚已定义的类。非内联 handler 的运行期类解析遵循目标 loader 的
+委派规则；若多个目标 loader 委派到同一个 handler Class，其静态字段和 Kotlin object 状态仍然共享。
 
 ### AsmInfo
 
@@ -217,7 +240,8 @@ if (result.failures.isNotEmpty()) {
 
 ### AsmProcessor
 
-ASM 处理器，负责应用所有注册的 ASM 到目标类。
+ASM 处理器，负责应用指定注册表中的规则。`AsmProcessor(registry)` 只查询该实例；
+无参 `AsmProcessor()` 保留默认全局行为。
 
 #### 方法
 
@@ -225,9 +249,9 @@ ASM 处理器，负责应用所有注册的 ASM 到目标类。
 
 - `transform(className: String, classfileBuffer: ByteArray, source: ClassFileSource): ByteArray` - 转换类字节码；没有匹配 ASM 或匹配 ASM 未产生实际改写时返回原始字节码
 - `applyAsms(className: String, classNode: ClassNode, source: ClassFileSource): Boolean` - 使用显式 classfile 来源修改传入节点，至少一个 ASM 生效时返回 `true`
-- `shouldTransform(className: String): Boolean` - 仅查询 `AsmRegistry`，判断目标类是否存在匹配 ASM，不读取或解析 classfile 字节码
+- `shouldTransform(className: String): Boolean` - 仅查询构造时指定的注册表，判断目标类是否存在匹配 ASM，不读取或解析 classfile 字节码
 
-多个 ASM 的执行顺序由 `AsmRegistry.getForTarget(className)` 决定：所有匹配统一按 priority 从高到低应用，
+多个 ASM 的执行顺序由该注册表的 `getForTarget(className)` 决定：所有匹配统一按 priority 从高到低应用，
 priority 相同则保持注册顺序。任一 ASM 应用失败时会抛出
 `AsmTransformException`，本次转换不会继续写出部分改写后的字节码。
 
@@ -298,9 +322,18 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 
 当 agent 尚未初始化，或目标类无需改写时，`transform` 会直接返回原始 `classfileBuffer`。`className` 使用 JVM internal name，例如 `java/util/List`。
 
+- `bindRegistry(loader: ClassLoader?, registry: MixinRegistry)` - 按目标 loader 对象身份绑定注册表，`null` 表示 bootstrap loader
+- `unbindRegistry(loader: ClassLoader?)` - 解除该绑定，后续转换恢复默认全局规则
+
+绑定只匹配当前 loader，不沿父链查找；空表也会覆盖默认规则。Mixin 的来源 loader 可以与目标不同。
+替换或解除绑定只影响之后取得处理器的转换，在途调用可继续使用旧表。创建新的 `AsmBootstrap` 不重置绑定。
+绑定不会安装 Agent，也不触发已加载类的重转换。绑定强引用 loader 和注册表，宿主应在结束加载工作后解绑；
+解绑不清空可能被其他 loader 共用的注册表，也不关闭 loader。
+
 ### AsmBootstrap
 
-`AsmBootstrap` 是 ASM Java Agent 启动入口，实现 `ClassFileTransformer`，用于挂载到 JVM 类加载链路中并按 `AsmRegistry` 的匹配结果应用 ASM 改写。
+`AsmBootstrap` 是 ASM Java Agent 启动入口，实现 `ClassFileTransformer`，用于挂载到 JVM 类加载链路中。
+每次转换使用目标 loader 绑定的注册表；没有绑定时使用默认全局表。
 
 发布产物 JAR Manifest 会声明：
 

@@ -14,7 +14,8 @@ import java.security.ProtectionDomain
  * ASM Java Agent 启动入口。
  *
  * 该 agent 作为 [ClassFileTransformer] 挂载到 JVM 类加载链路中，在满足条件时对类字节码应用 ASM 改写。
- * 改写集合与匹配逻辑由 [AsmProcessor] 与 [kim.der.relaycn.asm.AsmRegistry] 共同决定。
+ * 改写集合由 [AsmCore.bindRegistry] 绑定的目标加载器注册表决定，未绑定时使用全局
+ * [kim.der.relaycn.asm.AsmRegistry]。每次转换只读取一个注册表，不沿父加载器查找绑定。
  *
  * 启动前请先通过 [kim.der.relaycn.asm.AsmRegistry] 或 [kim.der.relaycn.asm.AsmScanner] 注册 Mixin；
  * 未注册任何目标时，[transform] 会直接返回原始字节码。
@@ -32,8 +33,6 @@ import java.security.ProtectionDomain
 class AsmBootstrap :
     AsmCore(),
     ClassFileTransformer {
-    private val asmProcessor: AsmProcessor = AsmProcessor()
-
     init {
         setAgent(this)
     }
@@ -43,7 +42,8 @@ class AsmBootstrap :
      *
      * 由 [AsmProcessor.transform] 使用一次注册快照完成读取、改写与写回，避免匹配器重入注册时
      * 同次转换混用不同快照。没有匹配或没有实际改写时，直接返回原始字节码。
-     * 当前实现只使用 [loader]、[className] 与 [classfileBuffer]，重定义类与保护域参数仅保留 Java agent 契约。
+     * 通过 [loader] 身份选择注册表，并从该 loader 读取目标依赖资源；绑定表为空时不混入默认规则。
+     * 重定义类与保护域参数仅保留 Java agent 契约。
      *
      * @param loader 定义该类的 [ClassLoader]；当使用 bootstrap loader 时可能为 `null`
      * @param className 目标类 internal name，例如 `"java/util/List"`
@@ -63,7 +63,7 @@ class AsmBootstrap :
         classBeingRedefined: Class<*>?,
         protectionDomain: ProtectionDomain?,
         classfileBuffer: ByteArray,
-    ): ByteArray = asmProcessor.transform(
+    ): ByteArray = AsmCore.processorFor(loader).transform(
         className, classfileBuffer, kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(loader),
     )
 

@@ -24,6 +24,13 @@ internal object TestReflection {
         return field.get(null)
     }
 
+    /** 读取明确命名的实例字段；仅用于内部缓存契约断言。 */
+    fun instanceField(receiver: Any, name: String): Any? {
+        val field = receiver.javaClass.getDeclaredField(name)
+        check(field.trySetAccessible()) { "Cannot access ${receiver.javaClass.name}.$name" }
+        return field.get(receiver)
+    }
+
     /** 调用目标类的无参构造方法 `<init>()V`，保留反射访问检查与初始化异常。 */
     fun newInstance(type: Class<*>): Any = type.getDeclaredConstructor().newInstance()
 

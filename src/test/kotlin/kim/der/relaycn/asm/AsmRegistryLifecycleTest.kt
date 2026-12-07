@@ -5,6 +5,7 @@
 package kim.der.relaycn.asm
 
 import kim.der.relaycn.asm.support.TestMixins
+import kim.der.relaycn.asm.support.TestReflection
 
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.AsmMixin
@@ -242,9 +243,7 @@ class AsmRegistryLifecycleTest {
     }
 
     private fun targetCache(): Map<*, *> {
-        val field = AsmRegistry::class.java.getDeclaredField("targetCache")
-        field.isAccessible = true
-        return field.get(null) as Map<*, *>
+        return TestReflection.instanceField(AsmRegistry.defaultRegistry, "targetCache") as Map<*, *>
     }
 
     @AsmMixin("lifecycle/Target")

@@ -16,8 +16,9 @@ import java.util.jar.JarFile
 /**
  * ASM 扫描器。
  *
- * 负责从包、目录、JAR 或指定 [ClassLoader] 中查找带 [AsmMixin] 的类并注册到 [AsmRegistry]。
+ * 负责从包、目录、JAR 或指定 [ClassLoader] 中查找带 [AsmMixin] 的类并注册到指定 [MixinRegistry]。
  * 直接解析 classfile；入口加载器只提供资源，不加载或初始化扫描到的类。
+ * 默认写入全局 [AsmRegistry]；显式传入 registry 时，扫描来源、去重与清理均属于该实例。
  *
  * 无返回值的扫描方法保留兼容性；需要诊断时应优先使用 `*WithResult` 入口读取成功、跳过与失败统计。
  *
@@ -52,13 +53,15 @@ object AsmScanner {
      * 应使用 [scanPackageWithResult]。
      *
      * @param packageName 包名，例如 `com.example.asms`
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
-    fun scanPackage(packageName: String) {
-        scanPackageWithResult(packageName)
+    @JvmOverloads
+    fun scanPackage(packageName: String, registry: MixinRegistry = AsmRegistry.defaultRegistry) {
+        scanPackageWithResult(packageName, registry)
     }
 
     /**
@@ -67,14 +70,18 @@ object AsmScanner {
      * 该入口会委托当前线程上下文类加载器查找包资源，并合并所有 `file` 与 `jar` 资源的扫描结果。
      *
      * @param packageName 包名，例如 `com.example.asms`
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      * @return 扫描诊断结果
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
-    fun scanPackageWithResult(packageName: String): AsmScanResult =
-        scanClassLoaderWithResult(Thread.currentThread().contextClassLoader, packageName)
+    @JvmOverloads
+    fun scanPackageWithResult(
+        packageName: String,
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
+    ): AsmScanResult = scanClassLoaderWithResult(Thread.currentThread().contextClassLoader, packageName, registry)
 
     /**
      * 扫描目录中的 ASM 类。
@@ -83,16 +90,19 @@ object AsmScanner {
      *
      * @param directory 包根目录对应的文件系统目录
      * @param packageName 该目录对应的包名
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
+    @JvmOverloads
     fun scanDirectory(
         directory: File,
         packageName: String,
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
     ) {
-        scanDirectoryWithResult(directory, packageName)
+        scanDirectoryWithResult(directory, packageName, registry)
     }
 
     /**
@@ -102,16 +112,19 @@ object AsmScanner {
      *
      * @param directory 包根目录对应的文件系统目录
      * @param packageName 该目录对应的包名
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      * @return 扫描诊断结果
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
+    @JvmOverloads
     fun scanDirectoryWithResult(
         directory: File,
         packageName: String,
-    ): AsmScanResult = scanDirectory(directory, packageName, Thread.currentThread().contextClassLoader)
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
+    ): AsmScanResult = scanDirectory(directory, packageName, Thread.currentThread().contextClassLoader, registry)
 
     /**
      * 扫描目录中的 ASM 类。
@@ -119,6 +132,7 @@ object AsmScanner {
      * @param directory 当前扫描目录
      * @param packageName 当前目录对应的包名
      * @param classLoader 补充依赖资源的入口加载器
+     * @param registry 接收扫描结果的注册表
      * @return 当前目录及其子目录的扫描诊断结果
      *
      * @author Dr (dr@der.kim)
@@ -128,6 +142,7 @@ object AsmScanner {
         directory: File,
         packageName: String,
         classLoader: ClassLoader,
+        registry: MixinRegistry,
     ): AsmScanResult {
         if (!directory.exists()) return AsmScanResult()
 
@@ -135,12 +150,17 @@ object AsmScanner {
         repeat(packageName.split('.').count { it.isNotEmpty() }) {
             root = requireNotNull(root.parentFile) { "Package $packageName has no classpath root for $directory" }
         }
-        return AsmRegistry.withScanSource(root, classLoader) { source ->
-            scanDirectory(directory, packageName, source)
+        return registry.withScanSource(root, classLoader) { source ->
+            scanDirectory(directory, packageName, source, registry)
         }
     }
 
-    private fun scanDirectory(directory: File, packageName: String, source: ClassFileSource): AsmScanResult {
+    private fun scanDirectory(
+        directory: File,
+        packageName: String,
+        source: ClassFileSource,
+        registry: MixinRegistry,
+    ): AsmScanResult {
         val files = directory.listFiles() ?: return AsmScanResult()
         val accumulator = AsmScanResultAccumulator()
 
@@ -149,11 +169,11 @@ object AsmScanner {
             if (file.name == "module-info.class" || file.name == "META-INF") continue
             accumulator.add(
                 if (file.isDirectory) {
-                    scanDirectory(file, appendPackage(packageName, file.name), source)
+                    scanDirectory(file, appendPackage(packageName, file.name), source, registry)
                 } else if (file.name.endsWith(".class")) {
                     val simpleName = file.name.substring(0, file.name.length - 6)
                     val className = appendPackage(packageName, simpleName)
-                    registerAsmClass(className, source, file::readBytes)
+                    registerAsmClass(className, source, registry, file::readBytes)
                 } else {
                     AsmScanResult()
                 },
@@ -170,16 +190,19 @@ object AsmScanner {
      *
      * @param jarFile 待扫描的 JAR 文件
      * @param packageName 限定扫描的包名；为空字符串时扫描整个 JAR
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
+    @JvmOverloads
     fun scanJar(
         jarFile: File,
         packageName: String,
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
     ) {
-        scanJarWithResult(jarFile, packageName)
+        scanJarWithResult(jarFile, packageName, registry)
     }
 
     /**
@@ -190,16 +213,19 @@ object AsmScanner {
      *
      * @param jarFile 待扫描的 JAR 文件
      * @param packageName 限定扫描的包名；为空字符串时扫描整个 JAR
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      * @return 扫描诊断结果
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
+    @JvmOverloads
     fun scanJarWithResult(
         jarFile: File,
         packageName: String,
-    ): AsmScanResult = scanJar(jarFile, packageName, Thread.currentThread().contextClassLoader)
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
+    ): AsmScanResult = scanJar(jarFile, packageName, Thread.currentThread().contextClassLoader, registry)
 
     /**
      * 扫描 JAR 文件中的 ASM 类。
@@ -210,6 +236,7 @@ object AsmScanner {
      * @param jarFile 待扫描的 JAR 文件
      * @param packageName 限定扫描的包名
      * @param parentClassLoader 扫描路径缺少资源时使用的入口加载器
+     * @param registry 接收扫描结果的注册表
      * @return 扫描诊断结果
      *
      * @author Dr (dr@der.kim)
@@ -219,6 +246,7 @@ object AsmScanner {
         jarFile: File,
         packageName: String,
         parentClassLoader: ClassLoader,
+        registry: MixinRegistry,
     ): AsmScanResult {
         if (!jarFile.exists()) return AsmScanResult()
 
@@ -228,7 +256,7 @@ object AsmScanner {
             val accumulator = AsmScanResultAccumulator()
 
             JarFile(jarFile, true, JarFile.OPEN_READ, JarFile.runtimeVersion()).use { jar ->
-                AsmRegistry.withScanSource(jarFile, parentClassLoader) { source ->
+                registry.withScanSource(jarFile, parentClassLoader) { source ->
                     // 版本视图使用逻辑类名，避免重复扫描或将版本目录当作包名。
                     jar.versionedStream().use { entries ->
                         entries.forEach { entry ->
@@ -238,7 +266,7 @@ object AsmScanner {
                             ) {
                                 val className = name.substring(0, name.length - 6).replace('/', '.')
                                 accumulator.add(
-                                    registerAsmClass(className, source) {
+                                    registerAsmClass(className, source, registry) {
                                         jar.getInputStream(entry).use { it.readBytes() }
                                     },
                                 )
@@ -261,16 +289,19 @@ object AsmScanner {
      *
      * @param classLoader 仅用于查找和读取资源的入口加载器
      * @param packageName 包名，例如 `com.example.asms`
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
+    @JvmOverloads
     fun scanClassLoader(
         classLoader: ClassLoader,
         packageName: String,
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
     ) {
-        scanClassLoaderWithResult(classLoader, packageName)
+        scanClassLoaderWithResult(classLoader, packageName, registry)
     }
 
     /**
@@ -281,15 +312,18 @@ object AsmScanner {
      *
      * @param classLoader 仅用于查找和读取资源的入口加载器
      * @param packageName 包名，例如 `com.example.asms`
+     * @param registry 接收扫描结果的注册表；省略时使用默认全局表
      * @return 扫描诊断结果
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
     @JvmStatic
+    @JvmOverloads
     fun scanClassLoaderWithResult(
         classLoader: ClassLoader,
         packageName: String,
+        registry: MixinRegistry = AsmRegistry.defaultRegistry,
     ): AsmScanResult {
         val path = packageName.replace('.', '/')
         return try {
@@ -297,11 +331,11 @@ object AsmScanner {
             classLoader.getResources(path).iterator().forEach { resource ->
                 accumulator.add(
                     when (resource.protocol) {
-                        "file" -> scanDirectory(File(resource.toURI()), packageName, classLoader)
+                        "file" -> scanDirectory(File(resource.toURI()), packageName, classLoader, registry)
                         "jar" -> {
                             val connection = resource.openConnection()
                             if (connection is JarURLConnection) {
-                                scanJar(File(connection.jarFileURL.toURI()), packageName, classLoader)
+                                scanJar(File(connection.jarFileURL.toURI()), packageName, classLoader, registry)
                             } else {
                                 AsmScanResult()
                             }
@@ -323,6 +357,7 @@ object AsmScanner {
      *
      * @param className 候选的 Java binary name
      * @param source 显式依赖资源来源
+     * @param registry 接收解析结果的注册表
      * @param asmClassBytes 当前候选的字节码读取函数
      * @return 单个类的扫描诊断结果
      *
@@ -332,6 +367,7 @@ object AsmScanner {
     private fun registerAsmClass(
         className: String,
         source: ClassFileSource,
+        registry: MixinRegistry,
         asmClassBytes: () -> ByteArray,
     ): AsmScanResult =
         try {
@@ -340,7 +376,7 @@ object AsmScanner {
             require(actualName == className) { "Classfile name mismatch: expected $className, got $actualName" }
             val mixin = MixinClass.readAnnotated(bytes, source)
             if (mixin != null) {
-                AsmRegistry.registerParsed(mixin)
+                registry.registerParsed(mixin)
                 AsmScanResult(registeredClasses = listOf(className))
             } else {
                 AsmScanResult(skippedClasses = listOf(className))

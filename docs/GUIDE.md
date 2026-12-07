@@ -142,6 +142,40 @@ java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 - `@AsmDelete` 会改变类结构，只能用于目标类初次定义前的加载转换或离线转换；JVM retransform/redefine 不允许删除已加载类的字段或方法
 - `@WrapMethod` 和包裹 `invokedynamic` 的 `@WrapOperation` 会增加辅助方法，同样需要初次加载或离线转换，不能在已加载类的 retransform/redefine 中首次应用
 
+### 多房间或插件的注册表隔离
+
+默认 `AsmRegistry` 是共享的。不同来源的同名 Mixin 不会互相覆盖，但同一表中匹配同一目标的规则仍会组合执行。
+需要每个房间或插件各用一组规则时，为每个环境创建注册表，并将其传给扫描器与处理器：
+
+```kotlin
+import kim.der.relaycn.asm.MixinRegistry
+import kim.der.relaycn.asm.agent.AsmCore
+
+val registry = MixinRegistry()
+val result = AsmScanner.scanClassLoaderWithResult(mixinLoader, "example.mixins", registry)
+check(result.failures.isEmpty()) { result.failures.toString() }
+val processor = AsmProcessor(registry)
+// 离线转换使用 processor.transform(name, bytes, targetSource)。
+// 使用 Agent 时，在目标类加载前显式绑定：
+AsmCore.bindRegistry(targetLoader, registry)
+try {
+    targetLoader.loadClass("example.Target")
+    // 在此运行该环境；非内联 handler 及依赖必须对 targetLoader 可见。
+} finally {
+    // 先结束该环境的加载工作，再解除强引用；共享表由其所有者决定何时 clear。
+    AsmCore.unbindRegistry(targetLoader)
+    registry.clear()
+}
+```
+
+绑定按 loader 身份精确匹配，不继承父 loader 的绑定，也不合并全局规则；绑定空表可使该 loader 暂时不应用规则。
+绑定本身不安装 Agent；未安装时 `AsmCore.transform` 仍返回原字节。解绑后新转换恢复默认全局规则。
+`clear()` 不回滚已经定义的类，不关闭 loader，在途转换可继续使用先前快照。
+
+注册表隔离保证规则与缓存不串用；运行期状态还取决于 JVM 的类定义与委派。
+只有目标环境各自定义 handler Class，静态字段和 Kotlin object `INSTANCE` 才各自独立；
+如果都委派到父 loader 的同一个 handler Class，运行状态仍然共享。
+
 ### 支持的注解
 
 - **@AsmMixin** - 标记 Mixin 类

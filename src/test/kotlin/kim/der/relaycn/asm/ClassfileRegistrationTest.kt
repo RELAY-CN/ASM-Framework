@@ -15,7 +15,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.tree.ClassNode
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -70,6 +72,57 @@ class ClassfileRegistrationTest {
         assertEquals(2, entries.size)
         assertSame(first, entries[0].asmClass.source)
         assertSame(second, entries[1].asmClass.source)
+    }
+
+    @Test
+    fun independentRegistriesTransformTheSameTargetWithTheirOwnMixin() {
+        val files = files()
+        val firstRegistry = MixinRegistry()
+        val secondRegistry = MixinRegistry()
+        val firstSource = ClassFileSource { name -> files[name] }
+        val secondFiles = files.toMutableMap().apply { put(HANDLER, handlerBytes(43)) }
+        val secondSource = ClassFileSource { name -> secondFiles[name] }
+
+        firstRegistry.register(files.getValue(HANDLER), firstSource)
+        secondRegistry.register(secondFiles.getValue(HANDLER), secondSource)
+
+        val firstOutput = AsmProcessor(firstRegistry).transform(TARGET, targetBytes(), firstSource)
+        val secondOutput = AsmProcessor(secondRegistry).transform(TARGET, targetBytes(), secondSource)
+
+        assertEquals(42, TestReflection.method(TestBytecode.verifyAndLoad(firstOutput), "value()I").invoke(null))
+        assertEquals(43, TestReflection.method(TestBytecode.verifyAndLoad(secondOutput), "value()I").invoke(null))
+        assertEquals(1, firstRegistry.getForTarget(TARGET).size)
+        assertEquals(1, secondRegistry.getForTarget(TARGET).size)
+        assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
+    }
+
+    @Test
+    fun processorQueriesAndPathMatcherCachesBelongToTheirRegistry() {
+        val files = files()
+        val source = ClassFileSource(files::get)
+        val first = MixinRegistry()
+        val second = MixinRegistry()
+        var firstMatches = 0
+        var secondMatches = 0
+        first.registerWithPathMatcher(handlerBytes(42), source) { firstMatches++; it == TARGET }
+        second.registerWithPathMatcher(handlerBytes(43), source) { secondMatches++; it == TARGET }
+        val firstProcessor = AsmProcessor(first)
+        val secondProcessor = AsmProcessor(second)
+        assertTrue(firstProcessor.shouldTransform(TARGET))
+        assertTrue(secondProcessor.shouldTransform(TARGET))
+        val node = ClassNode().also { ClassReader(targetBytes()).accept(it, 0) }
+        assertTrue(secondProcessor.applyAsms(TARGET, node, source))
+        val output = ClassWriter(0).also(node::accept).toByteArray()
+        assertEquals(43, TestReflection.method(TestBytecode.verifyAndLoad(output), "value()I").invoke(null))
+        assertEquals(1, firstMatches)
+        assertEquals(1, secondMatches)
+        first.clear()
+        assertFalse(firstProcessor.shouldTransform(TARGET))
+        val original = targetBytes()
+        assertSame(original, firstProcessor.transform(TARGET, original, source))
+        assertTrue(secondProcessor.shouldTransform(TARGET))
+        assertEquals(1, secondMatches, "清理其他表不能使该表缓存失效")
+        assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
     }
 
     @Test
