@@ -15,8 +15,9 @@
 
 ## Classfile API 迁移
 
-注册、扫描及转换使用 classfile 元数据；旧 `Class<?>` 注册、反射 `Method`/`Field` 输入及 `DescriptionUtil` 已移除，消费者需要重新编译。
-在宿主或 Agent 入口把 ClassLoader 适配成 `ClassFileSource`，后续统一传递该来源：
+注册、扫描及转换使用 classfile 元数据；反射 `Method`/`Field` 输入及 `DescriptionUtil` 已移除，消费者需要重新编译。
+日常注册可使用 `AsmRegistry.register(MyMixin::class.java)`；该便捷入口只取 Class 名称和定义加载器，之后仍走 classfile 解析。
+离线工具直接传入字节。在宿主或 Agent 入口把目标 ClassLoader 适配成 `ClassFileSource`，后续统一传递该来源：
 
 ```kotlin
 val source = ClassFileSource.fromLoader(loader)
@@ -28,6 +29,29 @@ val transformed = AsmProcessor().transform("example/Target", targetBytes, source
 同一来源实例与 internal name 共同决定注册身份；重复注册请复用 `source`。离线工具可以使用
 `ClassFileSource { internalName -> classfiles[internalName] }`，无需加载 Mixin 或签名类型。
 来源必须提供注解默认值、继承校验和写帧所需的 classfile；缺少必要资源时转换失败，不回退到框架加载器。
+Mixin 的注册来源负责注解元数据，目标的转换来源负责参数类型、继承和栈帧；两者可以使用不同加载器。
+
+### Class 便捷入口与自定义加载器
+
+```kotlin
+listOf(FocusMixin::class.java, MenuMixin::class.java).forEach(AsmRegistry::register)
+val mixins = listOf(FocusMixin::class.java, MenuMixin::class.java)
+    .map(MixinClass::read)
+    .associateBy { requireNotNull(it.getAnnotation(MixinAnnotations.ASM_MIXIN)).value }
+```
+
+上面的 Map 示例要求每个 Mixin 的 `value` 非空且互不相同；同目标多个 Mixin 或多目标声明交给 `AsmRegistry` 管理。
+类字面量允许 JVM 加载声明类，但框架不会初始化该类、枚举反射成员或加载方法/字段签名依赖。
+`MixinClass.read(type)` 和 Class 注册重载都按**定义加载器的资源视图**读取字节，不回退到 TCCL 或系统加载器。
+自定义加载器必须提供 Mixin 及框架注解定义的 `.class` 资源；资源流会及时关闭，IO 异常原样传播。
+
+Class 不能恢复 `defineClass` 时的原始字节。类定义优先本地、资源优先父级时，可能取得同名父资源；内名校验不能识别同名不同内容。
+动态生成类、隐藏类、已回收资源或需要精确字节时，使用 `read(bytes, source)` / `register(bytes, source)`。
+`ClassFileSource.fromLoader(null)` 使用平台资源视图；目标所需依赖不在该视图时，使用显式 classfile 来源。
+
+同一 Class 复用来源身份，不同定义加载器的同名类保持隔离；Class 入口每次读取当前资源，不缓存解析结果。
+精确目标注册保留首次快照，修改资源后应先 `clear()` 再注册；路径匹配每次调用追加独立快照。Class 入口与单独创建的 `ClassFileSource`
+具有不同来源身份，混用两种入口不保证去重。注册或外部快照持有期间仍保留来源；`clear()` 不关闭调用方加载器。
 
 自定义注入器使用 `MixinClass.read(bytes, source)`、`MixinMethod`、`MixinField` 和 `MixinAnnotations` 键读取元数据。
 字节数组与公开注解值均与内部快照隔离；公开集合不能改写注册状态。直接调用工厂时，显式传入本次转换的同一个 `ClassHierarchy`：
@@ -51,6 +75,11 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 
 #### 方法
 
+##### `register(type: Class<*>)`
+
+注册调用方已取得的 Mixin Class，例如 `AsmRegistry.register(MyMixin::class.java)`。
+不要求实例化 Kotlin object；缺失资源或资源中的类名不匹配时明确失败。其他行为与 bytes 入口一致，加载器约束见上文。
+
 ##### `register(bytes: ByteArray, source: ClassFileSource)`
 
 注册一个 ASM 类。
@@ -61,7 +90,7 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 - `source`: 显式依赖字节码来源，用于读取注解默认值；不会调用业务类加载或初始化
 
 同一 `source` 实例中的相同 internal name 不会重复注册；不同来源的同名 Mixin 保持隔离。
-复用来源对象才能保持注册身份稳定。`targets` 中重复的目标名只注册一次。
+复用来源对象才能保持注册身份稳定。`targets` 中重复的目标名只注册一次；同一来源、同名类保留首次快照，更新前先 `clear()`。
 
 ##### `registerWithPathMatcher(bytes: ByteArray, source: ClassFileSource, pathMatcher: Find<String, Boolean>)`
 
@@ -69,6 +98,11 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 
 该入口适合批量处理某个包、前缀或运行时才能确定的目标类。路径匹配注册不会强制校验 classfile
 是否带 `@AsmMixin`，调用方需要保证类中的 handler 声明符合框架约定；未标注 `@AsmMixin` 时使用默认 priority `1000`。
+
+##### `registerWithPathMatcher(type: Class<*>, pathMatcher: Find<String, Boolean>)`
+
+便捷形式：`AsmRegistry.registerWithPathMatcher(MyMixin::class.java) { it.startsWith("com/example/") }`。
+加载器边界与 Class 注册相同。两种路径匹配入口每次都追加独立条目，不按 Mixin 去重，因为匹配器可以不同。
 
 ##### `getForTarget(targetClass: String): List<AsmInfo>`
 
@@ -91,12 +125,7 @@ ASM 注册器，负责管理所有注册的 ASM 类。
 **示例：**
 
 ```kotlin
-val source = ClassFileSource.fromLoader(Thread.currentThread().contextClassLoader)
-val mixinBytes = requireNotNull(source.read("com/example/MyMixin"))
-AsmRegistry.register(mixinBytes, source)
-AsmRegistry.registerWithPathMatcher(mixinBytes, source) { className ->
-    className.startsWith("com/example/")
-}
+AsmRegistry.register(MyMixin::class.java)
 val asms = AsmRegistry.getForTarget("com/example/TargetClass")
 AsmRegistry.clear()
 ```
@@ -253,7 +282,8 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 
 扫描、注册和 injector 均使用 classfile 元数据；公开工厂额外接收同一 `ClassHierarchy`，不隐式选择 handler loader。
 `MixinClass.read(bytes, source)` 提供只读方法/字段列表和独立字节快照；`getAnnotation(MixinAnnotations.ASM_MIXIN)` 使用静态注解键。
-旧 Class/Method/Field 输入及 `DescriptionUtil` 已移除；升级见 [classfile API 迁移](#classfile-api-迁移)。
+反射 Method/Field 输入及 `DescriptionUtil` 已移除；`MixinClass.read(type)` 提供 Class 便捷读取。
+升级见 [classfile API 迁移](#classfile-api-迁移)。
 
 ### AsmCore
 

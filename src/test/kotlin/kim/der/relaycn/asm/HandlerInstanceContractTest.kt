@@ -81,7 +81,7 @@ class HandlerInstanceContractTest {
     }
 
     private fun transform(mixin: Class<*>): Class<*> {
-        TestMixins.register(mixin)
+        AsmRegistry.register(mixin)
         return TestBytecode.verifyAndLoad(AsmProcessor().transform(TARGET, targetBytes(), TestMixins.source(javaClass)))
     }
 

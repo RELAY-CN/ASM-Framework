@@ -34,7 +34,8 @@ dependencies {
 }
 ```
 
-旧版 `Class<?>` 注册与转换 API 已移除，升级步骤见 [classfile API 迁移](docs/API.md#classfile-api-迁移)。
+支持 `AsmRegistry.register(MyMixin::class.java)` 便捷注册；离线工具可直接注册 classfile 字节。
+元数据解析与转换统一使用 classfile，加载器边界及升级步骤见 [classfile API 迁移](docs/API.md#classfile-api-迁移)。
 普通库运行要求 Java 11+；处理 DEX 时另外添加 smali 运行依赖，配置见[入门指南](docs/getting-started.md)。
 
 在本仓库运行本地构建与测试：

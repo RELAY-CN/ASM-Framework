@@ -45,6 +45,30 @@ class MixinClass private constructor(
     fun <T : Annotation> getAnnotation(key: MixinAnnotationKey<T>): T? = annotations[key]
 
     companion object {
+        // ClassValue 随已加载类卸载；不使用全局 Map 强持有插件 loader，只稳定重复注册的来源身份。
+        private val classSources = object : ClassValue<ClassFileSource>() {
+            override fun computeValue(type: Class<*>): ClassFileSource = ClassFileSource.fromLoader(type.classLoader)
+        }
+
+        /**
+         * 从调用方已取得的 Class 读取 Mixin 元数据，适合 `MixinClass.read(MyMixin::class.java)`。
+         *
+         * Class literal 允许 JVM 加载该类；本入口只取名称和定义加载器，不枚举成员、读取反射注解或初始化该类。
+         * 元数据仍由 classfile 解析，方法/字段签名引用的类型不需要加载。
+         *
+         * 字节取自定义加载器的资源视图，遵循其资源委派规则；不会改用线程上下文或框架 loader 重试。
+         * 自定义 loader 必须公开对应 `.class` 资源和注解依赖。Class 无法恢复 `defineClass` 时的原始字节，
+         * 同名资源可能与定义内容不同；需要精确字节、隐藏类或纯离线转换时使用 [read] 的 bytes/source 重载。
+         * 同一 Class 复用来源身份，不缓存解析结果；持有快照或注册条目期间仍会保留其资源来源。
+         *
+         * @param type 调用方已加载的 Mixin 类，无需先初始化 Kotlin object
+         * @return 按当前资源内容创建的元数据快照
+         * @throws IllegalStateException 加载器未提供所需 classfile 或注解依赖
+         * @throws IllegalArgumentException Mixin 资源中的类名与 [type] 不一致
+         */
+        @JvmStatic
+        fun read(type: Class<*>): MixinClass = requireNotNull(read(type, false))
+
         /**
          * 解析一个 classfile；不请求加载该类或签名中引用的类型。
          *
@@ -58,10 +82,28 @@ class MixinClass private constructor(
         /** 未标记候选只解析 classfile 结构，不读取成员注解的依赖资源。 */
         internal fun readAnnotated(bytes: ByteArray, source: ClassFileSource): MixinClass? = read(bytes, source, true)
 
-        private fun read(bytes: ByteArray, source: ClassFileSource, annotatedOnly: Boolean): MixinClass? {
+        /** Class 入口同样先筛选类级标记，不能让普通候选解析成员注解依赖。 */
+        internal fun readAnnotated(type: Class<*>): MixinClass? = read(type, true)
+
+        private fun read(type: Class<*>, annotatedOnly: Boolean): MixinClass? {
+            val name = type.name.replace('.', '/')
+            val source = classSources.get(type)
+            val bytes = source.read(name) ?: error("Missing Mixin classfile: $name; use bytes/source for resource-less classes")
+            return read(bytes, source, annotatedOnly, name)
+        }
+
+        private fun read(
+            bytes: ByteArray,
+            source: ClassFileSource,
+            annotatedOnly: Boolean,
+            expectedName: String? = null,
+        ): MixinClass? {
             val snapshot = bytes.copyOf()
             val node = ClassNode()
             ClassReader(snapshot).accept(node, ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+            require(expectedName == null || node.name == expectedName) {
+                "Expected Mixin classfile $expectedName, got ${node.name}"
+            }
             if (annotatedOnly && (node.visibleAnnotations.orEmpty() + node.invisibleAnnotations.orEmpty())
                     .none { it.desc == MixinAnnotations.ASM_MIXIN.descriptor }) return null
             return MixinClass(snapshot, node, source)

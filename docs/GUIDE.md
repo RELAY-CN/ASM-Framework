@@ -75,12 +75,10 @@ object MyAsm {
 ```kotlin
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.AsmScanner
-import kim.der.relaycn.asm.utils.transformer.ClassFileSource
+import java.io.File
 
 // 方式1: 手动注册
-val source = ClassFileSource.fromLoader(Thread.currentThread().contextClassLoader)
-val mixinBytes = requireNotNull(source.read("com/example/asms/MyAsm"))
-AsmRegistry.register(mixinBytes, source)
+AsmRegistry.register(MyAsm::class.java)
 
 // 方式2: 扫描包
 AsmScanner.scanPackage("com.example.asms")
@@ -89,10 +87,14 @@ AsmScanner.scanPackage("com.example.asms")
 AsmScanner.scanJar(File("asms.jar"), "com.example.asms")
 
 // 方式4: 使用路径匹配器注册
-AsmRegistry.registerWithPathMatcher(mixinBytes, source) { className ->
+AsmRegistry.registerWithPathMatcher(MyAsm::class.java) { className ->
     className.startsWith("com/example/")
 }
 ```
+
+Class 便捷入口只读取名称与定义加载器，再解析资源字节；不会初始化 Kotlin object 或反射枚举成员。
+类字面量本身允许 JVM 加载声明类。离线转换、资源已回收或资源委派与类定义不一致时，使用
+`AsmRegistry.register(mixinBytes, mixinSource)`，直接传入准确的 classfile 和依赖来源。
 
 同一目标类匹配多个 Mixin 时，框架会先应用路径匹配命中的 Mixin，再应用精确目标注册命中的 Mixin；
 同一匹配来源内按 `@AsmMixin(priority = ...)` 从高到低应用，priority 相同则保持注册顺序。未显式声明 priority 时默认 `1000`。
@@ -110,8 +112,11 @@ scanResult.failures.forEach { failure ->
 
 ```kotlin
 import kim.der.relaycn.asm.transformer.AsmProcessor
+import kim.der.relaycn.asm.utils.transformer.ClassFileSource
 
 val processor = AsmProcessor()
+// 此处的 loader 应能提供目标类的依赖，允许与注册 Mixin 的加载器不同。
+val source = ClassFileSource.fromLoader(loader)
 val transformedBytes = processor.transform(
     className = "com/example/TargetClass",
     classfileBuffer = originalBytes,

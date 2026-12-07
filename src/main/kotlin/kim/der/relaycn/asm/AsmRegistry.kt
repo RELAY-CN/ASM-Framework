@@ -48,7 +48,7 @@ object AsmRegistry {
      *
      * 当类未标注 [AsmMixin]，或注解中既没有 [AsmMixin.value] 也没有 [AsmMixin.targets] 时，本方法静默跳过。
      * 若同时提供单目标与多目标，当前实现以 [AsmMixin.targets] 为准。注册成功会清空目标缓存，
-     * 后续查询会重新计算匹配列表。
+     * 后续查询会重新计算匹配列表。同一来源、同名类保留首次注册的快照；更新内容前先调用 [clear]。
      *
      * @param bytes Mixin classfile；输入会复制为独立快照
      * @param source 注解定义等依赖的字节码来源；同一实例与类名共同决定注册身份
@@ -59,6 +59,23 @@ object AsmRegistry {
     @JvmStatic
     fun register(bytes: ByteArray, source: ClassFileSource) {
         MixinClass.readAnnotated(bytes, source)?.let(::registerParsed)
+    }
+
+    /**
+     * 便捷注册调用方已加载的 Mixin，例如 `register(MyMixin::class.java)`。
+     *
+     * 只通过类名与定义加载器读取 classfile，后续解析复用字节码入口；不反射枚举成员或初始化 Kotlin object。
+     * 同一 Class 重复注册保持幂等，不同定义加载器中的同名类独立注册。无 [AsmMixin] 时先跳过成员注解解析。
+     * 来源使用 [MixinClass.read] 约定的加载器资源视图；自定义 loader 不提供准确资源时应使用 bytes/source 重载。
+     * 注册表保留来源直到 [clear]，外部仍持有快照时来源也会继续存活；不会关闭调用方的加载器。
+     *
+     * @param type 调用方已取得的 Mixin Class；取得 Class 本身可能触发 JVM 加载
+     * @throws IllegalStateException 缺少所需 classfile；不会回退到其他加载器
+     * @throws IllegalArgumentException Mixin 资源类名错误
+     */
+    @JvmStatic
+    fun register(type: Class<*>) {
+        MixinClass.readAnnotated(type)?.let(::registerParsed)
     }
 
     /**
@@ -113,10 +130,10 @@ object AsmRegistry {
             }
 
         synchronized(registryLock) {
-            // 扫描器可能重复发现同一个类；重复注册会让每个 handler 被执行多次。
-            if (asms[targets.first()]?.any {
+            // 来源的目标注解可能已变化；身份不能依赖新目标列表，否则交集目标会重复执行 handler。
+            if (asms.values.any { entries -> entries.any {
                 it.asmClass.internalName == asmClass.internalName && it.asmClass.source === asmClass.source
-            } == true) {
+            } }) {
                 return
             }
 
@@ -158,8 +175,24 @@ object AsmRegistry {
         bytes: ByteArray,
         source: ClassFileSource,
         pathMatcher: Find<String, Boolean>,
-    ) {
-        val asmClass = MixinClass.read(bytes, source)
+    ) = registerWithPathMatcher(MixinClass.read(bytes, source), pathMatcher)
+
+    /**
+     * 为调用方已加载的 Mixin 注册路径匹配器，不要求类级 [AsmMixin]。
+     *
+     * 类加载与资源约束同 [register] 的 Class 重载；此处仍按 classfile 解析全部 handler。
+     * 每次调用追加独立匹配条目，即使 [type] 相同也不去重，因为 [pathMatcher] 可以不同。
+     *
+     * @param type 已加载的 Mixin Class
+     * @param pathMatcher 接收目标类 internal name 的匹配器
+     * @throws IllegalStateException 所需 classfile 不可用
+     * @throws IllegalArgumentException Mixin 资源类名错误
+     */
+    @JvmStatic
+    fun registerWithPathMatcher(type: Class<*>, pathMatcher: Find<String, Boolean>) =
+        registerWithPathMatcher(MixinClass.read(type), pathMatcher)
+
+    private fun registerWithPathMatcher(asmClass: MixinClass, pathMatcher: Find<String, Boolean>) {
         val annotation = asmClass.getAnnotation(MixinAnnotations.ASM_MIXIN)
         synchronized(registryLock) {
             val asmInfo =

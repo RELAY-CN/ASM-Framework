@@ -23,7 +23,7 @@ dependencies {
 }
 ```
 
-旧版 Class 注册 API 不适用于本文示例，升级见 [classfile API 迁移](API.md#classfile-api-迁移)。Maven Central 发布坐标为 `kim.der.relay-cn:ASM-Framework:<version>`，使用前请确认所需版本已发布且包含新 API。
+本文使用 Class 便捷注册及 classfile 转换入口，升级见 [classfile API 迁移](API.md#classfile-api-迁移)。Maven Central 发布坐标为 `kim.der.relay-cn:ASM-Framework:<version>`，使用前请确认所需版本已发布且包含新 API。
 
 Java/Kotlin 包名统一为 `kim.der.relaycn.asm`。升级后请同步更新 import、反射类名及字节码中的类名引用，并重新编译使用方代码。
 
@@ -82,7 +82,7 @@ import java.nio.file.Path
 fun main() {
     val source = ClassFileSource.fromLoader(Thread.currentThread().contextClassLoader)
     val originalBytes = requireNotNull(source.read("com/example/TargetClass"))
-    AsmRegistry.register(requireNotNull(source.read("com/example/DemoMixin")), source)
+    AsmRegistry.register(DemoMixin::class.java)
     val transformed = AsmProcessor().transform(
         className = "com/example/TargetClass",
         classfileBuffer = originalBytes,
@@ -96,6 +96,14 @@ fun main() {
 ```
 
 在 IDE 中运行 `com.example.TransformKt`，或从已有应用启动配置调用它。
+`DemoMixin::class.java` 允许 JVM 加载声明类；注册只取类名和定义加载器，再解析其 `.class` 资源，不初始化 Kotlin object，
+不反射枚举成员或读取注解。若自定义加载器不公开准确的 class 资源，或希望完全避免加载 Mixin，使用字节入口：
+
+```kotlin
+AsmRegistry.register(mixinBytes, mixinSource)
+```
+
+`mixinBytes` 是保留的原始 classfile，`mixinSource` 提供注解定义等依赖；它可以与目标转换使用的 `source` 不同。
 写出 class 不会替换当前 JVM 中已经加载的类；组包时用此文件替换同路径目标 class，或让加载器在定义目标类前使用返回字节。
 转换后的程序仍需在运行 classpath 中提供 `DemoMixin`、ASM-Framework 及其运行依赖。
 执行 `TargetClass().run(" ")` 不应有输出，`TargetClass().run("hello")` 应输出 `run: hello`。

@@ -6,6 +6,7 @@ import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.MethodInsnNode
 import kim.der.relaycn.asm.AsmRegistry
 import org.objectweb.asm.Handle
+import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.LdcInsnNode
 import java.io.File
@@ -14,7 +15,7 @@ import kotlin.test.assertTrue
 /** 自动检查全部生产编译产物，新注入器和生成的 lambda 也必须守住转换期边界。 */
 class ClassfileReflectionBoundaryTest {
     @Test
-    fun allScanningRegistrationAndTransformationClassesAvoidReflectionAndClassLoading() {
+    fun metadataPipelineAvoidsReflectionExceptExplicitLoadedClassResourceEntry() {
         val prefix = "kim/der/relaycn/asm/"
         val root = File(AsmRegistry::class.java.protectionDomain.codeSource.location.toURI())
         val classes = root.resolve(prefix).walkTopDown().filter { it.extension == "class" }.toList()
@@ -31,7 +32,18 @@ class ClassfileReflectionBoundaryTest {
             node.methods.flatMap { method ->
                 method.instructions.flatMap { instruction ->
                     when (instruction) {
-                        is MethodInsnNode -> listOf(Triple(instruction.owner, instruction.name, instruction.desc))
+                        is MethodInsnNode -> {
+                            // 只允许便捷入口的两个 getter；不豁免整个类，也不放行方法句柄绕过边界。
+                            val nameGetter = name == prefix + "data/MixinClass\$Companion" &&
+                                method.name == "read" && method.desc == "(Ljava/lang/Class;Z)L${prefix}data/MixinClass;" &&
+                                instruction.name == "getName" && instruction.desc == "()Ljava/lang/String;"
+                            val loaderGetter = name == prefix + "data/MixinClass\$Companion\$classSources\$1" &&
+                                method.name == "computeValue" && method.desc == "(Ljava/lang/Class;)L${prefix}utils/transformer/ClassFileSource;" &&
+                                instruction.name == "getClassLoader" && instruction.desc == "()Ljava/lang/ClassLoader;"
+                            val allowedEntry = instruction.owner == "java/lang/Class" &&
+                                instruction.opcode == Opcodes.INVOKEVIRTUAL && (nameGetter || loaderGetter)
+                            if (allowedEntry) emptyList() else listOf(Triple(instruction.owner, instruction.name, instruction.desc))
+                        }
                         is InvokeDynamicInsnNode -> instruction.bsmArgs.filterIsInstance<Handle>()
                             .map { Triple(it.owner, it.name, it.desc) }
                         is LdcInsnNode -> (instruction.cst as? Handle)?.let { listOf(Triple(it.owner, it.name, it.desc)) }.orEmpty()
