@@ -372,9 +372,7 @@ object AsmScanner {
     ): AsmScanResult =
         try {
             val bytes = asmClassBytes()
-            val actualName = org.objectweb.asm.ClassReader(bytes).className.replace('/', '.')
-            require(actualName == className) { "Classfile name mismatch: expected $className, got $actualName" }
-            val mixin = MixinClass.readAnnotated(bytes, source)
+            val mixin = MixinClass.readAnnotated(bytes, source, className)
             if (mixin != null) {
                 registry.registerParsed(mixin)
                 AsmScanResult(registeredClasses = listOf(className))

@@ -24,6 +24,7 @@ class MixinClass private constructor(
     private val classfile: ByteArray,
     node: ClassNode,
     val source: ClassFileSource,
+    parser: ClassFileAnnotations = ClassFileAnnotations(source),
 ) {
     val internalName: String = node.name
     val name: String = internalName.replace('/', '.')
@@ -32,7 +33,6 @@ class MixinClass private constructor(
     val type: Type = Type.getObjectType(internalName)
     val modifiers: Int = node.access
     val isInterface: Boolean = modifiers and Opcodes.ACC_INTERFACE != 0
-    private val parser = ClassFileAnnotations(source)
     private val annotations = MixinAnnotationSet(node.visibleAnnotations, node.invisibleAnnotations, parser)
     val methods: List<MixinMethod> = Collections.unmodifiableList(node.methods.filter { !it.name.startsWith('<') }
         .map { MixinMethod(this, it, parser) })
@@ -80,7 +80,11 @@ class MixinClass private constructor(
         fun read(bytes: ByteArray, source: ClassFileSource): MixinClass = requireNotNull(read(bytes, source, false))
 
         /** 未标记候选只解析 classfile 结构，不读取成员注解的依赖资源。 */
-        internal fun readAnnotated(bytes: ByteArray, source: ClassFileSource): MixinClass? = read(bytes, source, true)
+        internal fun readAnnotated(
+            bytes: ByteArray,
+            source: ClassFileSource,
+            candidateName: String? = null,
+        ): MixinClass? = read(bytes, source, true, candidateName = candidateName)
 
         /** Class 入口同样先筛选类级标记，不能让普通候选解析成员注解依赖。 */
         internal fun readAnnotated(type: Class<*>): MixinClass? = read(type, true)
@@ -97,10 +101,19 @@ class MixinClass private constructor(
             source: ClassFileSource,
             annotatedOnly: Boolean,
             expectedName: String? = null,
+            candidateName: String? = null,
         ): MixinClass? {
             val snapshot = bytes.copyOf()
+            val reader = ClassReader(snapshot)
+            // 扫描入口先核对条目名称；同一个 reader 继续解析，保留名称错误优先的诊断顺序。
+            if (candidateName != null) {
+                val actualName = reader.className.replace('/', '.')
+                require(actualName == candidateName) {
+                    "Classfile name mismatch: expected $candidateName, got $actualName"
+                }
+            }
             val node = ClassNode()
-            ClassReader(snapshot).accept(node, ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+            reader.accept(node, ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
             require(expectedName == null || node.name == expectedName) {
                 "Expected Mixin classfile $expectedName, got ${node.name}"
             }

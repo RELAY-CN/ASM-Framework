@@ -40,6 +40,8 @@ class MixinRegistry {
     // 扫描与 clear 按生命周期锁 -> 状态锁排序；读取 classfile 时不阻塞 agent 查询。
     private val scanLifecycleLock = Any()
     private val asms = mutableMapOf<String, MutableList<AsmInfo>>()
+    // 精确注册身份独立于目标列表；按来源身份索引，避免批量注册在锁内反复遍历全部目标。
+    private val registeredNames = IdentityHashMap<ClassFileSource, MutableSet<String>>()
     private val pathMatchers = mutableListOf<AsmInfo>()
     private val targetCache = LinkedHashMap<String, List<AsmInfo>>()
     private val scannedSources = IdentityHashMap<ClassLoader, MutableMap<File, ClassFileSource>>()
@@ -109,7 +111,7 @@ class MixinRegistry {
         } finally {
             // 空扫描或全部失败不能延长入口 loader 的生命周期；成功条目仍复用来源身份。
             val retained = synchronized(registryLock) {
-                asms.values.any { entries -> entries.any { it.asmClass.source === source } } ||
+                registeredNames.containsKey(source) ||
                     pathMatchers.any { it.asmClass.source === source }
             }
             if (!retained) {
@@ -133,9 +135,7 @@ class MixinRegistry {
 
         synchronized(registryLock) {
             // 来源的目标注解可能已变化；身份不能依赖新目标列表，否则交集目标会重复执行 handler。
-            if (asms.values.any { entries -> entries.any {
-                it.asmClass.internalName == asmClass.internalName && it.asmClass.source === asmClass.source
-            } }) {
+            if (!registeredNames.getOrPut(asmClass.source) { HashSet() }.add(asmClass.internalName)) {
                 return
             }
 
@@ -231,6 +231,7 @@ class MixinRegistry {
     fun getForTarget(targetClass: String): List<AsmInfo> {
         val snapshot = synchronized(registryLock) {
             targetCache[targetClass]?.let { return it }
+            if (pathMatchers.isEmpty() && targetClass !in asms) return emptyList()
             RegistrySnapshot(
                 version = registryVersion,
                 pathMatchers = pathMatchers.toList(),
@@ -272,6 +273,7 @@ class MixinRegistry {
         synchronized(scanLifecycleLock) {
             synchronized(registryLock) {
                 asms.clear()
+                registeredNames.clear()
                 pathMatchers.clear()
                 targetCache.clear()
                 nextRegistrationOrder = 0L
