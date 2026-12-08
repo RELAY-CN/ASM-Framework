@@ -17,6 +17,8 @@ import java.util.zip.ZipOutputStream
  *
  * @param rule 带有 RedirectStaticOwner 的规则 classfile
  * @param source 包含注解定义和 bridge 的字节码来源
+ * @throws IllegalArgumentException 规则注解缺失或重复，或桥接类与方法不满足公开静态调用要求
+ * @throws IllegalStateException 无法从 source 读取桥接类
  */
 class StaticCallRedirects(rule: ByteArray, source: ClassFileSource) {
     private val sources: Set<String>
@@ -51,6 +53,16 @@ class StaticCallRedirects(rule: ByteArray, source: ClassFileSource) {
     internal fun matches(owner: String, name: String, descriptor: String): Boolean =
         owner in sources && name + descriptor in signatures
 
+    /**
+     * 按文件魔数选择 class、JAR 或单个 DEX 的静态调用重定向。
+     *
+     * 跳过桥接类自身，避免桥接实现再次重定向。签名 JAR 只有实际命中改写时才被拒绝；
+     * 输入数组不会被原地修改，未命中时保留对象身份。解析或 ZIP 读写错误向上传递。
+     *
+     * @param input 完整文件字节；ZIP 容器只转换其中的 class 条目，DEX 须以独立文件输入
+     * @return 改写后的文件字节；没有命中时返回 input 本身
+     * @throws IllegalArgumentException 输入不足四字节、格式不支持，或需改写的 JAR 含签名文件
+     */
     fun transform(input: ByteArray): ByteArray {
         require(input.size >= 4) { "Truncated bytecode input" }
         return when (input.take(4)) {
@@ -101,6 +113,7 @@ class StaticCallRedirects(rule: ByteArray, source: ClassFileSource) {
                 }
             }
         }
+        // 仅在内容确实变化时拒绝签名，避免把无改动的透传也判为签名破坏。
         require(!changed || !signed) { "Cannot patch signed JAR with existing signatures" }
         return if (changed) result.toByteArray() else bytes
     }

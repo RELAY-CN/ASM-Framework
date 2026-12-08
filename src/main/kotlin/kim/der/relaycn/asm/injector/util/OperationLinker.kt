@@ -10,6 +10,13 @@ import org.objectweb.asm.tree.ClassNode
 
 /** 让 JVM 按目标类的权限链接操作，并在调用点复用不可变 Operation。 */
 internal object OperationLinker {
+    /**
+     * 追加由目标类访问权限解析的 Operation 调用点。
+     *
+     * @param il 被原地追加 invokedynamic 指令的指令表
+     * @param handle 引导方法应链接的原始操作句柄
+     * @param targetClass 所属类；提供时将低于 Java 7 的 classfile 版本提升至 Java 7
+     */
     fun append(il: InsnList, handle: Handle, targetClass: ClassNode? = null) {
         // invokedynamic/MethodHandle 常量要求 class 版本至少为 Java 7；运行环境已要求 Java 11。
         if (targetClass != null && (targetClass.version and 0xffff) < Opcodes.V1_7) {
