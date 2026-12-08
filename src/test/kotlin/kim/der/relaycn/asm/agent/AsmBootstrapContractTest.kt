@@ -8,25 +8,54 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.lang.instrument.Instrumentation
+import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.jar.JarFile
 import kim.der.relaycn.asm.fixture.StandaloneAgentMain
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
+import kotlin.test.assertEquals
 
 /**
  * Agent 入口与文档契约测试。
  */
 class AsmBootstrapContractTest {
     @Test
-    fun standaloneAgentTransformsWithoutRuntimeDependenciesOnApplicationClasspath(@TempDir temp: Path) {
+    fun failedInstallationCanRetryWithoutDuplicatingSuccessfulInstallation() {
+        val failure = IllegalStateException("registration failed")
+        var attempts = 0
+        // 只模拟 Instrumentation 的失败边界；重复实际安装由下方子 JVM 覆盖。
+        val instrumentation = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Instrumentation::class.java)) {
+                _, method, arguments ->
+            check(method.name == "addTransformer") { "Unexpected instrumentation call: ${method.name}" }
+            assertEquals(true, arguments[1])
+            attempts++
+            if (attempts == 1) throw failure
+            null
+        } as Instrumentation
+        assertSame(failure, assertFailsWith<IllegalStateException> { AsmBootstrap.premain(null, instrumentation) })
+        AsmBootstrap.agentmain(null, instrumentation)
+        AsmBootstrap.premain(null, instrumentation)
+        AsmBootstrap.agentmain(null, instrumentation)
+        assertEquals(2, attempts)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun standaloneAgentTransformsWithoutRuntimeDependenciesOnApplicationClasspath(installations: Int, @TempDir temp: Path) {
         val executable = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
         val java = Path.of(System.getProperty("java.home"), "bin", executable).toString()
         val agent = System.getProperty("asmFramework.agentJar")
         val classes = Path.of(StandaloneAgentMain::class.java.protectionDomain.codeSource.location.toURI()).toString()
         val log = temp.resolve("agent.log")
-        val process = ProcessBuilder(java, "-Xverify:all", "-javaagent:$agent", "-cp", classes, StandaloneAgentMain::class.java.name)
+        val command = listOf(java, "-Xverify:all") + List(installations) { "-javaagent:$agent" } +
+            listOf("-cp", classes, StandaloneAgentMain::class.java.name)
+        val process = ProcessBuilder(command)
             .redirectErrorStream(true).redirectOutput(log.toFile()).start()
         try {
             assertThat(process.waitFor(30, TimeUnit.SECONDS)).`as`("Agent 子 JVM 应及时结束").isTrue()

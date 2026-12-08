@@ -20,7 +20,7 @@ import java.util.IdentityHashMap
  */
 open class AsmCore {
     /**
-     * 设置当前 JVM 进程内的 agent 实例。
+     * 设置当前框架类定义持有的 agent 实例。
      *
      * 该入口由 [AsmBootstrap] 初始化时调用，用于让静态 [transform] 方法复用同一个 transformer 实例。
      *
@@ -42,6 +42,7 @@ open class AsmCore {
          * 已取得处理器的转换仍使用旧表。绑定不启动 Agent，也不会重转换已定义的类。
          * 表与 loader 被强引用，宿主结束使用后必须调用 [unbindRegistry]，并释放或清理注册表。
          * Mixin 来源 loader 可以与目标不同；运行期 handler 仍须对目标 loader 可见。
+         * 调用方必须与 Agent 共用同一份框架 API 类定义；child-first 插件应将框架包委派给宿主。
          *
          * @param loader 定义目标类的加载器；null 表示 bootstrap loader
          * @param registry 此目标加载器使用的注册表

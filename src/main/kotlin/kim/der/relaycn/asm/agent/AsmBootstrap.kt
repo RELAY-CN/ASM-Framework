@@ -68,11 +68,14 @@ class AsmBootstrap :
     )
 
     companion object {
+        private var installed = false
+
         /**
          * JVM `-javaagent` 启动入口。
          *
          * 在应用 `main` 之前注册 transformer。当前实现忽略 [agentArgs]；
          * Mixin 仍需由宿主在 agent 加载后、目标类加载前完成注册或扫描。
+         * 同一份框架类定义只安装一次，重复 premain/agentmain 不叠加 transformer。
          *
          * @param agentArgs `-javaagent` 等号后的可选参数；当前未使用，可为 `null`
          * @param instrumentation JVM 注入的 instrumentation 实例
@@ -92,7 +95,7 @@ class AsmBootstrap :
          * JVM 运行期 attach agent 入口。
          *
          * 通过 [Instrumentation.addTransformer] 注册 [AsmBootstrap] 实例，并允许后续 retransform。
-         * 当前实现忽略 [agentArgs]。
+         * 当前实现忽略 [agentArgs]；已通过 premain 或 agentmain 安装时直接返回。
          *
          * @param agentArgs attach 时传入的可选参数；当前未使用，可为 `null`
          * @param instrumentation JVM 注入的 instrumentation 实例
@@ -128,10 +131,13 @@ class AsmBootstrap :
         }
 
         /**
-         * 安装 transformer，并允许后续 retransform 已加载类。
+         * 安装一次 transformer，并允许后续 retransform 已加载类；注册失败时保留重试机会。
          */
+        @Synchronized
         private fun install(instrumentation: Instrumentation) {
+            if (installed) return
             instrumentation.addTransformer(AsmBootstrap(), true)
+            installed = true
         }
     }
 }

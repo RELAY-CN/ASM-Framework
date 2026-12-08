@@ -312,7 +312,7 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 
 ### AsmCore
 
-`AsmCore` 是 ASM 改写入口门面，通过静态持有当前 JVM 进程内的 `AsmBootstrap` 实例，把 Java Agent 的 `ClassFileTransformer.transform` 复用为普通类加载流程可调用的工具方法。
+`AsmCore` 是 ASM 改写入口门面，通过静态持有当前框架类定义中的 `AsmBootstrap` 实例，把 Java Agent 的 `ClassFileTransformer.transform` 复用为普通类加载流程可调用的工具方法。
 
 #### 方法
 
@@ -330,6 +330,8 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 替换或解除绑定只影响之后取得处理器的转换，在途调用可继续使用旧表。创建新的 `AsmBootstrap` 不重置绑定。
 绑定不会安装 Agent，也不触发已加载类的重转换。绑定强引用 loader 和注册表，宿主应在结束加载工作后解绑；
 解绑不清空可能被其他 loader 共用的注册表，也不关闭 loader。
+宿主、插件与 Agent 必须共用同一份框架 API 类定义。child-first 插件应将 `kim.der.relaycn.asm` 包委派给
+Agent 所在加载器；插件若另行定义框架副本，其静态注册表和绑定不会被另一份 Agent 看到。
 
 ### AsmBootstrap
 
@@ -344,6 +346,8 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 - `Can-Retransform-Classes: true`
 
 Agent 安装后、目标类加载前，通过 `AsmRegistry` / `AsmScanner` 注册 Mixin；安装本身不会自动扫描业务 Mixin。未注册任何匹配目标时，`transform` 返回原始字节码。
+同一份框架类定义只成功安装一次 transformer；重复 `-javaagent` 或后续 `agentmain` 不重复改写目标。
+安装失败时允许重试。手动构造 `AsmBootstrap()` 只设置工具入口，不计为向 Instrumentation 安装。
 
 #### 方法
 

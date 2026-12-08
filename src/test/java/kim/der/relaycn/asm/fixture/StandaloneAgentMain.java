@@ -6,6 +6,7 @@ import kim.der.relaycn.asm.MixinRegistry;
 import kim.der.relaycn.asm.agent.AsmCore;
 import kim.der.relaycn.asm.api.annotation.AsmMixin;
 import kim.der.relaycn.asm.api.annotation.Overwrite;
+import kim.der.relaycn.asm.api.annotation.ModifyReturnValue;
 import kim.der.relaycn.asm.transformer.AsmProcessor;
 import kim.der.relaycn.asm.utils.transformer.ClassFileSource;
 import java.util.Objects;
@@ -19,6 +20,10 @@ public final class StandaloneAgentMain {
         Class<?> target = Class.forName("kim.der.relaycn.asm.fixture.StandaloneAgentMain$Target");
         Object value = target.getMethod("value").invoke(null);
         if (!"transformed".equals(value)) throw new AssertionError(value);
+        AsmRegistry.register(IncrementMixin.class);
+        Object incremented = Class.forName("kim.der.relaycn.asm.fixture.StandaloneAgentMain$CounterTarget")
+            .getMethod("value").invoke(null);
+        if (!Integer.valueOf(2).equals(incremented)) throw new AssertionError("Repeated transformation: " + incremented);
         if (!new AsmProcessor().shouldTransform(target.getName().replace('.', '/'))) throw new AssertionError();
 
         ClassLoader loader = StandaloneAgentMain.class.getClassLoader();
@@ -46,6 +51,16 @@ public final class StandaloneAgentMain {
 
     public static class IsolatedTarget {
         public static String value() { return "original"; }
+    }
+
+    public static class CounterTarget {
+        public static int value() { return 1; }
+    }
+
+    @AsmMixin("kim/der/relaycn/asm/fixture/StandaloneAgentMain$CounterTarget")
+    public static class IncrementMixin {
+        @ModifyReturnValue(method = "value()I")
+        public static int increment(int original) { return original + 1; }
     }
 
     @AsmMixin("kim/der/relaycn/asm/fixture/StandaloneAgentMain$Target")

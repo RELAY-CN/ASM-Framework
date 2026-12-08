@@ -139,12 +139,15 @@ java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 - Mixin 仍需在目标类加载前通过 `AsmRegistry` / `AsmScanner` 注册
 - `premain(String?, Instrumentation)` 与 `agentmain(String?, Instrumentation)` 是 JVM 标准入口；旧的单参数 `agentmain(Instrumentation)` 仅兼容宿主直接调用，已标记废弃
 - Agent 安装时会设置 `canRetransform = true`，便于后续对已加载类做 retransform
+- 同一份框架类定义的重复 premain/agentmain 只安装一次 transformer，避免 handler 重复执行
 - `@AsmDelete` 会改变类结构，只能用于目标类初次定义前的加载转换或离线转换；JVM retransform/redefine 不允许删除已加载类的字段或方法
 - `@WrapMethod` 和包裹 `invokedynamic` 的 `@WrapOperation` 会增加辅助方法，同样需要初次加载或离线转换，不能在已加载类的 retransform/redefine 中首次应用
 
 ### 多房间或插件的注册表隔离
 
 默认 `AsmRegistry` 是共享的。不同来源的同名 Mixin 不会互相覆盖，但同一表中匹配同一目标的规则仍会组合执行。
+这里的共享以同一份框架类定义为边界。child-first 插件须把 `kim.der.relaycn.asm` 包委派给 Agent 所在加载器；
+若插件自己加载另一份框架 JAR，向该副本注册或绑定不会影响宿主 Agent。
 需要每个房间或插件各用一组规则时，为每个环境创建注册表，并将其传给扫描器与处理器：
 
 ```kotlin
