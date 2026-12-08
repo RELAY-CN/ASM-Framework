@@ -50,8 +50,9 @@ public final class HandlerTransformBenchmark {
                 AsmRegistry.register(Objects.requireNonNull(SOURCE.read("HandlerTransformBenchmark$" + handler)), SOURCE);
                 AsmProcessor processor = new AsmProcessor();
                 byte[] input = target(returns);
-                int iterations = Math.max(40, 2000 / returns);
-                for (int i = 0; i < Math.max(200, iterations); i++) transform(processor, input);
+                int iterations = Math.max(100, 2000 / returns);
+                long warmupUntil = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(1);
+                for (int i = 0; i < Math.max(200, iterations) || System.nanoTime() < warmupUntil; i++) transform(processor, input);
                 long[] times = new long[5];
                 long[] allocations = new long[5];
                 for (int sample = 0; sample < times.length; sample++) {
