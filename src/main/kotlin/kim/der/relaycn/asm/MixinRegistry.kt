@@ -12,6 +12,7 @@ import kim.der.relaycn.asm.data.MixinClass
 import kim.der.relaycn.asm.func.Find
 import kim.der.relaycn.asm.utils.transformer.ClassFileSource
 import java.io.File
+import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.LinkedHashMap
 import java.util.jar.JarFile
@@ -141,7 +142,7 @@ class MixinRegistry {
             val asmInfo =
                 AsmInfo(
                     asmClass = asmClass,
-                    targets = targets,
+                    targets = Collections.unmodifiableList(targets),
                     pathMatcher = null,
                     priority = annotation.priority,
                     registrationOrder = nextRegistrationOrder++,
@@ -218,7 +219,8 @@ class MixinRegistry {
      * 该顺序会直接影响 [kim.der.relaycn.asm.transformer.AsmProcessor] 对多个 Mixin 的应用顺序。
      * 若路径匹配器抛出异常，异常会原样传播给调用方，本方法不会吞掉匹配阶段错误。
      * 回调可并发执行，也可重入注册或扫描；调用方负责回调自身的线程安全。
-     * 查询返回捕获时的注册快照，回调期间发生的注册或清理会在下一次查询中体现。
+     * 查询返回捕获时的只读注册快照，结果列表及条目的 targets 不允许修改；需要编辑时自行复制。
+     * 回调期间发生的注册或清理会在下一次查询中体现。
      *
      * @param targetClass 目标类 internal name，例如 `com/example/Target`
      * @return 匹配到的 ASM 列表；没有匹配时返回空列表
@@ -236,13 +238,14 @@ class MixinRegistry {
             )
         }
 
-        val matches = buildList {
+        // 返回值与缓存共用快照，必须阻止 Java List 或 Kotlin 强转修改已注册规则。
+        val matches = Collections.unmodifiableList(buildList {
             // 用户回调可能重入注册或扫描，不能在 registryLock 内执行。
             snapshot.pathMatchers
                 .filter { asmInfo -> asmInfo.pathMatcher?.invoke(targetClass) == true }
                 .forEach { add(it) }
             addAll(snapshot.exactMatches)
-        }.sortedByPriority().map { it.forTarget(targetClass) }
+        }.sortedByPriority().map { it.forTarget(targetClass) })
 
         synchronized(registryLock) {
             // 查询允许返回捕获时快照，但只有注册表未变化时才能写缓存。

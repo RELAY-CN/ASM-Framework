@@ -72,6 +72,36 @@ class AsmRegistryLifecycleTest {
     }
 
     @Test
+    fun modifyingReturnedMatchesCannotDisableSubsequentTransformations() {
+        TestMixins.register(ExactMixin::class.java)
+        repeat(2) {
+            val matches = AsmRegistry.getForTarget("lifecycle/Target")
+            try {
+                (matches as MutableList<AsmInfo>).clear()
+            } catch (_: UnsupportedOperationException) {
+                // Java 的 List 可见修改方法；只读快照必须拒绝修改或与内部状态隔离。
+            }
+            assertEquals(1, transformAndLoad("lifecycle/Target").getMethod("value").invoke(null))
+            assertEquals(it + 1, handlerCalls, "查询结果不能移除已注册的 handler")
+        }
+    }
+
+    @Test
+    fun modifyingReturnedTargetsCannotChangeOtherQuerySnapshots() {
+        TestMixins.register(MultiTargetMixin::class.java)
+        val expected = listOf("lifecycle/First", "lifecycle/Second")
+        val info = AsmRegistry.getForTarget(expected.first()).single()
+        try {
+            (info.targets as MutableList<String>)[0] = "corrupted/Target"
+        } catch (_: UnsupportedOperationException) {
+            // 多目标条目的列表被快照共享，不能让一个查询改写其他目标的元数据。
+        }
+        assertEquals(expected, AsmRegistry.getForTarget(expected.last()).single().targets)
+        assertEquals(1, transformAndLoad(expected.last()).getMethod("value").invoke(null))
+        assertEquals(1, handlerCalls)
+    }
+
+    @Test
     fun repeatedTargetsRunHandlerOnce() {
         TestMixins.register(RepeatedTargetMixin::class.java)
 
