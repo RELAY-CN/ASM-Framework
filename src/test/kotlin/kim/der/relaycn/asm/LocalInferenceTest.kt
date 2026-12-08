@@ -8,6 +8,9 @@ import kim.der.relaycn.asm.support.TestMixins
 
 import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.injector.util.ParameterMapper
+import kim.der.relaycn.asm.injector.impl.ReturnInjector
+import kim.der.relaycn.asm.injector.util.ParameterBindingException
+import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.support.TestReflection
 import kim.der.relaycn.asm.transformer.AsmProcessor
 import kim.der.relaycn.asm.transformer.AsmTransformException
@@ -127,6 +130,74 @@ class LocalInferenceTest {
         val load = output.single() as VarInsnNode
         assertEquals(Opcodes.LLOAD, load.opcode)
         assertEquals(5, load.`var`)
+    }
+
+    @Test
+    fun capturesReusedLocalSlotsAtEveryReturnBeforeInsertingCalls() {
+        val owner = "local/ScopedReturns"
+        val writer = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS)
+        writer.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, owner, null, "java/lang/Object", null)
+        writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "run", "(I)I", null, null).apply {
+            val firstStart = org.objectweb.asm.Label()
+            val secondBranch = org.objectweb.asm.Label()
+            val secondStart = org.objectweb.asm.Label()
+            val end = org.objectweb.asm.Label()
+            visitCode()
+            visitVarInsn(Opcodes.ILOAD, 0)
+            visitJumpInsn(Opcodes.IFEQ, secondBranch)
+            visitIntInsn(Opcodes.BIPUSH, 11)
+            visitVarInsn(Opcodes.ISTORE, 1)
+            visitLabel(firstStart)
+            visitVarInsn(Opcodes.ILOAD, 1)
+            visitInsn(Opcodes.IRETURN)
+            visitLabel(secondBranch)
+            visitIntInsn(Opcodes.BIPUSH, 22)
+            visitVarInsn(Opcodes.ISTORE, 1)
+            visitLabel(secondStart)
+            visitVarInsn(Opcodes.ILOAD, 1)
+            visitInsn(Opcodes.IRETURN)
+            visitLabel(end)
+            // 相同槽位与名称在不同出口拥有互不重叠的作用域。
+            visitLocalVariable("captured", "I", null, firstStart, secondBranch, 1)
+            visitLocalVariable("captured", "I", null, secondStart, end, 1)
+            visitMaxs(0, 0)
+            visitEnd()
+        }
+        writer.visitEnd()
+        TestMixins.register(ScopedReturnsMixin::class.java)
+        val bytes = AsmProcessor().transform(owner, writer.toByteArray(), TestMixins.source(javaClass))
+        val target = object : ClassLoader(javaClass.classLoader) {
+            fun define(): Class<*> = defineClass(owner.replace('/', '.'), bytes, 0, bytes.size)
+        }.define()
+        assertEquals(11, target.getMethod("run", Int::class.javaPrimitiveType).invoke(null, 1))
+        assertEquals(22, target.getMethod("run", Int::class.javaPrimitiveType).invoke(null, 0))
+        assertEquals(listOf(11, 22), Events.values)
+    }
+
+    @Test
+    fun directReturnInjectionPreservesEarlierChangesWhenALaterLocalIsMissing() {
+        val start = LabelNode()
+        val second = LabelNode()
+        val firstReturn = InsnNode(Opcodes.IRETURN)
+        val lastReturn = InsnNode(Opcodes.IRETURN)
+        val method = MethodNode(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "run", "(I)I", null, null).apply {
+            instructions.add(start)
+            instructions.add(InsnNode(Opcodes.ICONST_1))
+            instructions.add(firstReturn)
+            instructions.add(second)
+            instructions.add(InsnNode(Opcodes.ICONST_2))
+            instructions.add(lastReturn)
+            localVariables.add(LocalVariableNode("captured", "I", null, start, second, 0))
+            maxLocals = 1
+        }
+        val mixin = TestMixins.metadata(ScopedReturnsMixin::class.java)
+        val injector = ReturnInjector(mixin.methods.single { it.name == "observe" },
+            AsmInfo(mixin, listOf("local/ScopedReturns")), TestMixins.hierarchy(javaClass))
+        assertThrows(ParameterBindingException::class.java) { injector.injectCount(method) }
+        val calls = method.instructions.filterIsInstance<MethodInsnNode>().filter { it.name == "observe" }
+        assertEquals(1, calls.size)
+        assertTrue(method.instructions.indexOf(calls.single()) < method.instructions.indexOf(firstReturn))
+        assertEquals(Opcodes.ICONST_2, lastReturn.previous.opcode)
     }
 
     @ParameterizedTest
@@ -249,6 +320,13 @@ class LocalInferenceTest {
     object SlotHandlers {
         @JvmStatic fun second(@Local(ordinal = 1) value: Long) = value
         @JvmStatic fun objectValue(@Local value: Any) = value
+    }
+
+    @AsmMixin("local/ScopedReturns")
+    object ScopedReturnsMixin {
+        @JvmStatic
+        @AsmInject(method = "run(I)I", target = InjectionPoint.RETURN, require = 2)
+        fun observe(@Local(name = "captured") value: Int) { Events.values.add(value) }
     }
 }
 
