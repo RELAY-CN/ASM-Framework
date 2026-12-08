@@ -350,6 +350,41 @@ class AsmScannerLifecycleTest {
     }
 
     @Test
+    fun retriesFailedScanAfterAnnotationDependencyBecomesAvailable() {
+        val jar = createJar(mixinBytes(42))
+        var dependencyAvailable = false
+        val parent = object : ClassLoader(javaClass.classLoader) {
+            override fun getResourceAsStream(name: String): InputStream? =
+                if (!dependencyAvailable && name == "kim/der/relaycn/asm/api/annotation/Overwrite.class") {
+                    null
+                } else {
+                    super.getResourceAsStream(name)
+                }
+
+            override fun loadClass(name: String, resolve: Boolean): Class<*> = error("Unexpected loadClass: $name")
+        }
+        val failed = scanWithParent(jar, parent)
+        assertEquals(MIXIN.replace('/', '.'), failed.failures.single().className)
+        assertTrue(failed.registeredClasses.isEmpty())
+        assertTrue(AsmRegistry.getForTarget(TARGET).isEmpty())
+        assertEquals(0, scannerSourceCount())
+
+        // 沿用同一路径和入口 loader，失败后不 clear，恢复依赖即可重试且不能叠加 handler。
+        dependencyAvailable = true
+        repeat(2) {
+            val retried = scanWithParent(jar, parent)
+            assertTrue(retried.failures.isEmpty(), retried.failures.toString())
+            assertEquals(listOf(MIXIN.replace('/', '.')), retried.registeredClasses)
+        }
+        assertEquals(1, scannerSourceCount())
+        assertEquals(1, AsmRegistry.getForTarget(TARGET).size)
+        val target = transformAndLoad()
+        assertEquals(42, target.getMethod("value").invoke(null))
+        assertEquals(1, target.getMethod("inlineValue").invoke(null))
+        assertEquals(1, target.getField("touches").getInt(null))
+    }
+
+    @Test
     fun unmarkedClassDoesNotReadMemberAnnotationDependencies() {
         val bytes = ClassWriter(0).apply {
             visit(Opcodes.V11, Opcodes.ACC_PUBLIC, MIXIN, null, "java/lang/Object", null)

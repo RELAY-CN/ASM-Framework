@@ -12,6 +12,7 @@ import kim.der.relaycn.asm.transformer.AsmProcessor
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.objectweb.asm.ClassReader
@@ -38,6 +39,21 @@ class ReturnSlotReuseTest {
         assertEquals(1009L, method.invoke(null, 0), "handler 抛错后，catch 的返回不能读到旧回调或覆盖业务槽")
         fun locals(input: ByteArray) = ClassNode().also { ClassReader(input).accept(it, 0) }.methods.single().maxLocals
         assertEquals(locals(original) + 3, locals(bytes), "long 两槽加 CallbackInfo 一槽，不随 RETURN 数量增长")
+    }
+
+    @Test
+    fun capturesLocalsWithWideCallbacksAcrossOrderedHandlersAndCaughtFailure() {
+        val original = targetBytes()
+        TestMixins.register(LocalSecondMixin::class.java)
+        TestMixins.register(LocalFirstMixin::class.java)
+        val bytes = AsmProcessor().transform(TARGET, original, TestMixins.source(javaClass))
+        val method = TestReflection.method(TestBytecode.verifyAndLoad(bytes), "run(I)J")
+        // 用不满足交换律的改值核对优先级；两个 handler 都走多 RETURN 的 Local 延迟插入分支。
+        repeat(64) { assertEquals((it.toLong() + 1001) * 2 + 7, method.invoke(null, it)) }
+        throwOnce = true
+        assertEquals(4026L, method.invoke(null, 0), "catch 出口应重新捕获更新后的 counter 和未损坏的 long")
+        fun locals(input: ByteArray) = ClassNode().also { ClassReader(input).accept(it, 0) }.methods.single().maxLocals
+        assertEquals(locals(original) + 6, locals(bytes), "两个 handler 各自复用三槽，不能相互覆盖")
     }
 
     private fun targetBytes(): ByteArray = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS).apply {
@@ -70,6 +86,10 @@ class ReturnSlotReuseTest {
             visitInsn(Opcodes.I2L)
             visitInsn(Opcodes.LADD)
             visitInsn(Opcodes.LRETURN)
+            val scopeEnd = Label()
+            visitLabel(scopeEnd)
+            visitLocalVariable("counter", "I", null, start, scopeEnd, 10)
+            visitLocalVariable("wide", "J", null, start, scopeEnd, 20)
             visitMaxs(0, 0)
             visitEnd()
         }
@@ -99,5 +119,22 @@ class ReturnSlotReuseTest {
     object TailMixin {
         @JvmStatic @AsmInject(method = "run(I)J", target = InjectionPoint.TAIL)
         fun returned(callback: CallbackInfo) = change(callback)
+    }
+
+    @AsmMixin(TARGET, priority = 100)
+    object LocalFirstMixin {
+        @JvmStatic @AsmInject(method = "run(I)J", target = InjectionPoint.RETURN, require = 65)
+        fun returned(callback: CallbackInfo, @Local(name = "wide") wide: Long) {
+            change(callback)
+            callback.setReturnValue(checkNotNull(callback.getReturnValue<Long>()) + wide)
+        }
+    }
+
+    @AsmMixin(TARGET, priority = 50)
+    object LocalSecondMixin {
+        @JvmStatic @AsmInject(method = "run(I)J", target = InjectionPoint.RETURN, require = 65)
+        fun returned(callback: CallbackInfo, @Local(name = "counter") counter: Int) {
+            callback.setReturnValue(checkNotNull(callback.getReturnValue<Long>()) * 2 + counter)
+        }
     }
 }
