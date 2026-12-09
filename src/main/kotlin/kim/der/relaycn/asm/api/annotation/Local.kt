@@ -39,10 +39,10 @@ package kim.der.relaycn.asm.api.annotation
  * 泛型按 JVM 擦除后的类型匹配，编译器生成的同类型临时变量也会参与候选排序。
  * 首参显式标记 [Local] 时视为业务变量，即使其类型为 [CallbackInfo] 也不会创建框架回调。
  *
- * @param value 局部变量名的简写别名；当 [name] 为空时使用
- * @param name LocalVariableTable 中的局部变量名
- * @param index JVM 局部变量槽位；`-1` 表示不按槽位过滤
- * @param ordinal 同类型可见变量的零起始序号；`-1` 表示按类型捕获时要求唯一，不表示捕获全部变量
+ * @property value 局部变量名的简写别名；当 [name] 为空时使用
+ * @property name LocalVariableTable 中的局部变量名
+ * @property index JVM 局部变量槽位；`-1` 表示不按槽位过滤
+ * @property ordinal 同类型可见变量的零起始序号；`-1` 表示按类型捕获时要求唯一，不表示捕获全部变量
  * @author Dr (dr@der.kim)
  * @date 2026-06-07
  */

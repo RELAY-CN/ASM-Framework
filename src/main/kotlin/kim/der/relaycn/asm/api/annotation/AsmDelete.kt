@@ -37,7 +37,7 @@ package kim.der.relaycn.asm.api.annotation
  * 可执行的安全删除示例：`AnnotationUsageDifferencesTest.deletionAnnotationsRemoveOnlySelectedMembers`，
  * 其夹具故意不初始化待删字段，并验证剩余业务方法可以正常调用。
  *
- * @param value 目标方法 JVM 签名或字段名；为空时按被标注成员推断
+ * @property value 目标方法 JVM 签名或字段名；为空时按被标注成员推断
  *
  * @author Dr (dr@der.kim)
  * @date 2025-11-24

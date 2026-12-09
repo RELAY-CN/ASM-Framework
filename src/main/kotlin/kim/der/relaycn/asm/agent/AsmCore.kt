@@ -29,6 +29,7 @@ open class AsmCore {
      */
     protected val setAgent = { agent: AsmBootstrap -> Companion.agent = agent }
 
+    /** 保存当前 agent 与按加载器绑定的注册表，并为每次转换选择处理器。 */
     companion object {
         @Volatile
         private var agent: AsmBootstrap? = null

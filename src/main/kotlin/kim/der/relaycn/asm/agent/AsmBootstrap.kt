@@ -67,6 +67,7 @@ class AsmBootstrap :
         className, classfileBuffer, kim.der.relaycn.asm.utils.transformer.ClassFileSource.fromLoader(loader),
     )
 
+    /** 提供 JVM agent 启动入口；安装状态只在当前框架类定义内共享。 */
     companion object {
         private var installed = false
 

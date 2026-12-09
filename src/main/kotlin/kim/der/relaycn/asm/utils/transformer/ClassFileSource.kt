@@ -23,6 +23,7 @@ fun interface ClassFileSource {
     /** @param internalName 不含 `.class` 后缀的内部类名；数组和基本类型不会进入资源查询。 */
     fun read(internalName: String): ByteArray?
 
+    /** 按类加载器创建资源来源的工厂入口；来源按加载器弱缓存。 */
     companion object {
         // 键为弱引用，值只弱持有 loader，避免缓存阻止插件 loader 卸载。
         private val loaderSources = WeakHashMap<ClassLoader, LoaderClassFileSource>()

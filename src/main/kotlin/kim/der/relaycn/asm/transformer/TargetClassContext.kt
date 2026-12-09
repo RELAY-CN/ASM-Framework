@@ -1876,6 +1876,7 @@ class TargetClassContext(
         target.tryCatchBlocks.addAll(0, inlineCode.tryCatchBlocks)
     }
 
+    /** 仅含本类私有的共享常量与辅助成员，例如返回指令操作码集合；不提供公开成员。 */
     companion object {
         private val RETURN_OPS =
             setOf(

@@ -23,7 +23,7 @@ package kim.der.relaycn.asm.api.annotation
  * 无需给目标字段加 `@JvmField`。没有 backing field 的计算属性不适用；此绑定不会调用自定义 getter。
  * Kotlin object 的静态 handler 使用 `@JvmStatic`，实例 handler 沿用 [AsmMixin] 规则。
  *
- * @param value 当前目标类声明的 JVM 字段名，必须非空白且唯一
+ * @property value 当前目标类声明的 JVM 字段名，必须非空白且唯一
  * @see Shadow
  * @see Accessor
  * @author Codex

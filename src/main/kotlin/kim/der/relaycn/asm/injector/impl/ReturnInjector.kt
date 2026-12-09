@@ -47,6 +47,12 @@ class ReturnInjector(
      */
     override fun inject(target: MethodNode): Boolean = injectCount(target) > 0
 
+    /**
+     * 执行与 [inject] 相同的插入，并返回实际插入的注入点数量。
+     *
+     * @param target 目标方法
+     * @return 插入的注入点数；方法未声明 `@AsmInject` 或未命中返回点时为 0
+     */
     override fun injectCount(target: MethodNode): Int {
         val injectAnnotation = asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT) ?: return 0
         val instructions = target.instructions
@@ -246,6 +252,7 @@ class ReturnInjector(
         requestedOrdinal: Int,
     ): Boolean = requestedOrdinal < 0 || currentOrdinal == requestedOrdinal
 
+    /** 仅含本类私有的共享常量与辅助成员，例如返回指令操作码集合；不提供公开成员。 */
     companion object {
         private val RETURN_OPS =
             setOf(

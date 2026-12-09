@@ -33,6 +33,13 @@ class CopyInjector(
 ) : AbstractAsmInjector(method, asmInfo, hierarchy) {
     private var createdMethod: MethodNode? = null
 
+    /**
+     * Copy 不改写 [target]，而是以其签名为模板调用 [createMethod] 创建新方法并暂存，供后续写入目标类。
+     *
+     * @param target 提供新方法访问标志、名称、描述符和异常表的目标方法
+     * @return 始终返回 `true`；创建失败时抛出异常而不是返回 `false`
+     * @throws IllegalStateException 无法从 Mixin 类取得对应方法体时抛出
+     */
     override fun inject(target: MethodNode): Boolean {
         // 对于 Copy，我们创建新方法而不是修改目标方法
         // 实际的方法创建在 createMethod 中完成
@@ -803,6 +810,7 @@ class CopyInjector(
         }
     }
 
+    /** 仅含本类私有的共享常量与辅助成员，例如返回指令操作码集合；不提供公开成员。 */
     companion object {
         private val RETURN_OPS =
             setOf(

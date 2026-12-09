@@ -64,6 +64,7 @@ annotation class Shadow(
      */
     val remap: Boolean = false,
 ) {
+    /** [Shadow] 名称匹配使用的共享常量。 */
     companion object {
         /**
          * Shadow 前缀。

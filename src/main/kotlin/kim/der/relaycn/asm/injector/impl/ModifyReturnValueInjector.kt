@@ -480,6 +480,7 @@ class ModifyReturnValueInjector(
      */
     private fun needsDoubleSlot(desc: String): Boolean = desc == "J" || desc == "D" || desc.startsWith("J") || desc.startsWith("D")
 
+    /** 仅含本类私有的共享常量与辅助成员，例如返回指令操作码集合；不提供公开成员。 */
     companion object {
         private val RETURN_OPS =
             setOf(

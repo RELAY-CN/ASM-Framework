@@ -111,10 +111,19 @@ class ClassFileAnnotations(private val source: ClassFileSource) {
         }
     }
 
-    /** 枚举保留描述符和常量名称，读取时不初始化枚举类。 */
+    /**
+     * 枚举保留描述符和常量名称，读取时不初始化枚举类。
+     *
+     * @property type 枚举类型的 ASM Type
+     * @property name 枚举常量名
+     */
     data class EnumValue(val type: Type, val name: String)
 
-    /** 注解值只包含基本值、String、ASM Type、EnumValue、Values 或上述值的只读 List。 */
+    /**
+     * 注解值只包含基本值、String、ASM Type、EnumValue、Values 或上述值的只读 List。
+     *
+     * @property descriptor 注解类型的 JVM 描述符
+     */
     class Values internal constructor(val descriptor: String, private val members: Map<String, Any>) {
         /** 返回已校验且包含默认值的成员；不存在的成员名直接报错。 */
         operator fun get(name: String): Any = members[name] ?: error("Unknown annotation member $descriptor.$name")

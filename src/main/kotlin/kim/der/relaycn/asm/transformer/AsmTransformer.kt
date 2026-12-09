@@ -24,8 +24,8 @@ abstract class AsmTransformer {
     /**
      * 单次类读取结果。
      *
-     * @param classNode 解析后的类节点
-     * @param classReader 本次解析使用的读取器，用于后续写回时辅助 frame 计算
+     * @property classNode 解析后的类节点
+     * @property classReader 本次解析使用的读取器，用于后续写回时辅助 frame 计算
      *
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
