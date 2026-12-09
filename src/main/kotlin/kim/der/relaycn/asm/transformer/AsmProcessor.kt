@@ -185,7 +185,8 @@ class AsmProcessor(
         val unmatched = ArrayList<String>()
         val missing = ArrayList<String>()
         val failures = LinkedHashMap<String, Throwable>()
-        for (className in targets) {
+        // 重复名称只检查一次，保证每个目标只出现在报告的一个分类中。
+        for (className in LinkedHashSet(targets)) {
             try {
                 val asms = registry.getForTarget(className)
                 if (asms.isEmpty()) {
