@@ -430,11 +430,15 @@ class InstructionPointInjector(
                 }
                 val frames = DirectStringArgumentMatcher.analyzeFrames(asmInfo, method, "@AsmInject(INVOKE_STRING)")
                 val insns = method.instructions.toArray()
+                val insnIndexes = java.util.IdentityHashMap<AbstractInsnNode, Int>(insns.size * 2)
+                for ((i, node) in insns.withIndex()) {
+                    insnIndexes[node] = i
+                }
                 fun(insn: AbstractInsnNode): Boolean {
                     if (insn !is MethodInsnNode || !matchesTargetMethod(insn, targetOwner, targetName, targetDesc)) {
                         return false
                     }
-                    val index = insns.indexOf(insn)
+                    val index = insnIndexes[insn] ?: -1
                     return index >= 0 && DirectStringArgumentMatcher.hasDirectStringArgument(frames[index], insn, stringLiteral)
                 }
             }

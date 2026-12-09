@@ -316,7 +316,7 @@ class OverwriteInjector(
         val instructions = target.instructions
         val insns = instructions.toArray()
 
-        for (insn in insns) {
+        for ((insnIndex, insn) in insns.withIndex()) {
             if (insn is InsnNode && insn.opcode in RETURN_OPS) {
                 val opcode = insn.opcode
                 val sourceOpcode = getReturnOpcode(sourceReturnType)
@@ -324,7 +324,6 @@ class OverwriteInjector(
 
                 if (opcode == sourceOpcode && opcode != targetOpcode) {
                     val il = InsnList()
-                    val insnIndex = insns.indexOf(insn)
                     instructions.remove(insn)
 
                     if (targetReturnType == Type.VOID_TYPE) {
