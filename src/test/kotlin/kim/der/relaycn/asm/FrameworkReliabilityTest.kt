@@ -33690,8 +33690,190 @@ class FrameworkReliabilityTest {
             }
         }
     }
+
+    @AsmMixin("VoidReplaceTarget")
+    object VoidReplaceIntMixin {
+        @AsmInject(
+            method = "run()Ljava/lang/String;",
+            target = InjectionPoint.INVOKE,
+            at = At(
+                value = InjectionPoint.INVOKE,
+                target = "VoidReplaceTarget.record(Ljava/lang/String;)V",
+                shift = Shift.REPLACE,
+            ),
+            require = 1,
+            allow = 1,
+        )
+        @JvmStatic
+        fun replace(value: String): Int = value.length
+    }
+
+    @AsmMixin("VoidReplaceTarget")
+    object VoidReplaceLongMixin {
+        @AsmInject(
+            method = "run()Ljava/lang/String;",
+            target = InjectionPoint.INVOKE,
+            at = At(
+                value = InjectionPoint.INVOKE,
+                target = "VoidReplaceTarget.record(Ljava/lang/String;)V",
+                shift = Shift.REPLACE,
+            ),
+            require = 1,
+            allow = 1,
+        )
+        @JvmStatic
+        fun replace(value: String): Long = value.length.toLong()
+    }
+
+    @AsmMixin("RedirectTarget")
+    object InvokeReplaceCheckcastMixin {
+        @AsmInject(
+            method = "call()Ljava/lang/String;",
+            target = InjectionPoint.INVOKE,
+            at = At(
+                value = InjectionPoint.INVOKE,
+                target = "java/lang/String.trim()Ljava/lang/String;",
+                shift = Shift.REPLACE,
+            ),
+            require = 1,
+            allow = 1,
+        )
+        @JvmStatic
+        fun replace(): CharSequence = "checkcast-trim"
+    }
+
+    @AsmMixin("RedirectTarget")
+    object InvokeEmptyTargetMixin {
+        @AsmInject(
+            method = "call()Ljava/lang/String;",
+            target = InjectionPoint.INVOKE,
+            at = At(value = InjectionPoint.INVOKE, shift = Shift.REPLACE),
+            require = 0,
+        )
+        @JvmStatic
+        fun replace(): String = "never"
+    }
+
+    @Test
+    fun invokeReplaceOfVoidCallPopsSingleSlotHandlerResult() {
+        TestMixins.register(VoidReplaceIntMixin::class.java)
+
+        val transformed = AsmProcessor().transform("VoidReplaceTarget", voidReplaceTargetBytes(), TestMixins.source(javaClass))
+        val clazz = loadClass("VoidReplaceTarget", transformed)
+
+        assertEquals(null, clazz.getMethod("run").invoke(null))
+    }
+
+    @Test
+    fun invokeReplaceOfVoidCallPopsWideHandlerResult() {
+        TestMixins.register(VoidReplaceLongMixin::class.java)
+
+        val transformed = AsmProcessor().transform("VoidReplaceTarget", voidReplaceTargetBytes(), TestMixins.source(javaClass))
+        val clazz = loadClass("VoidReplaceTarget", transformed)
+
+        assertEquals(null, clazz.getMethod("run").invoke(null))
+    }
+
+    @Test
+    fun invokeReplaceCastsSupertypeHandlerResultToOriginalReturnType() {
+        TestMixins.register(InvokeReplaceCheckcastMixin::class.java)
+
+        val transformed = AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
+        val method = readClass(transformed).methods.single { it.name == "call" }
+        assertThat(method.instructions.toArray().any { it.opcode == Opcodes.CHECKCAST }).isTrue()
+
+        val clazz = loadClass("RedirectTarget", transformed)
+        val instance = clazz.getDeclaredConstructor().newInstance()
+        assertEquals("checkcast-trim", clazz.getMethod("call").invoke(instance))
+    }
+
+    @Test
+    fun invokeInjectionWithEmptyTargetFailsRequireCheck() {
+        TestMixins.register(InvokeEmptyTargetMixin::class.java)
+
+        assertThatThrownBy {
+            AsmProcessor().transform("RedirectTarget", redirectTargetBytes(), TestMixins.source(javaClass))
+        }.isInstanceOf(AsmTransformException::class.java)
+            .rootCause()
+            .hasMessageContaining("requires at least 1 injection(s), actual 0")
+    }
+
+    private fun voidReplaceTargetBytes(): ByteArray {
+        val cw = ClassWriter(0)
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, "VoidReplaceTarget", null, "java/lang/Object", null)
+        cw.visitField(Opcodes.ACC_PRIVATE or Opcodes.ACC_STATIC, "last", "Ljava/lang/String;", null, null).visitEnd()
+        addDefaultConstructor(cw)
+        cw.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "run", "()Ljava/lang/String;", null, null).apply {
+            visitCode()
+            visitLdcInsn("raw")
+            visitMethodInsn(Opcodes.INVOKESTATIC, "VoidReplaceTarget", "record", "(Ljava/lang/String;)V", false)
+            visitFieldInsn(Opcodes.GETSTATIC, "VoidReplaceTarget", "last", "Ljava/lang/String;")
+            visitInsn(Opcodes.ARETURN)
+            visitMaxs(1, 0)
+            visitEnd()
+        }
+        cw.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "record", "(Ljava/lang/String;)V", null, null).apply {
+            visitCode()
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitFieldInsn(Opcodes.PUTSTATIC, "VoidReplaceTarget", "last", "Ljava/lang/String;")
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(1, 1)
+            visitEnd()
+        }
+        cw.visitEnd()
+        return cw.toByteArray()
+    }
+
+    @AsmMixin("ArrayReplaceTarget")
+    object InvokeReplaceArrayCheckcastMixin {
+        @AsmInject(
+            method = "run()[Ljava/lang/String;",
+            target = InjectionPoint.INVOKE,
+            at = At(
+                value = InjectionPoint.INVOKE,
+                target = "java/lang/String.split(Ljava/lang/String;)[Ljava/lang/String;",
+                shift = Shift.REPLACE,
+            ),
+            require = 1,
+            allow = 1,
+        )
+        @JvmStatic
+        @Suppress("UNCHECKED_CAST")
+        fun replace(): Array<Any> = arrayOf<String>("x", "y") as Array<Any>
+    }
+
+    @Test
+    fun invokeReplaceCastsObjectArrayHandlerResultToOriginalArrayType() {
+        TestMixins.register(InvokeReplaceArrayCheckcastMixin::class.java)
+
+        val transformed = AsmProcessor().transform("ArrayReplaceTarget", arrayReplaceTargetBytes(), TestMixins.source(javaClass))
+        val method = readClass(transformed).methods.single { it.name == "run" }
+        assertThat(
+            method.instructions.toArray().any {
+                it.opcode == Opcodes.CHECKCAST && (it as org.objectweb.asm.tree.TypeInsnNode).desc == "[Ljava/lang/String;"
+            },
+        ).isTrue()
+
+        val clazz = loadClass("ArrayReplaceTarget", transformed)
+        val result = clazz.getMethod("run").invoke(null)
+        assertThat(result).isInstanceOf(Array<String>::class.java)
+        assertThat(result as Array<*>).containsExactly("x", "y")
+    }
+
+    private fun arrayReplaceTargetBytes(): ByteArray {
+        val cw = ClassWriter(0)
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, "ArrayReplaceTarget", null, "java/lang/Object", null)
+        addDefaultConstructor(cw)
+        cw.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "run", "()[Ljava/lang/String;", null, null).apply {
+            visitCode()
+            visitLdcInsn("a,b")
+            visitLdcInsn(",")
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "split", "(Ljava/lang/String;)[Ljava/lang/String;", false)
+            visitInsn(Opcodes.ARETURN)
+            visitMaxs(2, 0)
+            visitEnd()
+        }
+        cw.visitEnd()
+        return cw.toByteArray()
+    }
 }
-
-
-
-
