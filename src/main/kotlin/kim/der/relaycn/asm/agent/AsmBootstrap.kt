@@ -70,6 +70,8 @@ class AsmBootstrap :
     /** 提供 JVM agent 启动入口；安装状态只在当前框架类定义内共享。 */
     companion object {
         private var installed = false
+        @Volatile
+        private var installedInstrumentation: Instrumentation? = null
 
         /**
          * JVM `-javaagent` 启动入口。
@@ -132,6 +134,69 @@ class AsmBootstrap :
         }
 
         /**
+         * 对已加载且有 Mixin 匹配的类执行 retransform，用于动态 attach 或运行期注册 Mixin 之后。
+         *
+         * 按 [batchSize] 分批调用 [Instrumentation.retransformClasses]；某一批失败时逐个重试以定位失败的类，
+         * 其余类照常处理。数组、基本类型、不可修改的类与没有匹配的类会被跳过。
+         * 匹配使用各类加载器当前绑定的注册表，与 [transform] 一致。
+         *
+         * @param batchSize 每批 retransform 的类数量，必须大于 0
+         * @return 成功 retransform 的类与失败原因
+         * @throws IllegalStateException Agent 尚未通过 premain 或 agentmain 安装时抛出
+         * @throws IllegalArgumentException [batchSize] 不大于 0 时抛出
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun retransformLoaded(batchSize: Int = DEFAULT_RETRANSFORM_BATCH): RetransformResult {
+            val instrumentation = checkNotNull(installedInstrumentation) { "AsmBootstrap is not installed" }
+            return retransformLoaded(instrumentation, batchSize)
+        }
+
+        internal fun retransformLoaded(instrumentation: Instrumentation, batchSize: Int): RetransformResult {
+            require(batchSize > 0) { "batchSize must be positive: $batchSize" }
+            val failures = LinkedHashMap<Class<*>, Throwable>()
+            val candidates = instrumentation.allLoadedClasses.filter { type ->
+                // 数组与基本类型按 JVM 规范总是不可修改，无需单独判断。
+                if (!instrumentation.isModifiableClass(type)) {
+                    return@filter false
+                }
+                var matched = false
+                attempt({ failures[type] = it }) {
+                    matched = AsmCore.processorFor(type.classLoader).shouldTransform(type.name.replace('.', '/'))
+                }
+                matched
+            }
+            val retransformed = ArrayList<Class<*>>()
+            for (batch in candidates.chunked(batchSize)) {
+                var batchFailed = false
+                attempt({ batchFailed = true }) { instrumentation.retransformClasses(*batch.toTypedArray()) }
+                if (!batchFailed) {
+                    retransformed += batch
+                    continue
+                }
+                // 批量失败时无法得知是哪一个类，逐个重试以隔离失败项。
+                for (type in batch) {
+                    var failed = false
+                    attempt({ failed = true; failures[type] = it }) { instrumentation.retransformClasses(type) }
+                    if (!failed) retransformed += type
+                }
+            }
+            return RetransformResult(retransformed, failures)
+        }
+
+        // 只收集可归因于单个类的失败；VirtualMachineError 等致命错误照常抛出。
+        private inline fun attempt(onFailure: (Throwable) -> Unit, block: () -> Unit) {
+            try {
+                block()
+            } catch (failure: Throwable) {
+                if (failure !is Exception && failure !is LinkageError) throw failure
+                onFailure(failure)
+            }
+        }
+
+        private const val DEFAULT_RETRANSFORM_BATCH = 50
+
+        /**
          * 安装一次 transformer，并允许后续 retransform 已加载类；注册失败时保留重试机会。
          */
         @Synchronized
@@ -139,6 +204,7 @@ class AsmBootstrap :
             if (installed) return
             instrumentation.addTransformer(AsmBootstrap(), true)
             installed = true
+            installedInstrumentation = instrumentation
         }
     }
 }

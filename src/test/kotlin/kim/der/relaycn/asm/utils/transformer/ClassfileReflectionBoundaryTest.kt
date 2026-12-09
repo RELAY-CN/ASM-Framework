@@ -40,8 +40,13 @@ class ClassfileReflectionBoundaryTest {
                             val loaderGetter = name == prefix + "data/MixinClass\$Companion\$classSources\$1" &&
                                 method.name == "computeValue" && method.desc == "(Ljava/lang/Class;)L${prefix}utils/transformer/ClassFileSource;" &&
                                 instruction.name == "getClassLoader" && instruction.desc == "()Ljava/lang/ClassLoader;"
+                            // retransform 入口由宿主在转换期之外调用，只读取 Instrumentation 给出的已加载类的名称与加载器。
+                            val retransformGetter = name == prefix + "agent/AsmBootstrap\$Companion" &&
+                                method.name.startsWith("retransformLoaded") &&
+                                ((instruction.name == "getName" && instruction.desc == "()Ljava/lang/String;") ||
+                                    (instruction.name == "getClassLoader" && instruction.desc == "()Ljava/lang/ClassLoader;"))
                             val allowedEntry = instruction.owner == "java/lang/Class" &&
-                                instruction.opcode == Opcodes.INVOKEVIRTUAL && (nameGetter || loaderGetter)
+                                instruction.opcode == Opcodes.INVOKEVIRTUAL && (nameGetter || loaderGetter || retransformGetter)
                             if (allowedEntry) emptyList() else listOf(Triple(instruction.owner, instruction.name, instruction.desc))
                         }
                         is InvokeDynamicInsnNode -> instruction.bsmArgs.filterIsInstance<Handle>()

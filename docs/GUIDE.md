@@ -143,6 +143,17 @@ java -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
 - `@AsmDelete` 会改变类结构，只能用于目标类初次定义前的加载转换或离线转换；JVM retransform/redefine 不允许删除已加载类的字段或方法
 - `@WrapMethod` 和包裹 `invokedynamic` 的 `@WrapOperation` 会增加辅助方法，同样需要初次加载或离线转换，不能在已加载类的 retransform/redefine 中首次应用
 
+动态 attach 或在运行期注册 Mixin 之后，已经加载的目标类不会自动改写。可以对它们执行一次 retransform：
+
+```kotlin
+import kim.der.relaycn.asm.agent.AsmBootstrap
+
+val result = AsmBootstrap.retransformLoaded() // 默认每批 50 个类
+result.failures.forEach { (type, cause) -> println("retransform 失败: ${type.name}: $cause") }
+```
+
+只处理已加载、可修改，并且在其加载器当前所用注册表中有 Mixin 匹配的类。某一批失败时会逐个重试，失败的类记录在 `failures` 中，其余类照常完成。Agent 未安装时抛出 `IllegalStateException`。上面关于结构性修改的限制同样适用：会增删字段或方法的 Mixin 在 retransform 中会失败。
+
 ### 多房间或插件的注册表隔离
 
 默认 `AsmRegistry` 是共享的。不同来源的同名 Mixin 不会互相覆盖，但同一表中匹配同一目标的规则仍会组合执行。
