@@ -252,6 +252,16 @@ ASM 处理器，负责应用指定注册表中的规则。`AsmProcessor(registry
 - `applyAsms(className: String, classNode: ClassNode, source: ClassFileSource): Boolean` - 使用显式 classfile 来源修改传入节点，至少一个 ASM 生效时返回 `true`
 - `shouldTransform(className: String): Boolean` - 仅查询构造时指定的注册表，判断目标类是否存在匹配 ASM，不读取或解析 classfile 字节码
 
+**伴生对象：**
+
+- `addListener(listener: AsmTransformListener)` - 注册全局转换回调，对所有处理器（含 Agent 入口）之后开始的转换生效；同一实例只保留一份
+- `removeListener(listener: AsmTransformListener)` - 移除回调；未注册时不做任何事
+- `DUMP_PROPERTY = "kim.der.relaycn.asm.dump"` - 设为目录后，实际改写的类把原始字节写到 `<目录>/before/`、结果写到 `<目录>/after/`；写盘失败只输出警告
+
+`AsmTransformListener` 的三个回调均有空默认实现：`onTransformed(className, mixins)` 表示至少一个 Mixin 实际改写，
+`onUnchanged(className, mixins)` 表示有匹配但没有改写，`onError(className, mixins, error)` 在原异常抛出前调用。
+没有匹配的类不回调。回调在转换线程上同步执行；回调自身抛出的异常只输出警告，不改变转换结果或原始异常。
+
 多个 ASM 的执行顺序由该注册表的 `getForTarget(className)` 决定：所有匹配统一按 priority 从高到低应用，
 priority 相同则保持注册顺序。任一 ASM 应用失败时会抛出
 `AsmTransformException`，本次转换不会继续写出部分改写后的字节码。
@@ -294,9 +304,12 @@ ASM 转换失败异常。`AsmProcessor` 在某个 ASM 应用失败时会立即�
 - `writeClass(classNode: ClassNode, source: ClassFileSource, classReader: ClassReader? = null): ByteArray` - 写回字节码，并可复用同一次读取得到的 `ClassReader` 辅助 frame 计算
 - `writeClass(classNode: ClassNode, hierarchy: ClassHierarchy, classReader: ClassReader?): ByteArray` - 与前面的参数验证共用同一个 classfile 类型解析上下文
 
-写回时会使用 `ClassWriter.COMPUTE_FRAMES` 与 `SafeClassWriter` 解析公共父类。读写上下文由单次转换持有，避免复用同一个转换器实例时出现跨线程缓存污染。
+写回时会使用 `ClassWriter.COMPUTE_FRAMES` 与 `SafeClassWriter` 解析公共父类。`ClassHierarchy` 实例由单次转换持有，不跨线程共享。
 
 `ClassFileSource.fromLoader(loader)` 只读取资源，不调用 `loadClass`；`null` 表示 bootstrap，使用平台资源视图。
+同一 loader 始终返回同一来源，并跨转换共享成功解析的类头（access、父类、接口），在 loader 生命周期内视为不变；
+来源只弱引用 loader，不阻止其卸载。读取失败不缓存，正在改写的目标类仍以当前节点为准。需要看到资源字节变化时使用自定义来源，
+其类头只在单个 `ClassHierarchy` 内缓存。
 不会在传入 loader 缺少资源时偷偷改用系统 loader。离线调用方可用 `ClassFileSource { internalName -> bytes[internalName] }`
 提供完整依赖。`ClassHierarchy(source, currentNode)` 统一处理接口、数组、公共父类和缺失资源，始终优先读取当前节点的继承关系。
 `TargetClassContext` 的第四个参数现为该 `ClassHierarchy`，自定义转换器必须将其同时传给上下文和 `writeClass`。
@@ -357,6 +370,10 @@ Agent 安装后、目标类加载前，通过 `AsmRegistry` / `AsmScanner` 注�
 - `premain(agentArgs: String?, instrumentation: Instrumentation)` - `-javaagent` 启动入口；当前忽略 `agentArgs`，并通过 `addTransformer(..., canRetransform = true)` 安装 transformer
 - `agentmain(agentArgs: String?, instrumentation: Instrumentation)` - 运行期 attach 入口；当前忽略 `agentArgs`，安装行为与 `premain` 相同
 - `agentmain(instrumentation: Instrumentation)` - 旧的单参数安装入口，已标记 `@Deprecated`，请改用标准双参数入口
+- `retransformLoaded(batchSize: Int = 50): RetransformResult` - 对已加载、可修改且在其 loader 当前所用注册表中有匹配的类分批 retransform；某批失败时逐个重试以定位失败类。Agent 未安装时抛出 `IllegalStateException`，`batchSize` 不大于 0 时抛出 `IllegalArgumentException`
+
+`RetransformResult.retransformed` 是成功的类，`failures` 是失败类到原因的映射（包括匹配阶段与 retransform 阶段）。
+增删字段或方法的 Mixin 在 retransform 中会失败，见各注解的结构修改限制。
 
 当前实现只使用 `loader`、`className` 与 `classfileBuffer` 执行转换；`classBeingRedefined` 与 `protectionDomain` 仅保留 Java Agent 调用契约。
 
