@@ -2108,6 +2108,14 @@ AsmBytecodeDump.writeText(transformed, Path.of("build/asm-dump/Target.trace.txt"
 
 `AsmBytecodeDump` 只做只读导出，不会修改输入字节码，也不会触发额外转换。
 
+不改代码时，可以用系统属性让 `AsmProcessor`（包括 Java Agent 入口）自动导出每个实际改写的类：
+
+```bash
+java -Dkim.der.relaycn.asm.dump=build/asm-dump -javaagent:ASM-Framework-0.0.2-agent.jar -cp your-app.jar com.example.Main
+```
+
+原始字节写到 `build/asm-dump/before/<internal name>.class`，改写结果写到 `build/asm-dump/after/<internal name>.class`，可以直接对比两份反编译结果。没有匹配或匹配后没有改写的类不会导出；目录不可写时只在标准错误输出警告，转换结果不受影响。属性名也可以通过常量 `AsmProcessor.DUMP_PROPERTY` 引用。
+
 ### 添加日志
 
 ```kotlin

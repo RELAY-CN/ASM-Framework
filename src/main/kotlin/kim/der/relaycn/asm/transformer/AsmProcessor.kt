@@ -8,9 +8,11 @@ import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.MixinRegistry
 import kim.der.relaycn.asm.api.annotation.FieldValue
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.AsmBytecodeDump
 import kim.der.relaycn.asm.utils.transformer.ClassFileSource
 import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import org.objectweb.asm.tree.ClassNode
+import java.nio.file.Path
 
 /**
  * ASM 处理器。
@@ -132,10 +134,23 @@ class AsmProcessor(
         val hierarchy = ClassHierarchy(source, readResult.classNode)
         val transformed = applyAsms(className, readResult.classNode, asms, hierarchy)
 
-        return if (transformed) {
-            writeClass(readResult.classNode, hierarchy, readResult.classReader)
-        } else {
-            classfileBuffer
+        if (!transformed) {
+            return classfileBuffer
+        }
+        val output = writeClass(readResult.classNode, hierarchy, readResult.classReader)
+        dumpIfEnabled(className, classfileBuffer, output)
+        return output
+    }
+
+    // 调试导出只观察结果；写盘失败不改变转换结果，避免目录问题破坏正常运行的应用。
+    private fun dumpIfEnabled(className: String, original: ByteArray, transformed: ByteArray) {
+        val directory = System.getProperty(DUMP_PROPERTY)?.takeIf { it.isNotBlank() } ?: return
+        try {
+            val root = Path.of(directory)
+            AsmBytecodeDump.writeClassFile(className, original, root.resolve("before"))
+            AsmBytecodeDump.writeClassFile(className, transformed, root.resolve("after"))
+        } catch (failure: Exception) {
+            System.err.println("[ASM-Framework] Failed to dump $className to $directory: $failure")
         }
     }
 
@@ -153,5 +168,14 @@ class AsmProcessor(
     override fun shouldTransform(className: String): Boolean {
         // 检查是否有 ASM 针对这个类（包括精确匹配和路径匹配）
         return registry.getForTarget(className).isNotEmpty()
+    }
+
+    /** 调试导出开关。 */
+    companion object {
+        /**
+         * 设为目录路径后，每个实际改写的类会把原始字节写到 `<目录>/before/`、改写结果写到 `<目录>/after/`，
+         * 路径按 internal name 展开。未匹配或未改写的类不导出；写盘失败只输出警告，不影响转换结果。
+         */
+        const val DUMP_PROPERTY: String = "kim.der.relaycn.asm.dump"
     }
 }
