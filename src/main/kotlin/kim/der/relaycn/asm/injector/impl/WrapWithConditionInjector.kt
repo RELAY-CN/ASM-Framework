@@ -4,6 +4,9 @@
 
 package kim.der.relaycn.asm.injector.impl
 
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.WrapWithCondition
@@ -3148,41 +3151,6 @@ class WrapWithConditionInjector(
     }
 
     /**
-     * 查找指定指令前一条真实 JVM 指令。
-     *
-     * 标签、行号与 frame 等伪指令会被跳过。
-     *
-     * @param insn 起始指令
-     * @return 前一条 opcode 非负的真实指令；不存在时返回 `null`
-     */
-    private fun previousRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.previous
-        while (current != null && current.opcode < 0) {
-            current = current.previous
-        }
-        return current
-    }
-
-    /**
-     * 查找指定指令后一条真实 JVM 指令。
-     *
-     * 标签、行号与 frame 等伪指令会被跳过。
-     *
-     * @param insn 起始指令
-     * @return 后一条 opcode 非负的真实指令；不存在时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun nextRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.next
-        while (current != null && current.opcode < 0) {
-            current = current.next
-        }
-        return current
-    }
-
-    /**
      * 解析条件跳转定位目标。
      *
      * 空字符串表示不限制跳转 opcode；非空目标可使用 opcode 数值或 [JUMP_OPCODE_NAMES] 中的助记名。
@@ -3343,28 +3311,6 @@ class WrapWithConditionInjector(
         return target.localVariables.firstOrNull { local ->
             local.index == index && local.containsInstruction(insns, anchorIndex)
         }
-    }
-
-    /**
-     * 判断局部变量表记录是否覆盖给定指令下标。
-     *
-     * @param insns 目标方法指令数组
-     * @param instructionIndex 待判断的指令下标
-     * @return 指令下标处于该局部变量生命周期内时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun LocalVariableNode.containsInstruction(
-        insns: Array<AbstractInsnNode>,
-        instructionIndex: Int,
-    ): Boolean {
-        val startIndex = insns.indexOf(start)
-        val endIndex = insns.indexOf(end)
-        return startIndex >= 0 &&
-            endIndex >= 0 &&
-            instructionIndex >= startIndex &&
-            instructionIndex < endIndex
     }
 
     /**
@@ -3698,7 +3644,6 @@ class WrapWithConditionInjector(
      * @return 类型为对象或数组时返回 `true`
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
-
 
     /**
      * 把目标方法开头的参数加载到 handler 调用栈。

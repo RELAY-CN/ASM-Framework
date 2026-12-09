@@ -4,6 +4,9 @@
 
 package kim.der.relaycn.asm.injector.impl
 
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
@@ -616,45 +619,6 @@ class InstructionPointInjector(
     }
 
     /**
-     * 判断局部变量表记录是否覆盖给定指令下标。
-     *
-     * @param insns 目标方法指令数组
-     * @param instructionIndex 待判断的指令下标
-     * @return 指令下标处于该局部变量生命周期内时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun LocalVariableNode.containsInstruction(
-        insns: Array<AbstractInsnNode>,
-        instructionIndex: Int,
-    ): Boolean {
-        val startIndex = insns.indexOf(start)
-        val endIndex = insns.indexOf(end)
-        return startIndex >= 0 &&
-            endIndex >= 0 &&
-            instructionIndex >= startIndex &&
-            instructionIndex < endIndex
-    }
-
-    /**
-     * 查找下一条真实字节码指令。
-     *
-     * @param insn 起始指令节点
-     * @return 下一条真实指令；不存在时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun nextRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.next
-        while (current != null && current.opcode < 0) {
-            current = current.next
-        }
-        return current
-    }
-
-    /**
      * 推断直接抛出的异常构造类型。
      *
      * 仅在 `ATHROW` 前一条真实指令是构造器调用时返回 owner，用于按 `At.target` 匹配 `THROW`。
@@ -671,22 +635,6 @@ class InstructionPointInjector(
             return previous.owner
         }
         return null
-    }
-
-    /**
-     * 查找上一条真实字节码指令。
-     *
-     * 会跳过 label、line number、frame 等 `opcode < 0` 的伪节点。
-     *
-     * @param insn 起始指令节点
-     * @return 上一条真实指令；不存在时返回 `null`
-     */
-    private fun previousRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.previous
-        while (current != null && current.opcode < 0) {
-            current = current.previous
-        }
-        return current
     }
 
     /**
@@ -901,7 +849,6 @@ class InstructionPointInjector(
             Opcodes.ICONST_1 -> value
             else -> false
         }
-
 
     /**
      * 解析字段指令点的目标约束。

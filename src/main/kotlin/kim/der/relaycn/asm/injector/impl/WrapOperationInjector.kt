@@ -4,6 +4,9 @@
 
 package kim.der.relaycn.asm.injector.impl
 
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Operation
@@ -3168,28 +3171,6 @@ class WrapOperationInjector(
     }
 
     /**
-     * 判断局部变量表记录是否覆盖给定指令下标。
-     *
-     * @param insns 目标方法指令数组
-     * @param instructionIndex 待判断的指令下标
-     * @return 指令下标处于该局部变量生命周期内时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun LocalVariableNode.containsInstruction(
-        insns: Array<AbstractInsnNode>,
-        instructionIndex: Int,
-    ): Boolean {
-        val startIndex = insns.indexOf(start)
-        val endIndex = insns.indexOf(end)
-        return startIndex >= 0 &&
-            endIndex >= 0 &&
-            instructionIndex >= startIndex &&
-            instructionIndex < endIndex
-    }
-
-    /**
      * 读取 handler 首个参数作为局部变量表达式类型。
      *
      * `LOAD` 与 `STORE` 包裹都至少需要一个参数，用于承载原始局部变量表达式值。
@@ -3532,38 +3513,6 @@ class WrapOperationInjector(
     }
 
     /**
-     * 查找下一条具有真实 opcode 的指令。
-     *
-     * Label、Frame、LineNumber 等伪指令会被跳过。
-     *
-     * @param insn 当前指令
-     * @return 下一条真实指令；不存在时返回 `null`
-     */
-    private fun nextRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var cursor = insn.next
-        while (cursor != null && cursor.opcode < 0) {
-            cursor = cursor.next
-        }
-        return cursor
-    }
-
-    /**
-     * 查找上一条具有真实 opcode 的指令。
-     *
-     * Label、Frame、LineNumber 等伪指令会被跳过。
-     *
-     * @param insn 当前指令
-     * @return 上一条真实指令；不存在时返回 `null`
-     */
-    private fun previousRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var cursor = insn.previous
-        while (cursor != null && cursor.opcode < 0) {
-            cursor = cursor.previous
-        }
-        return cursor
-    }
-
-    /**
      * 校验 handler 在 [Operation] 之后追加请求的目标方法参数。
      *
      * 追加参数必须按目标方法参数顺序声明，数量不能超过目标方法参数数量，类型必须能接收目标方法对应参数。
@@ -3765,7 +3714,6 @@ class WrapOperationInjector(
     ) {
         InstructionUtil.box(type)?.let { il.add(it) }
     }
-
 
     /**
      * 按 handler 请求数量加载目标方法的前若干参数。

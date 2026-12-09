@@ -4,6 +4,9 @@
 
 package kim.der.relaycn.asm.injector.impl
 
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.ModifyExpressionValue
@@ -933,28 +936,6 @@ class ModifyExpressionValueInjector(
     }
 
     /**
-     * 判断局部变量表记录是否覆盖给定指令下标。
-     *
-     * @param insns 目标方法指令数组
-     * @param instructionIndex 待判断的指令下标
-     * @return 指令下标处于该局部变量生命周期内时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun LocalVariableNode.containsInstruction(
-        insns: Array<AbstractInsnNode>,
-        instructionIndex: Int,
-    ): Boolean {
-        val startIndex = insns.indexOf(start)
-        val endIndex = insns.indexOf(end)
-        return startIndex >= 0 &&
-            endIndex >= 0 &&
-            instructionIndex >= startIndex &&
-            instructionIndex < endIndex
-    }
-
-    /**
      * 读取 handler 首个参数作为表达式值类型。
      *
      * `@ModifyExpressionValue` 的 handler 至少需要接收一个参数，用于承载原始表达式值。
@@ -1661,7 +1642,6 @@ class ModifyExpressionValueInjector(
         }
     }
 
-
     /**
      * 查找与 `NEW` 指令配对的构造器调用。
      *
@@ -1692,38 +1672,6 @@ class ModifyExpressionValueInjector(
         }
 
         throw IllegalArgumentException("@ModifyExpressionValue cannot find constructor call for NEW ${newInsn.desc}")
-    }
-
-    /**
-     * 查找上一条具有真实 opcode 的指令。
-     *
-     * Label、Frame、LineNumber 等伪指令会被跳过。
-     *
-     * @param insn 当前指令
-     * @return 上一条真实指令；不存在时返回 `null`
-     */
-    private fun previousRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.previous
-        while (current != null && current.opcode < 0) {
-            current = current.previous
-        }
-        return current
-    }
-
-    /**
-     * 查找下一条具有真实 opcode 的指令。
-     *
-     * Label、Frame、LineNumber 等伪指令会被跳过。
-     *
-     * @param insn 当前指令
-     * @return 下一条真实指令；不存在时返回 `null`
-     */
-    private fun nextRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.next
-        while (current != null && current.opcode < 0) {
-            current = current.next
-        }
-        return current
     }
 
     /**

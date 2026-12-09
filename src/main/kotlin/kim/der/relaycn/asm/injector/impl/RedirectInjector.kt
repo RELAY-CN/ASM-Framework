@@ -4,6 +4,9 @@
 
 package kim.der.relaycn.asm.injector.impl
 
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
@@ -3090,28 +3093,6 @@ class RedirectInjector(
     }
 
     /**
-     * 判断局部变量表记录是否覆盖给定指令下标。
-     *
-     * @param insns 目标方法指令数组
-     * @param instructionIndex 待判断的指令下标
-     * @return 指令下标处于该局部变量生命周期内时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun LocalVariableNode.containsInstruction(
-        insns: Array<AbstractInsnNode>,
-        instructionIndex: Int,
-    ): Boolean {
-        val startIndex = insns.indexOf(start)
-        val endIndex = insns.indexOf(end)
-        return startIndex >= 0 &&
-            endIndex >= 0 &&
-            instructionIndex >= startIndex &&
-            instructionIndex < endIndex
-    }
-
-    /**
      * 读取局部变量或常量重定向 handler 的原值参数类型。
      *
      * `LOAD`、`STORE` 与 `CONSTANT` handler 的首参必须接收被替换的原始值，
@@ -3441,38 +3422,6 @@ class RedirectInjector(
     }
 
     /**
-     * 查找下一条真实字节码指令。
-     *
-     * 会跳过 label、line number、frame 等 `opcode < 0` 的伪节点。
-     *
-     * @param insn 起始指令节点
-     * @return 下一条真实指令；不存在时返回 `null`
-     */
-    private fun nextRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var cursor = insn.next
-        while (cursor != null && cursor.opcode < 0) {
-            cursor = cursor.next
-        }
-        return cursor
-    }
-
-    /**
-     * 查找上一条真实字节码指令。
-     *
-     * 会跳过 label、line number、frame 等 `opcode < 0` 的伪节点。
-     *
-     * @param insn 起始指令节点
-     * @return 上一条真实指令；不存在时返回 `null`
-     */
-    private fun previousRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var cursor = insn.previous
-        while (cursor != null && cursor.opcode < 0) {
-            cursor = cursor.previous
-        }
-        return cursor
-    }
-
-    /**
      * 判断 handler 参数类型是否能接收原栈值类型。
      *
      * 基本类型要求完全一致；引用类型允许 handler 声明为更宽的父类型，
@@ -3594,7 +3543,6 @@ class RedirectInjector(
             Opcodes.ASTORE -> handlerType.sort == Type.OBJECT || handlerType.sort == Type.ARRAY
             else -> false
         }
-
 
     /**
      * 判断构造器重定向 handler 返回值是否能替代构造结果。

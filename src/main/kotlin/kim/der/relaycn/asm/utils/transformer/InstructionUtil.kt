@@ -190,4 +190,58 @@ internal object InstructionUtil {
             Type.VOID -> InsnNode(Opcodes.RETURN)
             else -> InsnNode(Opcodes.ARETURN)
         }
+
+    /**
+     * 查找指定指令之后最近的真实字节码指令。
+     *
+     * 会跳过 label、line number、frame 等 `opcode < 0` 的伪节点。
+     *
+     * @param insn 起始指令（不包含自身）
+     * @return 下一条真实指令；不存在时返回 `null`
+     */
+    @JvmStatic
+    fun nextRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
+        var cursor = insn.next
+        while (cursor != null && cursor.opcode < 0) {
+            cursor = cursor.next
+        }
+        return cursor
+    }
+
+    /**
+     * 查找指定指令之前最近的真实字节码指令。
+     *
+     * 会跳过 label、line number、frame 等 `opcode < 0` 的伪节点。
+     *
+     * @param insn 起始指令（不包含自身）
+     * @return 上一条真实指令；不存在时返回 `null`
+     */
+    @JvmStatic
+    fun previousRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
+        var cursor = insn.previous
+        while (cursor != null && cursor.opcode < 0) {
+            cursor = cursor.previous
+        }
+        return cursor
+    }
+
+    /**
+     * 判断局部变量表记录的作用域 `[start, end)` 是否覆盖给定指令下标。
+     *
+     * @param insns 目标方法指令数组快照
+     * @param instructionIndex 待判断指令在 [insns] 中的下标
+     * @return 作用域覆盖该下标时返回 `true`；start/end 不在数组中时返回 `false`
+     */
+    @JvmStatic
+    fun LocalVariableNode.containsInstruction(
+        insns: Array<AbstractInsnNode>,
+        instructionIndex: Int,
+    ): Boolean {
+        val startIndex = insns.indexOf(start)
+        val endIndex = insns.indexOf(end)
+        return startIndex >= 0 &&
+            endIndex >= 0 &&
+            instructionIndex >= startIndex &&
+            instructionIndex < endIndex
+    }
 }

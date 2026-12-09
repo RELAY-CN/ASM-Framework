@@ -4,6 +4,9 @@
 
 package kim.der.relaycn.asm.injector.impl
 
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
@@ -480,38 +483,6 @@ class ModifyVariableInjector(
     }
 
     /**
-     * 查找当前指令之前最近的真实字节码指令。
-     *
-     * ASM Tree 中 label、line number 与 frame 节点的 opcode 为负数，不能作为类型推断证据。
-     *
-     * @param insn 当前指令
-     * @return 前一个 opcode 非负的指令；不存在时返回 `null`
-     */
-    private fun previousRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.previous
-        while (current != null && current.opcode < 0) {
-            current = current.previous
-        }
-        return current
-    }
-
-    /**
-     * 查找当前指令之后最近的真实字节码指令。
-     *
-     * 该方法用于让 STORE anchor 与类型推断跳过 label、line number 和 frame 节点。
-     *
-     * @param insn 当前指令
-     * @return 后一个 opcode 非负的指令；不存在时返回 `null`
-     */
-    private fun nextRealInstruction(insn: AbstractInsnNode): AbstractInsnNode? {
-        var current = insn.next
-        while (current != null && current.opcode < 0) {
-            current = current.next
-        }
-        return current
-    }
-
-    /**
      * 选择 STORE 模式用于 LocalVariableTable 范围判断的锚点。
      *
      * STORE 指令本身可能位于变量作用域起点之前，因此优先使用写入后的下一条真实指令判断变量名范围。
@@ -593,27 +564,6 @@ class ModifyVariableInjector(
         return target.localVariables.firstOrNull { local ->
             local.index == index && local.containsInstruction(insns, anchorIndex)
         }
-    }
-
-    /**
-     * 判断局部变量表记录是否覆盖给定指令下标。
-     *
-     * JVM 局部变量作用域使用半开区间 `[start, end)`，因此结束标签所在下标不属于变量有效范围。
-     *
-     * @param insns 目标方法指令数组
-     * @param instructionIndex 待判断的指令下标
-     * @return 指令下标处于该局部变量生命周期内时返回 `true`
-     */
-    private fun LocalVariableNode.containsInstruction(
-        insns: Array<AbstractInsnNode>,
-        instructionIndex: Int,
-    ): Boolean {
-        val startIndex = insns.indexOf(start)
-        val endIndex = insns.indexOf(end)
-        return startIndex >= 0 &&
-            endIndex >= 0 &&
-            instructionIndex >= startIndex &&
-            instructionIndex < endIndex
     }
 
     /**
@@ -738,7 +688,6 @@ class ModifyVariableInjector(
      * @return 当前类型为对象或数组时返回 `true`
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
-
 
     /**
      * 判断 handler 返回类型是否能写回目标变量槽位。
