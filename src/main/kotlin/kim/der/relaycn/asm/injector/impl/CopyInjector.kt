@@ -11,7 +11,6 @@ import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.MixinFieldReferences
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
-import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
@@ -48,8 +47,7 @@ class CopyInjector(
      */
     fun createMethod(targetMethodSignature: MethodNode): MethodNode {
         // 获取 ASM 方法的字节码
-        val asmClassBytes = getAsmClassBytes()
-        val asmMethodNode = extractAsmMethodNode(asmClassBytes)
+        val asmMethodNode = extractAsmMethodNode()
 
         if (asmMethodNode == null) {
             throw IllegalStateException("Cannot extract method ${asmMethod.name} from asm class ${asmInfo.asmClass.name}")
@@ -89,27 +87,10 @@ class CopyInjector(
     }
 
     /**
-     * 获取 ASM 类的字节码
-     */
-    private fun getAsmClassBytes(): ByteArray = asmInfo.asmClass.bytes()
-
-    /**
      * 从类字节码中提取方法节点
      */
-    private fun extractAsmMethodNode(classBytes: ByteArray): MethodNode? {
-        val reader = ClassReader(classBytes)
-        val classNode = ClassNode()
-        reader.accept(classNode, ClassReader.EXPAND_FRAMES)
-
-        // 查找匹配的方法
-        for (method in classNode.methods) {
-            if (method.name == asmMethod.name && method.desc == asmMethod.descriptor) {
-                return method
-            }
-        }
-
-        return null
-    }
+    private fun extractAsmMethodNode(): MethodNode? =
+        asmInfo.asmClass.copyMethodNode(asmMethod.name, asmMethod.descriptor)
 
     /**
      * 复制方法体

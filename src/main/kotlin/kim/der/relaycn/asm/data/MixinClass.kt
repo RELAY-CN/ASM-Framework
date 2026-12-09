@@ -41,6 +41,27 @@ class MixinClass private constructor(
     /** 返回独立的原始 classfile，供复制方法体等操作使用。 */
     fun bytes(): ByteArray = classfile.copyOf()
 
+    // 展开 frame 的完整节点只解析一次；accept 会重置共享 LabelNode 状态，复制时必须串行。
+    private val expandedNode: ClassNode by lazy {
+        ClassNode().also { ClassReader(classfile).accept(it, ClassReader.EXPAND_FRAMES) }
+    }
+
+    /**
+     * 返回指定方法体的独立副本，调用方可任意修改，不影响缓存或其他目标。
+     *
+     * @param name 方法名
+     * @param descriptor 方法描述符
+     * @return 方法副本；不存在时返回 null
+     */
+    internal fun copyMethodNode(name: String, descriptor: String): MethodNode? {
+        val source = expandedNode.methods.firstOrNull { it.name == name && it.desc == descriptor } ?: return null
+        synchronized(expandedNode) {
+            val copy = MethodNode(source.access, source.name, source.desc, source.signature, source.exceptions?.toTypedArray())
+            source.accept(copy)
+            return copy
+        }
+    }
+
     /** 从可见及不可见注解中读取指定的框架注解；返回值与内部快照隔离。 */
     fun <T : Annotation> getAnnotation(key: MixinAnnotationKey<T>): T? = annotations[key]
 

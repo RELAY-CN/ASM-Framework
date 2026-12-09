@@ -7,7 +7,6 @@ package kim.der.relaycn.asm.injector.util
 import kim.der.relaycn.asm.api.annotation.Copy
 import kim.der.relaycn.asm.api.annotation.Shadow
 import kim.der.relaycn.asm.data.AsmInfo
-import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
@@ -188,21 +187,8 @@ object InlineCodeGenerator {
     private fun extractAsmMethodNode(
         asmInfo: AsmInfo,
         asmMethod: MixinMethod,
-    ): MethodNode? {
-        val classBytes = asmInfo.asmClass.bytes()
-        val reader = ClassReader(classBytes)
-        val classNode = ClassNode()
-        reader.accept(classNode, ClassReader.EXPAND_FRAMES)
-
-        // 查找匹配的方法
-        for (method in classNode.methods) {
-            if (method.name == asmMethod.name && method.desc == asmMethod.descriptor) {
-                return method
-            }
-        }
-
-        return null
-    }
+    ): MethodNode? =
+        asmInfo.asmClass.copyMethodNode(asmMethod.name, asmMethod.descriptor)
 
     /**
      * 调整局部变量索引以匹配目标方法
