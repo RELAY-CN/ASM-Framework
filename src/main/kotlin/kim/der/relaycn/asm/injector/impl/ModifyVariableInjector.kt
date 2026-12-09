@@ -6,7 +6,7 @@ package kim.der.relaycn.asm.injector.impl
 
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
-import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.localVariableAt
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
@@ -539,32 +539,6 @@ class ModifyVariableInjector(
         target.localVariables
             .firstOrNull { it.index == index }
             ?.name
-
-    /**
-     * 查找锚点处覆盖指定槽位的局部变量表记录。
-     *
-     * LocalVariableTable 的同一槽位可能在不同生命周期内复用，因此必须同时匹配槽位和指令范围。
-     *
-     * @param target 目标方法
-     * @param anchor 待匹配的锚点指令
-     * @param index JVM 局部变量槽位
-     * @return 覆盖锚点的局部变量记录；不存在时返回 `null`
-     */
-    private fun localVariableAt(
-        target: MethodNode,
-        anchor: AbstractInsnNode,
-        index: Int,
-    ): LocalVariableNode? {
-        val insns = target.instructions.toArray()
-        val anchorIndex = insns.indexOf(anchor)
-        if (anchorIndex < 0) {
-            return null
-        }
-
-        return target.localVariables.firstOrNull { local ->
-            local.index == index && local.containsInstruction(insns, anchorIndex)
-        }
-    }
 
     /**
      * 构建一次变量改写的 handler 调用指令序列。

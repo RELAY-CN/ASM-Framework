@@ -6,7 +6,7 @@ package kim.der.relaycn.asm.injector.impl
 
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
-import kim.der.relaycn.asm.utils.transformer.InstructionUtil.containsInstruction
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.localVariableAt
 import kim.der.relaycn.asm.api.annotation.AsmInject
 import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.CallbackInfo
@@ -589,33 +589,6 @@ class InstructionPointInjector(
             return true
         }
         return localVariableAt(method, localVariableAnchor(insn), insn.`var`)?.name == filter.name
-    }
-
-    /**
-     * 查找锚点处覆盖指定槽位的局部变量表记录。
-     *
-     * @param method 目标方法
-     * @param anchor 待匹配的锚点指令
-     * @param index JVM 局部变量槽位
-     * @return 覆盖锚点的局部变量记录；不存在时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun localVariableAt(
-        method: MethodNode,
-        anchor: AbstractInsnNode,
-        index: Int,
-    ): LocalVariableNode? {
-        val insns = method.instructions.toArray()
-        val anchorIndex = insns.indexOf(anchor)
-        if (anchorIndex < 0) {
-            return null
-        }
-
-        return method.localVariables.firstOrNull { local ->
-            local.index == index && local.containsInstruction(insns, anchorIndex)
-        }
     }
 
     /**

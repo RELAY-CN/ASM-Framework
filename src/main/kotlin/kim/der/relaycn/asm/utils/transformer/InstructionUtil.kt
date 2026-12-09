@@ -226,22 +226,46 @@ internal object InstructionUtil {
     }
 
     /**
-     * 判断局部变量表记录的作用域 `[start, end)` 是否覆盖给定指令下标。
+     * 返回 [insn] 在本列表中的下标；节点不属于本列表时返回 -1。
      *
-     * @param insns 目标方法指令数组快照
-     * @param instructionIndex 待判断指令在 [insns] 中的下标
-     * @return 作用域覆盖该下标时返回 `true`；start/end 不在数组中时返回 `false`
+     * 复用 [InsnList] 的下标缓存，列表未被修改时为 O(1)。ASM 的 indexOf 不校验节点归属，
+     * 因此用同一缓存中的节点身份拒绝外来或已移除的节点。
+     *
+     * @param insn 待查找的指令
+     * @return 指令下标；不属于本列表时返回 -1
      */
     @JvmStatic
-    fun LocalVariableNode.containsInstruction(
-        insns: Array<AbstractInsnNode>,
-        instructionIndex: Int,
-    ): Boolean {
-        val startIndex = insns.indexOf(start)
-        val endIndex = insns.indexOf(end)
-        return startIndex >= 0 &&
-            endIndex >= 0 &&
-            instructionIndex >= startIndex &&
-            instructionIndex < endIndex
+    fun InsnList.ownedIndexOf(insn: AbstractInsnNode): Int {
+        val index = indexOf(insn)
+        return if (index >= 0 && index < size() && get(index) === insn) index else -1
+    }
+
+    /**
+     * 查找锚点处覆盖指定槽位的局部变量表记录。
+     *
+     * 作用域按 JVM 半开区间 `[start, end)` 判断；锚点、start 或 end 不属于 [method] 时不命中。
+     *
+     * @param method 目标方法
+     * @param anchor 判断作用域使用的锚点指令
+     * @param index JVM 局部变量槽位
+     * @return 覆盖锚点的第一条局部变量记录；不存在时返回 `null`
+     */
+    @JvmStatic
+    fun localVariableAt(
+        method: MethodNode,
+        anchor: AbstractInsnNode,
+        index: Int,
+    ): LocalVariableNode? {
+        val insns = method.instructions
+        val anchorIndex = insns.ownedIndexOf(anchor)
+        if (anchorIndex < 0) {
+            return null
+        }
+        return method.localVariables.firstOrNull { local ->
+            if (local.index != index) return@firstOrNull false
+            val startIndex = insns.ownedIndexOf(local.start)
+            val endIndex = insns.ownedIndexOf(local.end)
+            startIndex >= 0 && endIndex >= 0 && anchorIndex >= startIndex && anchorIndex < endIndex
+        }
     }
 }
