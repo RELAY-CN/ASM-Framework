@@ -2147,6 +2147,19 @@ AsmProcessor.removeListener(listener)
 
 没有任何 Mixin 匹配的类不会回调。回调在转换线程上同步执行，应尽快返回；回调抛出的异常只输出警告，不影响转换结果，`onError` 结束后原异常照常抛出。
 
+### 启动前检查全部 Mixin
+
+不必等目标类加载，可以在启动或构建期一次性试应用所有精确注册的 Mixin：
+
+```kotlin
+val report = AsmProcessor().audit(ClassFileSource.fromLoader(targetLoader))
+check(report.isClean) { report.toString() }
+```
+
+报告把每个目标归入一类：`transformed`（已改写）、`unchanged`（匹配但未改写）、`missing`（来源中找不到 classfile）、`failures`（注入失败及原因）。
+路径匹配器注册的规则无法枚举，需要时把目标名作为第二个参数传入，没有匹配的名称会出现在 `unmatched` 中。
+audit 只读取字节并丢弃结果，不加载目标类，不触发 `AsmTransformListener`，也不按导出开关写文件。
+
 ### 添加日志
 
 ```kotlin

@@ -261,6 +261,18 @@ class MixinRegistry {
     }
 
     /**
+     * 返回当前精确注册的目标 internal name 快照，按名称排序。
+     *
+     * 只包含通过 [AsmMixin.value] / [AsmMixin.targets] 注册的目标；路径匹配器无法枚举，不在结果中。
+     * 返回值不随之后的注册或清理变化。
+     *
+     * @return 精确目标的只读有序集合
+     */
+    fun exactTargets(): Set<String> = synchronized(registryLock) {
+        Collections.unmodifiableSet(asms.keys.toSortedSet())
+    }
+
+    /**
      * 清除所有注册的 ASM、扫描来源与目标缓存。
      *
      * 只清理当前实例，后续转换查询使用新的空状态；已取得快照的在途转换可以继续完成。

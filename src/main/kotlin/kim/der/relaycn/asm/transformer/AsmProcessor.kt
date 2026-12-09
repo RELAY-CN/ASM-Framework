@@ -131,14 +131,7 @@ class AsmProcessor(
         }
 
         val output = try {
-            val readResult = readClassWithReader(className, classfileBuffer)
-            // 参数验证和写帧共享来源及当前目标节点，禁止从 handler 选择另一套类型视图。
-            val hierarchy = ClassHierarchy(source, readResult.classNode)
-            if (applyAsms(className, readResult.classNode, asms, hierarchy)) {
-                writeClass(readResult.classNode, hierarchy, readResult.classReader)
-            } else {
-                null
-            }
+            rewrite(className, classfileBuffer, asms, source)
         } catch (failure: Throwable) {
             notifyListeners { it.onError(className, mixinNames(asms), failure) }
             throw failure
@@ -151,6 +144,68 @@ class AsmProcessor(
         dumpIfEnabled(className, classfileBuffer, output)
         notifyListeners { it.onTransformed(className, mixinNames(asms)) }
         return output
+    }
+
+    // 返回改写后的字节；所有匹配 ASM 都未产生改写时返回 null。
+    private fun rewrite(
+        className: String,
+        classfileBuffer: ByteArray,
+        asms: List<AsmInfo>,
+        source: ClassFileSource,
+    ): ByteArray? {
+        val readResult = readClassWithReader(className, classfileBuffer)
+        // 参数验证和写帧共享来源及当前目标节点，禁止从 handler 选择另一套类型视图。
+        val hierarchy = ClassHierarchy(source, readResult.classNode)
+        return if (applyAsms(className, readResult.classNode, asms, hierarchy)) {
+            writeClass(readResult.classNode, hierarchy, readResult.classReader)
+        } else {
+            null
+        }
+    }
+
+    /**
+     * 离线试应用指定目标的全部匹配 Mixin，报告哪些目标被改写、未改写、缺少 classfile 或失败。
+     *
+     * 用于在启动或构建期一次性发现“Mixin 没有命中”与注入错误，而不必等目标类真正加载。
+     * 只从 [source] 读取字节并丢弃转换结果；不加载目标类，不触发 [AsmTransformListener]，也不按
+     * [DUMP_PROPERTY] 导出。默认目标为注册表中的精确目标；路径匹配器无法枚举，需要时显式传入 [targets]。
+     * 单个目标的失败只记录在报告中，不中断其余目标；`VirtualMachineError` 等致命错误照常抛出。
+     *
+     * @param source 目标类及其依赖的 classfile 来源
+     * @param targets 要检查的目标 internal name；默认为 [MixinRegistry.exactTargets]
+     * @return 按目标分类的检查结果
+     */
+    @JvmOverloads
+    fun audit(
+        source: ClassFileSource,
+        targets: Collection<String> = registry.exactTargets(),
+    ): AsmAuditReport {
+        val transformed = ArrayList<String>()
+        val unchanged = ArrayList<String>()
+        val unmatched = ArrayList<String>()
+        val missing = ArrayList<String>()
+        val failures = LinkedHashMap<String, Throwable>()
+        for (className in targets) {
+            try {
+                val asms = registry.getForTarget(className)
+                if (asms.isEmpty()) {
+                    unmatched += className
+                    continue
+                }
+                val bytes = source.read(className)
+                if (bytes == null) {
+                    missing += className
+                } else if (rewrite(className, bytes, asms, source) != null) {
+                    transformed += className
+                } else {
+                    unchanged += className
+                }
+            } catch (failure: Throwable) {
+                if (failure !is Exception && failure !is LinkageError) throw failure
+                failures[className] = failure
+            }
+        }
+        return AsmAuditReport(transformed, unchanged, unmatched, missing, failures)
     }
 
     private fun mixinNames(asms: List<AsmInfo>): List<String> = asms.map { it.asmClass.name }

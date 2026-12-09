@@ -154,6 +154,8 @@ Java 原有参数数量的静态重载仍可调用。扫描、处理器和 Agent
 它不会解除 Agent 绑定、关闭 loader 或回滚已定义的类。非内联 handler 的运行期类解析遵循目标 loader 的
 委派规则；若多个目标 loader 委派到同一个 handler Class，其静态字段和 Kotlin object 状态仍然共享。
 
+- `exactTargets(): Set<String>` - 返回精确注册目标的只读有序快照；路径匹配器无法枚举，不在结果中
+
 ### AsmInfo
 
 `AsmInfo` 是 `AsmRegistry` 写入注册表后的不可变注册条目，用于描述一个 ASM 类如何匹配目标类。
@@ -251,6 +253,7 @@ ASM 处理器，负责应用指定注册表中的规则。`AsmProcessor(registry
 - `transform(className: String, classfileBuffer: ByteArray, source: ClassFileSource): ByteArray` - 转换类字节码；没有匹配 ASM 或匹配 ASM 未产生实际改写时返回原始字节码
 - `applyAsms(className: String, classNode: ClassNode, source: ClassFileSource): Boolean` - 使用显式 classfile 来源修改传入节点，至少一个 ASM 生效时返回 `true`
 - `shouldTransform(className: String): Boolean` - 仅查询构造时指定的注册表，判断目标类是否存在匹配 ASM，不读取或解析 classfile 字节码
+- `audit(source: ClassFileSource, targets: Collection<String> = registry.exactTargets()): AsmAuditReport` - 离线试应用目标的全部匹配 Mixin，按 `transformed`、`unchanged`、`unmatched`、`missing`、`failures` 分类报告；不加载类、不触发回调、不导出，单个目标失败不中断其余目标。`isClean` 在没有未改写、缺失和失败目标时为 `true`
 
 **伴生对象：**
 
