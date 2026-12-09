@@ -11,8 +11,9 @@ import org.objectweb.asm.tree.ClassNode
 /**
  * 单次转换的 classfile 继承关系解析器，供参数校验与 frame 计算共用。
  *
- * 成功读取的头信息在本实例内缓存；失败不缓存。当前目标节点优先于资源中的旧字节，
- * 因而增删接口后无需刷新另一份继承关系。实例应局限于单次转换，不跨线程共享。
+ * 成功读取的头信息被缓存，失败不缓存。来源由 [ClassFileSource.fromLoader] 创建时复用该加载器的共享缓存，
+ * 否则缓存仅在本实例内有效。当前目标节点优先且从不写入缓存，因而增删接口后无需刷新另一份继承关系。
+ * 实例应局限于单次转换，不跨线程共享；共享缓存本身线程安全。
  *
  * @param source 唯一的依赖字节码来源
  * @param current 正在改写的目标类；每次查询读取其最新头信息
@@ -20,8 +21,8 @@ import org.objectweb.asm.tree.ClassNode
  * @date 2026-12-07
  */
 class ClassHierarchy(internal val source: ClassFileSource, private val current: ClassNode? = null) {
-    private data class Header(val access: Int, val parent: String?, val interfaces: List<String>)
-    private val headers = HashMap<String, Header>()
+    private val headers: MutableMap<String, ClassHeader> =
+        (source as? LoaderClassFileSource)?.headers ?: HashMap()
 
     /** 判断 [actual] 的值是否可以赋给 [expected]；基本类型严格匹配，数组按 JVM 分量规则协变。 */
     fun isAssignableFrom(expected: Type, actual: Type): Boolean {
@@ -107,16 +108,17 @@ class ClassHierarchy(internal val source: ClassFileSource, private val current: 
         return result
     }
 
-    private fun header(name: String): Header {
+    private fun header(name: String): ClassHeader {
         current?.takeIf { it.name == name }?.let {
-            return Header(it.access, it.superName, it.interfaces.toList())
+            return ClassHeader(it.access, it.superName, it.interfaces.toList())
         }
-        return headers.getOrPut(name) {
-            val bytes = source.read(name) ?: error("Cannot create ClassReader for type $name")
-            val reader = ClassReader(bytes)
-            check(reader.className == name) { "Classfile name mismatch: expected $name, found ${reader.className}" }
-            Header(reader.access, reader.superName, reader.interfaces.toList())
-        }
+        headers[name]?.let { return it }
+        // 先完成读取与校验再写入；异常直接抛出，失败结果不会进入缓存。
+        val bytes = source.read(name) ?: error("Cannot create ClassReader for type $name")
+        val reader = ClassReader(bytes)
+        check(reader.className == name) { "Classfile name mismatch: expected $name, found ${reader.className}" }
+        val header = ClassHeader(reader.access, reader.superName, reader.interfaces.toList())
+        return headers.putIfAbsent(name, header) ?: header
     }
 
     private fun component(type: Type): Type = Type.getType(type.descriptor.substring(1))

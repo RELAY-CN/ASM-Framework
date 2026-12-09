@@ -63,13 +63,29 @@ class SafeClassWriterTest {
     }
 
     @Test
-    fun nextWriterReadsFreshResourcesEvenWhenLoaderIsReused() {
+    fun writersOnSameLoaderShareHeaderCacheAcrossTransforms() {
         val loader = ResourceLoader(hierarchy(BASE_A))
+        assertTrue(ClassFileSource.fromLoader(loader) === ClassFileSource.fromLoader(loader))
         val firstWriter = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
         assertEquals(BASE_A, commonSuperClass(firstWriter, LEFT, RIGHT))
 
         loader.bytes.putAll(hierarchy(BASE_B))
         val secondWriter = SafeClassWriter(null, ClassHierarchy(ClassFileSource.fromLoader(loader)), ClassWriter.COMPUTE_FRAMES)
+        // 加载器生命周期内类头视为不变，第二次转换命中共享缓存。
+        assertEquals(BASE_A, commonSuperClass(secondWriter, LEFT, RIGHT))
+        assertTrue(loader.reads.values.all { it == 1 }, "共享缓存不应重复读取：${loader.reads}")
+        assertEquals(0, loader.classLoads)
+    }
+
+    @Test
+    fun customSourceObservesResourceChangesOnNextTransform() {
+        val loader = ResourceLoader(hierarchy(BASE_A))
+        val custom = ClassFileSource { name -> loader.getResourceAsStream("$name.class")?.use { it.readBytes() } }
+        val firstWriter = SafeClassWriter(null, ClassHierarchy(custom), ClassWriter.COMPUTE_FRAMES)
+        assertEquals(BASE_A, commonSuperClass(firstWriter, LEFT, RIGHT))
+
+        loader.bytes.putAll(hierarchy(BASE_B))
+        val secondWriter = SafeClassWriter(null, ClassHierarchy(custom), ClassWriter.COMPUTE_FRAMES)
         assertEquals(BASE_B, commonSuperClass(secondWriter, LEFT, RIGHT))
         assertEquals(2, loader.reads["$LEFT.class"])
         assertEquals(2, loader.reads["$RIGHT.class"])
