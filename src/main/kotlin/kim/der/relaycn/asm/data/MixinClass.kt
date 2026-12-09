@@ -19,6 +19,8 @@ import java.util.Collections
  *
  * [source] 用于读取注解定义等依赖。传入字节和返回字节都复制，注册后调用方不能改写元数据的事实来源。
  * 构造器、静态初始化器不作为 handler 暴露；解析不会运行任何 Mixin 代码。
+ *
+ * @property source 读取该 Mixin 注解定义及默认值的 classfile 来源
  */
 class MixinClass private constructor(
     private val classfile: ByteArray,
@@ -26,16 +28,24 @@ class MixinClass private constructor(
     val source: ClassFileSource,
     parser: ClassFileAnnotations = ClassFileAnnotations(source),
 ) {
+    /** JVM 内部类名，包名以 `/` 分隔。 */
     val internalName: String = node.name
+    /** 以 `.` 分隔包名的二进制类名，嵌套类保留 `$`。 */
     val name: String = internalName.replace('/', '.')
+    /** 简单类名；嵌套类取 InnerClasses 中的 innerName，匿名类为空字符串。 */
     val simpleName: String = node.innerClasses.firstOrNull { it.name == internalName }
         ?.let { it.innerName.orEmpty() } ?: internalName.substringAfterLast('/')
+    /** 该类的 ASM 对象类型。 */
     val type: Type = Type.getObjectType(internalName)
+    /** 类访问标志，即 `Opcodes.ACC_*` 位组合。 */
     val modifiers: Int = node.access
+    /** 访问标志是否包含 `ACC_INTERFACE`。 */
     val isInterface: Boolean = modifiers and Opcodes.ACC_INTERFACE != 0
     private val annotations = MixinAnnotationSet(node.visibleAnnotations, node.invisibleAnnotations, parser)
+    /** 声明的方法快照，排除构造器和静态初始化器；列表不可修改。 */
     val methods: List<MixinMethod> = Collections.unmodifiableList(node.methods.filter { !it.name.startsWith('<') }
         .map { MixinMethod(this, it, parser) })
+    /** 声明的全部字段快照，按 classfile 顺序；列表不可修改。 */
     val fields: List<MixinField> = Collections.unmodifiableList(node.fields.map { MixinField(this, it, parser) })
 
     /** 返回独立的原始 classfile，供复制方法体等操作使用。 */
@@ -65,6 +75,7 @@ class MixinClass private constructor(
     /** 从可见及不可见注解中读取指定的框架注解；返回值与内部快照隔离。 */
     fun <T : Annotation> getAnnotation(key: MixinAnnotationKey<T>): T? = annotations[key]
 
+    /** 从已加载 Class 或 classfile 字节创建 [MixinClass] 快照的入口。 */
     companion object {
         // ClassValue 随已加载类卸载；不使用全局 Map 强持有插件 loader，只稳定重复注册的来源身份。
         private val classSources = object : ClassValue<ClassFileSource>() {
@@ -145,20 +156,32 @@ class MixinClass private constructor(
     }
 }
 
-/** 方法签名和注解来自 MethodNode；不持有反射 Method 或可变的方法体。 */
+/**
+ * 方法签名和注解来自 MethodNode；不持有反射 Method 或可变的方法体。
+ *
+ * @property declaringClass 声明该方法的 Mixin 类快照
+ */
 class MixinMethod internal constructor(
     val declaringClass: MixinClass,
     node: MethodNode,
     parser: ClassFileAnnotations,
 ) {
+    /** 方法名。 */
     val name: String = node.name
+    /** JVM 方法描述符。 */
     val descriptor: String = node.desc
+    /** 方法访问标志，即 `Opcodes.ACC_*` 位组合。 */
     val modifiers: Int = node.access
+    /** 由描述符解析的参数类型，不加载对应类；列表不可修改。 */
     val parameterTypes: List<Type> = Collections.unmodifiableList(Type.getArgumentTypes(descriptor).toList())
+    /** 描述符中的参数个数。 */
     val parameterCount: Int = parameterTypes.size
+    /** 访问标志是否包含 `ACC_VARARGS`。 */
     val isVarArgs: Boolean = modifiers and Opcodes.ACC_VARARGS != 0
+    /** 由描述符解析的返回类型。 */
     val returnType: Type = Type.getReturnType(descriptor)
     private val annotations = MixinAnnotationSet(node.visibleAnnotations, node.invisibleAnnotations, parser)
+    /** 方法上的框架注解实例；每次读取重新解码，只含 [MixinAnnotations] 支持的类型。 */
     val declaredAnnotations: List<Annotation> get() = annotations.values
     private val parameterAnnotationSets = List(parameterCount) { index ->
         MixinAnnotationSet(
@@ -167,6 +190,7 @@ class MixinMethod internal constructor(
             parser,
         )
     }
+    /** 各参数的框架注解实例，下标与 [parameterTypes] 对齐；注解表省略的前导参数为空列表。 */
     val parameterAnnotations: List<List<Annotation>>
         get() = Collections.unmodifiableList(parameterAnnotationSets.map { it.values })
 
@@ -187,20 +211,31 @@ class MixinMethod internal constructor(
         return table?.getOrNull(index - offset)
     }
 
+    /** 返回 `声明类名.方法名描述符` 形式的标识。 */
     override fun toString(): String = "${declaringClass.name}.$name$descriptor"
 }
 
-/** 字段访问标志、描述符和注解；读取元数据不会访问字段值。 */
+/**
+ * 字段访问标志、描述符和注解；读取元数据不会访问字段值。
+ *
+ * @property declaringClass 声明该字段的 Mixin 类快照
+ */
 class MixinField internal constructor(
     val declaringClass: MixinClass,
     node: FieldNode,
     parser: ClassFileAnnotations,
 ) {
+    /** 字段名。 */
     val name: String = node.name
+    /** JVM 字段描述符。 */
     val descriptor: String = node.desc
+    /** 字段访问标志，即 `Opcodes.ACC_*` 位组合。 */
     val modifiers: Int = node.access
+    /** 由描述符解析的字段类型。 */
     val type: Type = Type.getType(descriptor)
+    /** 访问标志是否包含 `ACC_SYNTHETIC`。 */
     val isSynthetic: Boolean = modifiers and Opcodes.ACC_SYNTHETIC != 0
+    /** 访问标志是否包含 `ACC_ENUM`。 */
     val isEnumConstant: Boolean = modifiers and Opcodes.ACC_ENUM != 0
     private val annotations = MixinAnnotationSet(node.visibleAnnotations, node.invisibleAnnotations, parser)
 
