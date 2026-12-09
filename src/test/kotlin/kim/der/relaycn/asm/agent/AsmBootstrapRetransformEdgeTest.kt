@@ -2,13 +2,11 @@ package kim.der.relaycn.asm.agent
 
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.api.annotation.AsmMixin
+import kim.der.relaycn.asm.support.TestInstrumentation
 import kim.der.relaycn.asm.support.TestMixins
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import java.lang.instrument.Instrumentation
-import java.lang.reflect.InvocationHandler
-import java.lang.reflect.Proxy
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
@@ -32,9 +30,9 @@ class AsmBootstrapRetransformEdgeTest {
         TestMixins.registerWithPathMatcher(MixinA::class.java) { name ->
             if (name == internal(TargetB::class.java)) throw sentinel else false
         }
-        val fake = FakeInstrumentation(arrayOf(TargetA::class.java, TargetB::class.java, TargetC::class.java))
+        val fake = TestInstrumentation(arrayOf(TargetA::class.java, TargetB::class.java, TargetC::class.java))
 
-        val result = AsmBootstrap.retransformLoaded(fake.proxy, 10)
+        val result = AsmBootstrap.retransformLoaded(fake.instrumentation, 10)
 
         assertEquals(listOf(listOf(TargetA::class.java, TargetC::class.java)), fake.calls)
         assertEquals(listOf(TargetA::class.java, TargetC::class.java), result.retransformed)
@@ -44,11 +42,11 @@ class AsmBootstrapRetransformEdgeTest {
     @Test
     fun linkageErrorIsIsolatedToTheOffendingClass() {
         registerAll()
-        val fake = FakeInstrumentation(arrayOf(TargetA::class.java, TargetB::class.java, TargetC::class.java)) { batch ->
+        val fake = TestInstrumentation(arrayOf(TargetA::class.java, TargetB::class.java, TargetC::class.java)) { batch ->
             if (TargetB::class.java in batch) throw ClassFormatError("bad bytes")
         }
 
-        val result = AsmBootstrap.retransformLoaded(fake.proxy, 3)
+        val result = AsmBootstrap.retransformLoaded(fake.instrumentation, 3)
 
         assertEquals(listOf(TargetA::class.java, TargetC::class.java), result.retransformed)
         assertTrue(result.failures[TargetB::class.java] is ClassFormatError)
@@ -58,16 +56,16 @@ class AsmBootstrapRetransformEdgeTest {
     fun fatalVirtualMachineErrorPropagates() {
         registerAll()
         val fatal = InternalError("fatal")
-        val fake = FakeInstrumentation(arrayOf(TargetA::class.java)) { throw fatal }
+        val fake = TestInstrumentation(arrayOf(TargetA::class.java)) { throw fatal }
 
-        assertSame(fatal, assertFailsWith<InternalError> { AsmBootstrap.retransformLoaded(fake.proxy, 1) })
+        assertSame(fatal, assertFailsWith<InternalError> { AsmBootstrap.retransformLoaded(fake.instrumentation, 1) })
     }
 
     @Test
     fun nothingMatchedMeansNoRetransformCall() {
-        val fake = FakeInstrumentation(arrayOf(TargetA::class.java, IntArray::class.java))
+        val fake = TestInstrumentation(arrayOf(TargetA::class.java, IntArray::class.java))
 
-        val result = AsmBootstrap.retransformLoaded(fake.proxy, 1)
+        val result = AsmBootstrap.retransformLoaded(fake.instrumentation, 1)
 
         assertTrue(fake.calls.isEmpty())
         assertTrue(result.retransformed.isEmpty() && result.failures.isEmpty())
@@ -76,9 +74,9 @@ class AsmBootstrapRetransformEdgeTest {
     @Test
     fun batchLargerThanCandidatesUsesOneCall() {
         registerAll()
-        val fake = FakeInstrumentation(arrayOf(TargetA::class.java, TargetB::class.java, TargetC::class.java))
+        val fake = TestInstrumentation(arrayOf(TargetA::class.java, TargetB::class.java, TargetC::class.java))
 
-        AsmBootstrap.retransformLoaded(fake.proxy, Int.MAX_VALUE)
+        AsmBootstrap.retransformLoaded(fake.instrumentation, Int.MAX_VALUE)
 
         assertEquals(1, fake.calls.size)
         assertEquals(3, fake.calls.single().size)
@@ -91,32 +89,6 @@ class AsmBootstrapRetransformEdgeTest {
     }
 
     private fun internal(type: Class<*>): String = type.name.replace('.', '/')
-
-    private class FakeInstrumentation(
-        private val loaded: Array<Class<*>>,
-        private val onRetransform: (List<Class<*>>) -> Unit = {},
-    ) {
-        val calls = mutableListOf<List<Class<*>>>()
-
-        val proxy: Instrumentation = Proxy.newProxyInstance(
-            Instrumentation::class.java.classLoader,
-            arrayOf(Instrumentation::class.java),
-            InvocationHandler { _, method, args ->
-                when (method.name) {
-                    "getAllLoadedClasses" -> loaded
-                    "isModifiableClass" -> !(args[0] as Class<*>).isArray
-                    "retransformClasses" -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val batch = (args[0] as Array<Class<*>>).toList()
-                        calls += batch
-                        onRetransform(batch)
-                        null
-                    }
-                    else -> throw UnsupportedOperationException(method.name)
-                }
-            },
-        ) as Instrumentation
-    }
 
     class TargetA
     class TargetB

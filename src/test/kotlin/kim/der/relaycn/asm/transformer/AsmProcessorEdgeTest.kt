@@ -138,6 +138,34 @@ class AsmProcessorEdgeTest {
         assertFailsWith<UnsupportedOperationException> { (snapshot as MutableSet<String>).add(EMPTY) }
     }
 
+    @Test
+    fun listenerWithOnlyDefaultCallbacksIsANoOpOnEveryOutcome() {
+        val silent = object : AsmTransformListener {}
+        AsmProcessor.addListener(silent)
+        try {
+            TestMixins.register(HeadMixin::class.java)
+            TestMixins.register(EmptyMixin::class.java)
+            TestMixins.register(BrokenMixin::class.java)
+            val input = targetBytes(EMPTY)
+            AsmProcessor().transform(CHANGED, targetBytes(CHANGED), source())
+            assertSame(input, AsmProcessor().transform(EMPTY, input, source()))
+            assertFailsWith<AsmTransformException> { AsmProcessor().transform(BROKEN, targetBytes(BROKEN), source()) }
+        } finally {
+            AsmProcessor.removeListener(silent)
+        }
+    }
+
+    @Test
+    fun auditReportTextNamesProblemTargets() {
+        TestMixins.register(EmptyMixin::class.java)
+        TestMixins.register(BrokenMixin::class.java)
+
+        val text = AsmProcessor().audit(source()).toString()
+
+        assertTrue("transformed=0" in text, text)
+        assertTrue(EMPTY in text && BROKEN in text, text)
+    }
+
     private object ThrowingOnError : AsmTransformListener {
         override fun onError(className: String, mixins: List<String>, error: Throwable) {
             throw IllegalStateException("listener boom")

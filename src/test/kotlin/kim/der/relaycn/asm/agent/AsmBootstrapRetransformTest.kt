@@ -2,14 +2,12 @@ package kim.der.relaycn.asm.agent
 
 import kim.der.relaycn.asm.AsmRegistry
 import kim.der.relaycn.asm.api.annotation.AsmMixin
+import kim.der.relaycn.asm.support.TestInstrumentation
 import kim.der.relaycn.asm.support.TestMixins
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import java.lang.instrument.Instrumentation
 import java.lang.instrument.UnmodifiableClassException
-import java.lang.reflect.InvocationHandler
-import java.lang.reflect.Proxy
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -23,9 +21,9 @@ class AsmBootstrapRetransformTest {
     @Test
     fun retransformsOnlyMatchedModifiableClassesInBatches() {
         registerAll()
-        val fake = FakeInstrumentation(failing = emptySet())
+        val fake = fake(failing = emptySet())
 
-        val result = AsmBootstrap.retransformLoaded(fake.proxy, 2)
+        val result = AsmBootstrap.retransformLoaded(fake.instrumentation, 2)
 
         assertEquals(listOf(listOf(TargetA::class.java, TargetB::class.java), listOf(TargetC::class.java)), fake.calls)
         assertEquals(listOf(TargetA::class.java, TargetB::class.java, TargetC::class.java), result.retransformed)
@@ -35,9 +33,9 @@ class AsmBootstrapRetransformTest {
     @Test
     fun failedBatchIsRetriedOneByOneToIsolateTheFailingClass() {
         registerAll()
-        val fake = FakeInstrumentation(failing = setOf(TargetB::class.java))
+        val fake = fake(failing = setOf(TargetB::class.java))
 
-        val result = AsmBootstrap.retransformLoaded(fake.proxy, 2)
+        val result = AsmBootstrap.retransformLoaded(fake.instrumentation, 2)
 
         assertEquals(
             listOf(
@@ -56,7 +54,7 @@ class AsmBootstrapRetransformTest {
     @Test
     fun rejectsNonPositiveBatchSize() {
         assertFailsWith<IllegalArgumentException> {
-            AsmBootstrap.retransformLoaded(FakeInstrumentation(emptySet()).proxy, 0)
+            AsmBootstrap.retransformLoaded(fake(emptySet()).instrumentation, 0)
         }
     }
 
@@ -67,37 +65,18 @@ class AsmBootstrapRetransformTest {
         TestMixins.register(MixinLocked::class.java)
     }
 
-    private class FakeInstrumentation(private val failing: Set<Class<*>>) {
-        val calls = mutableListOf<List<Class<*>>>()
-        private val loaded: Array<Class<*>> = arrayOf(
+    // Locked 有匹配但不可修改，Unmatched 没有匹配，int[] 是数组；三者都不应进入批次。
+    private fun fake(failing: Set<Class<*>>) = TestInstrumentation(
+        loaded = arrayOf(
             TargetA::class.java,
             Unmatched::class.java,
             TargetB::class.java,
             Locked::class.java,
             IntArray::class.java,
             TargetC::class.java,
-        )
-
-        val proxy: Instrumentation = Proxy.newProxyInstance(
-            Instrumentation::class.java.classLoader,
-            arrayOf(Instrumentation::class.java),
-            InvocationHandler { _, method, args ->
-                when (method.name) {
-                    "getAllLoadedClasses" -> loaded
-                    // 与 JVM 规范一致：数组不可修改。
-                    "isModifiableClass" -> args[0] != Locked::class.java && !(args[0] as Class<*>).isArray
-                    "retransformClasses" -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val batch = (args[0] as Array<Class<*>>).toList()
-                        calls += batch
-                        if (batch.any { it in failing }) throw UnmodifiableClassException("rejected")
-                        null
-                    }
-                    else -> throw UnsupportedOperationException(method.name)
-                }
-            },
-        ) as Instrumentation
-    }
+        ),
+        unmodifiable = setOf(Locked::class.java),
+    ) { batch -> if (batch.any { it in failing }) throw UnmodifiableClassException("rejected") }
 
     class TargetA
     class TargetB
