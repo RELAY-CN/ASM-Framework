@@ -2116,6 +2116,26 @@ java -Dkim.der.relaycn.asm.dump=build/asm-dump -javaagent:ASM-Framework-0.0.2-ag
 
 原始字节写到 `build/asm-dump/before/<internal name>.class`，改写结果写到 `build/asm-dump/after/<internal name>.class`，可以直接对比两份反编译结果。没有匹配或匹配后没有改写的类不会导出；目录不可写时只在标准错误输出警告，转换结果不受影响。属性名也可以通过常量 `AsmProcessor.DUMP_PROPERTY` 引用。
 
+### 监听转换结果
+
+需要确认 Mixin 是否命中时，可以注册 `AsmTransformListener`。它对所有 `AsmProcessor` 生效，包括 Java Agent 入口：
+
+```kotlin
+import kim.der.relaycn.asm.transformer.AsmProcessor
+import kim.der.relaycn.asm.transformer.AsmTransformListener
+
+val listener = object : AsmTransformListener {
+    override fun onTransformed(className: String, mixins: List<String>) = println("改写 $className <- $mixins")
+    override fun onUnchanged(className: String, mixins: List<String>) = println("已匹配但未改写 $className <- $mixins")
+    override fun onError(className: String, mixins: List<String>, error: Throwable) = error.printStackTrace()
+}
+AsmProcessor.addListener(listener)
+// 不再需要时
+AsmProcessor.removeListener(listener)
+```
+
+没有任何 Mixin 匹配的类不会回调。回调在转换线程上同步执行，应尽快返回；回调抛出的异常只输出警告，不影响转换结果，`onError` 结束后原异常照常抛出。
+
 ### 添加日志
 
 ```kotlin

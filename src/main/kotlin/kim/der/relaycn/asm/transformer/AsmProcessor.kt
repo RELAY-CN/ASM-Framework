@@ -13,6 +13,7 @@ import kim.der.relaycn.asm.utils.transformer.ClassFileSource
 import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import org.objectweb.asm.tree.ClassNode
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * ASM 处理器。
@@ -129,17 +130,40 @@ class AsmProcessor(
             return classfileBuffer
         }
 
-        val readResult = readClassWithReader(className, classfileBuffer)
-        // 参数验证和写帧共享来源及当前目标节点，禁止从 handler 选择另一套类型视图。
-        val hierarchy = ClassHierarchy(source, readResult.classNode)
-        val transformed = applyAsms(className, readResult.classNode, asms, hierarchy)
+        val output = try {
+            val readResult = readClassWithReader(className, classfileBuffer)
+            // 参数验证和写帧共享来源及当前目标节点，禁止从 handler 选择另一套类型视图。
+            val hierarchy = ClassHierarchy(source, readResult.classNode)
+            if (applyAsms(className, readResult.classNode, asms, hierarchy)) {
+                writeClass(readResult.classNode, hierarchy, readResult.classReader)
+            } else {
+                null
+            }
+        } catch (failure: Throwable) {
+            notifyListeners { it.onError(className, mixinNames(asms), failure) }
+            throw failure
+        }
 
-        if (!transformed) {
+        if (output == null) {
+            notifyListeners { it.onUnchanged(className, mixinNames(asms)) }
             return classfileBuffer
         }
-        val output = writeClass(readResult.classNode, hierarchy, readResult.classReader)
         dumpIfEnabled(className, classfileBuffer, output)
+        notifyListeners { it.onTransformed(className, mixinNames(asms)) }
         return output
+    }
+
+    private fun mixinNames(asms: List<AsmInfo>): List<String> = asms.map { it.asmClass.name }
+
+    // 回调只观察结果；其异常不能替换转换结果或原始转换异常。
+    private inline fun notifyListeners(event: (AsmTransformListener) -> Unit) {
+        for (listener in listeners) {
+            try {
+                event(listener)
+            } catch (failure: Exception) {
+                System.err.println("[ASM-Framework] Transform listener $listener failed: $failure")
+            }
+        }
     }
 
     // 调试导出只观察结果；写盘失败不改变转换结果，避免目录问题破坏正常运行的应用。
@@ -170,12 +194,34 @@ class AsmProcessor(
         return registry.getForTarget(className).isNotEmpty()
     }
 
-    /** 调试导出开关。 */
+    /** 调试导出开关与全局转换回调。 */
     companion object {
         /**
          * 设为目录路径后，每个实际改写的类会把原始字节写到 `<目录>/before/`、改写结果写到 `<目录>/after/`，
          * 路径按 internal name 展开。未匹配或未改写的类不导出；写盘失败只输出警告，不影响转换结果。
          */
         const val DUMP_PROPERTY: String = "kim.der.relaycn.asm.dump"
+
+        private val listeners = CopyOnWriteArrayList<AsmTransformListener>()
+
+        /**
+         * 注册转换回调，对之后开始的所有转换生效；同一实例重复注册只保留一份。
+         *
+         * @param listener 要注册的回调
+         */
+        @JvmStatic
+        fun addListener(listener: AsmTransformListener) {
+            listeners.addIfAbsent(listener)
+        }
+
+        /**
+         * 移除转换回调；未注册时不做任何事。
+         *
+         * @param listener 要移除的回调
+         */
+        @JvmStatic
+        fun removeListener(listener: AsmTransformListener) {
+            listeners.remove(listener)
+        }
     }
 }
