@@ -26,6 +26,14 @@ class AsmAuditReport internal constructor(
     val isClean: Boolean
         get() = unchanged.isEmpty() && missing.isEmpty() && failures.isEmpty()
 
+    /**
+     * 返回便于日志排查的单行摘要。
+     *
+     * 已改写目标只输出数量，避免大批量改写刷屏；未改写、未匹配和缺失目标输出完整名称列表；
+     * 失败原因按 [Throwable.toString] 输出异常类名与消息，不包含堆栈。
+     *
+     * @return 检查结果摘要文本
+     */
     override fun toString(): String =
         "AsmAuditReport(transformed=${transformed.size}, unchanged=$unchanged, unmatched=$unmatched, " +
             "missing=$missing, failures=${failures.mapValues { it.value.toString() }})"
