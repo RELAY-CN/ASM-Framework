@@ -27,7 +27,7 @@ package kim.der.relaycn.asm.api.annotation
  * - 会移除目标类非接口场景下的 `abstract` 类标志，并同步自身的 InnerClasses 条目，支持嵌套类的反射构造。
  * - 会移除目标方法的 `abstract` / `native` 标志，并清空原方法体、异常处理块、局部变量表和参数信息。
  * - 非静态字段会被置为非 `final`，以便替换后的方法可按默认运行期策略构造对象状态。
- * - 基本类型、`String` 与 `CharSequence` 返回值优先写入框架默认值；其他非 void 返回值会调用内部 `DefaultReturnValueProvider.defaultValue`。
+ * - 基本类型、`String` 与 `CharSequence` 返回值优先写入框架默认值；其他非 void 返回值会调用内部 `DefaultReturnValueProvider.defaultValue`，枚举返回 `null`。
  * - `removeSync = false` 保留方法的 synchronized 标志；原同步块随整个旧方法体一起移除。
  *
  * @param removeSync 是否同时移除普通方法的 `synchronized` 语义（移除标志与相关指令）

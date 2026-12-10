@@ -10,8 +10,9 @@ import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.ModifyVariable
 import kim.der.relaycn.asm.support.TestMixins
 import kim.der.relaycn.asm.transformer.AsmProcessor
+import kim.der.relaycn.asm.transformer.AsmTransformException
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -63,13 +64,13 @@ class ModifyVariableInjectorBranchCoverageTest {
     fun incompatibleHandlerTypeSkipsPrimitiveSlots() {
         TestMixins.register(IncompatibleLoadMixin::class.java)
 
-        // require 默认 0：不命中时不应改变行为（或按框架约定报错），两者都说明分支被走到
-        val result = runCatching {
-            transform(PRIM, primitiveTargetBytes()).getMethod("l", Long::class.javaPrimitiveType).invoke(null, 10L)
-        }
-        if (result.isSuccess) {
-            assertThat(result.getOrNull()).isEqualTo(10L)
-        }
+        val exception =
+            assertThrows(AsmTransformException::class.java) {
+                transform(PRIM, primitiveTargetBytes())
+            }
+
+        assertThat(exception.cause)
+            .hasMessageContaining("did not match any bytecode")
     }
 
     // ---------------- 引用类型推断（显式 index，无 LVT） ----------------
@@ -128,8 +129,37 @@ class ModifyVariableInjectorBranchCoverageTest {
     fun unsupportedInjectionPointFails() {
         TestMixins.register(UnsupportedPointMixin::class.java)
 
-        assertThatThrownBy { transform(PRIM, primitiveTargetBytes()) }
-            .isInstanceOf(Exception::class.java)
+        val exception =
+            assertThrows(AsmTransformException::class.java) {
+                transform(PRIM, primitiveTargetBytes())
+            }
+
+        assertThat(exception.cause)
+            .hasMessageContaining("@ModifyVariable currently supports only HEAD, LOAD and STORE injection points")
+    }
+
+    // ---------------- ALOAD 消费方推断的非常规分支 ----------------
+
+    @Test
+    @DisplayName("ALOAD 后接 INSTANCEOF / INVOKESTATIC / GETSTATIC 时应保留可观察结果")
+    fun loadConsumerFallbackBranches() {
+        TestMixins.register(RefFallbackMixin::class.java)
+
+        val cls = transform(REF2, refFallbackTargetBytes())
+
+        assertThat(cls.getMethod("instanceOfLoad").invoke(null)).isEqualTo(0)
+        assertThat(cls.getMethod("staticCallLoad").invoke(null)).isEqualTo(2)
+        assertThat(cls.getMethod("staticFieldLoad").invoke(null)).isEqualTo(0)
+    }
+
+    @Test
+    @DisplayName("LocalVariableTable 同槽位存在不兼容类型时应跳过并选中兼容类型")
+    fun localVariableTableFiltersIncompatibleType() {
+        TestMixins.register(RefLvtMixin::class.java)
+
+        val cls = transform(REF2, refFallbackTargetBytes())
+
+        assertThat(cls.getMethod("lvtPick").invoke(null)).isEqualTo("z!")
     }
 
     // ---------------- mixins ----------------
@@ -201,7 +231,67 @@ class ModifyVariableInjectorBranchCoverageTest {
         @JvmStatic fun loadReturn(v: String): String = "$v#"
     }
 
+    @AsmMixin(REF2)
+    object RefFallbackMixin {
+        @ModifyVariable(method = "instanceOfLoad()I", at = At(InjectionPoint.LOAD), index = 0)
+        @JvmStatic fun instanceOfLoad(v: String): String? = null
+
+        @ModifyVariable(method = "staticCallLoad()I", at = At(InjectionPoint.LOAD), index = 0)
+        @JvmStatic fun staticCallLoad(v: String): String = "$v!"
+
+        @ModifyVariable(method = "staticFieldLoad()I", at = At(InjectionPoint.LOAD), index = 0)
+        @JvmStatic fun staticFieldLoad(v: String): String? = null
+    }
+
+    @AsmMixin(REF2)
+    object RefLvtMixin {
+        @ModifyVariable(method = "lvtPick()Ljava/lang/Object;", at = At(InjectionPoint.LOAD), index = 0)
+        @JvmStatic fun lvtPick(v: String): String = "$v!"
+    }
+
     // ---------------- fixtures ----------------
+
+    private fun refFallbackTargetBytes(): ByteArray {
+        val cw = newClass(REF2)
+        // ASTORE 前是 INVOKESTATIC（无 CHECKCAST/LDC 证据），迫使推断走向 ALOAD 消费方
+        fun MethodVisitor.storeOpaque() {
+            visitInsn(Opcodes.ICONST_1)
+            visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/String", "valueOf", "(I)Ljava/lang/String;", false)
+            visitVarInsn(Opcodes.ASTORE, 0)
+        }
+        cw.staticMethod("instanceOfLoad", "()I") {
+            storeOpaque(); visitVarInsn(Opcodes.ALOAD, 0)
+            visitTypeInsn(Opcodes.INSTANCEOF, "java/lang/String"); visitInsn(Opcodes.IRETURN)
+        }
+        cw.staticMethod("staticCallLoad", "()I") {
+            storeOpaque(); visitVarInsn(Opcodes.ALOAD, 0)
+            visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/String", "valueOf", "(Ljava/lang/Object;)Ljava/lang/String;", false)
+            visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "length", "()I", false)
+            visitInsn(Opcodes.IRETURN)
+        }
+        cw.staticMethod("staticFieldLoad", "()I") {
+            storeOpaque(); visitVarInsn(Opcodes.ALOAD, 0)
+            visitFieldInsn(Opcodes.GETSTATIC, "java/lang/Integer", "MAX_VALUE", "I")
+            visitInsn(Opcodes.SWAP)
+            val isNull = org.objectweb.asm.Label()
+            visitJumpInsn(Opcodes.IFNULL, isNull)
+            visitInsn(Opcodes.POP); visitInsn(Opcodes.ICONST_1); visitInsn(Opcodes.IRETURN)
+            visitLabel(isNull)
+            visitInsn(Opcodes.POP); visitInsn(Opcodes.ICONST_0); visitInsn(Opcodes.IRETURN)
+        }
+        cw.staticMethod("lvtPick", "()Ljava/lang/Object;") {
+            val start = org.objectweb.asm.Label()
+            val end = org.objectweb.asm.Label()
+            visitLdcInsn("z"); visitVarInsn(Opcodes.ASTORE, 0)
+            visitLabel(start)
+            visitVarInsn(Opcodes.ALOAD, 0); visitInsn(Opcodes.ARETURN)
+            visitLabel(end)
+            visitLocalVariable("a", "Ljava/lang/Integer;", null, start, end, 0)
+            visitLocalVariable("b", "Ljava/lang/String;", null, start, end, 0)
+        }
+        cw.visitEnd()
+        return cw.toByteArray()
+    }
 
     private fun transform(name: String, bytes: ByteArray): Class<*> {
         val transformed = AsmProcessor().transform(name, bytes, TestMixins.source(javaClass))
@@ -286,5 +376,6 @@ class ModifyVariableInjectorBranchCoverageTest {
     private companion object {
         const val PRIM = "MviPrimitiveSlotTarget"
         const val REF = "MviRefInferTarget"
+        const val REF2 = "MviRefFallbackTarget"
     }
 }

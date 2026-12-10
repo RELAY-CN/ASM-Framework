@@ -13016,6 +13016,34 @@ class FrameworkReliabilityTest {
     }
 
     @Test
+    fun modifyVariableAtStoreRewritesWideAndFloatSlots() {
+        TestMixins.register(ModifyVariableWideStoreMixin::class.java)
+
+        val transformed =
+            AsmProcessor().transform("WideSlotVariableTarget", wideSlotVariableTargetBytes(), TestMixins.source(javaClass))
+        val clazz = loadClass("WideSlotVariableTarget", transformed)
+        val instance = clazz.getDeclaredConstructor().newInstance()
+
+        assertEquals(15L, clazz.getMethod("longValue").invoke(instance))
+        assertEquals(3.0f, clazz.getMethod("floatValue").invoke(instance))
+        assertEquals(2.25, clazz.getMethod("doubleValue").invoke(instance))
+    }
+
+    @Test
+    fun modifyVariableAtLoadRewritesWideAndFloatSlots() {
+        TestMixins.register(ModifyVariableWideLoadMixin::class.java)
+
+        val transformed =
+            AsmProcessor().transform("WideSlotVariableTarget", wideSlotVariableTargetBytes(), TestMixins.source(javaClass))
+        val clazz = loadClass("WideSlotVariableTarget", transformed)
+        val instance = clazz.getDeclaredConstructor().newInstance()
+
+        assertEquals(105L, clazz.getMethod("longValue").invoke(instance))
+        assertEquals(4.5f, clazz.getMethod("floatValue").invoke(instance))
+        assertEquals(2.5, clazz.getMethod("doubleValue").invoke(instance))
+    }
+
+    @Test
     fun modifyVariableAtLoadRewritesLoadedLocalVariableByIndex() {
         TestMixins.register(ModifyVariableLoadMixin::class.java)
 
@@ -15270,6 +15298,60 @@ class FrameworkReliabilityTest {
         val result = clazz.getMethod("value").invoke(instance)
 
         assertEquals(false, result)
+    }
+
+    @Test
+    fun constantInjectReplaceRejectsPrimitiveHandlerForReferenceConstant() {
+        TestMixins.register(ConstantReplacePrimitiveReturnMixin::class.java)
+
+        val exception =
+            assertThrows(AsmTransformException::class.java) {
+                AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
+            }
+
+        assertEquals(true, exception.cause?.message?.contains("return type mismatch") == true)
+    }
+
+    @Test
+    fun constantInjectReplaceAcceptsGenericObjectHandlerAndCastsBack() {
+        TestMixins.register(ConstantReplaceGenericReturnMixin::class.java)
+
+        val transformed = AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
+        val method = readClass(transformed).methods.single { it.name == "value" && it.desc == "(Ljava/lang/String;I)Ljava/lang/String;" }
+        val hasCast =
+            method.instructions.toArray().any {
+                it is org.objectweb.asm.tree.TypeInsnNode && it.opcode == Opcodes.CHECKCAST && it.desc == "java/lang/String"
+            }
+        val clazz = loadClass("ConstantParamTarget", transformed)
+        val instance = clazz.getDeclaredConstructor().newInstance()
+        val result = clazz.getMethod("value", String::class.java, Int::class.javaPrimitiveType).invoke(instance, "suffix", 4)
+
+        assertEquals(true, hasCast)
+        assertEquals("generic-suffix-4", result)
+    }
+
+    @Test
+    fun constantInjectReplaceRejectsUnassignableReferenceHandler() {
+        TestMixins.register(ConstantReplaceUnassignableReturnMixin::class.java)
+
+        val exception =
+            assertThrows(AsmTransformException::class.java) {
+                AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
+            }
+
+        assertEquals(true, exception.cause?.message?.contains("return type mismatch") == true)
+    }
+
+    @Test
+    fun constantInjectReplaceRejectsVoidHandler() {
+        TestMixins.register(ConstantReplaceVoidReturnMixin::class.java)
+
+        val exception =
+            assertThrows(AsmTransformException::class.java) {
+                AsmProcessor().transform("ConstantParamTarget", constantParamTargetBytes(), TestMixins.source(javaClass))
+            }
+
+        assertEquals(true, exception.cause?.message?.contains("must return replacement value") == true)
     }
 
     @Test
@@ -25825,6 +25907,36 @@ class FrameworkReliabilityTest {
         fun modify(original: Any): Any = "loaded-object-generic-$original"
     }
 
+    @AsmMixin("WideSlotVariableTarget")
+    object ModifyVariableWideStoreMixin {
+        @ModifyVariable(method = "longValue()J", at = At(value = InjectionPoint.STORE), index = 1)
+        @JvmStatic
+        fun modifyLong(original: Long): Long = original + 10L
+
+        @ModifyVariable(method = "floatValue()F", at = At(value = InjectionPoint.STORE), index = 1)
+        @JvmStatic
+        fun modifyFloat(original: Float): Float = original * 2f
+
+        @ModifyVariable(method = "doubleValue()D", at = At(value = InjectionPoint.STORE), index = 1)
+        @JvmStatic
+        fun modifyDouble(original: Double): Double = original + 0.25
+    }
+
+    @AsmMixin("WideSlotVariableTarget")
+    object ModifyVariableWideLoadMixin {
+        @ModifyVariable(method = "longValue()J", at = At(value = InjectionPoint.LOAD), index = 1)
+        @JvmStatic
+        fun modifyLong(original: Long): Long = original + 100L
+
+        @ModifyVariable(method = "floatValue()F", at = At(value = InjectionPoint.LOAD), index = 1)
+        @JvmStatic
+        fun modifyFloat(original: Float): Float = original * 3f
+
+        @ModifyVariable(method = "doubleValue()D", at = At(value = InjectionPoint.LOAD), index = 1)
+        @JvmStatic
+        fun modifyDouble(original: Double): Double = original + 0.5
+    }
+
     @AsmMixin("LoadVariableParamTarget")
     object ModifyVariableLoadTargetParamsMixin {
         @ModifyVariable(
@@ -27452,6 +27564,65 @@ class FrameworkReliabilityTest {
         fun inject(): Boolean = false
     }
 
+    @AsmMixin("ConstantParamTarget")
+    object ConstantReplacePrimitiveReturnMixin {
+        @AsmInject(
+            method = "value(Ljava/lang/String;I)Ljava/lang/String;",
+            target = InjectionPoint.CONSTANT,
+            at = At(value = InjectionPoint.CONSTANT, target = "base-", shift = Shift.REPLACE),
+        )
+        @JvmStatic
+        fun inject(
+            suffix: String,
+            count: Int,
+        ): Int = count
+    }
+
+    @AsmMixin("ConstantParamTarget")
+    object ConstantReplaceGenericReturnMixin {
+        @AsmInject(
+            method = "value(Ljava/lang/String;I)Ljava/lang/String;",
+            target = InjectionPoint.CONSTANT,
+            at = At(value = InjectionPoint.CONSTANT, target = "base-", shift = Shift.REPLACE),
+            require = 1,
+            allow = 1,
+        )
+        @JvmStatic
+        fun inject(
+            suffix: String,
+            count: Int,
+        ): Any = "generic-$suffix-$count"
+    }
+
+    @AsmMixin("ConstantParamTarget")
+    object ConstantReplaceUnassignableReturnMixin {
+        @AsmInject(
+            method = "value(Ljava/lang/String;I)Ljava/lang/String;",
+            target = InjectionPoint.CONSTANT,
+            at = At(value = InjectionPoint.CONSTANT, target = "base-", shift = Shift.REPLACE),
+        )
+        @JvmStatic
+        fun inject(
+            suffix: String,
+            count: Int,
+        ): java.lang.Integer = java.lang.Integer.valueOf(count) as java.lang.Integer
+    }
+
+    @AsmMixin("ConstantParamTarget")
+    object ConstantReplaceVoidReturnMixin {
+        @AsmInject(
+            method = "value(Ljava/lang/String;I)Ljava/lang/String;",
+            target = InjectionPoint.CONSTANT,
+            at = At(value = InjectionPoint.CONSTANT, target = "base-", shift = Shift.REPLACE),
+        )
+        @JvmStatic
+        fun inject(
+            suffix: String,
+            count: Int,
+        ) {
+        }
+    }
+
     @AsmMixin("InvokeStringTarget")
     object InvokeStringMarkerMixin {
         @AsmInject(
@@ -28522,6 +28693,41 @@ class FrameworkReliabilityTest {
             visitVarInsn(Opcodes.ALOAD, 1)
             visitInsn(Opcodes.ARETURN)
             visitMaxs(1, 2)
+            visitEnd()
+        }
+        cw.visitEnd()
+        return cw.toByteArray()
+    }
+
+    private fun wideSlotVariableTargetBytes(): ByteArray {
+        val cw = ClassWriter(0)
+        cw.visit(Opcodes.V11, Opcodes.ACC_PUBLIC, "WideSlotVariableTarget", null, "java/lang/Object", null)
+        addDefaultConstructor(cw)
+        cw.visitMethod(Opcodes.ACC_PUBLIC, "longValue", "()J", null, null).apply {
+            visitCode()
+            visitLdcInsn(5L)
+            visitVarInsn(Opcodes.LSTORE, 1)
+            visitVarInsn(Opcodes.LLOAD, 1)
+            visitInsn(Opcodes.LRETURN)
+            visitMaxs(2, 3)
+            visitEnd()
+        }
+        cw.visitMethod(Opcodes.ACC_PUBLIC, "floatValue", "()F", null, null).apply {
+            visitCode()
+            visitLdcInsn(1.5f)
+            visitVarInsn(Opcodes.FSTORE, 1)
+            visitVarInsn(Opcodes.FLOAD, 1)
+            visitInsn(Opcodes.FRETURN)
+            visitMaxs(1, 2)
+            visitEnd()
+        }
+        cw.visitMethod(Opcodes.ACC_PUBLIC, "doubleValue", "()D", null, null).apply {
+            visitCode()
+            visitLdcInsn(2.0)
+            visitVarInsn(Opcodes.DSTORE, 1)
+            visitVarInsn(Opcodes.DLOAD, 1)
+            visitInsn(Opcodes.DRETURN)
+            visitMaxs(2, 3)
             visitEnd()
         }
         cw.visitEnd()

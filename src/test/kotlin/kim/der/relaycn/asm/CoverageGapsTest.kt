@@ -36,6 +36,10 @@ class CoverageGapsTest {
 
     abstract class AbstractType
 
+    enum class SampleEnum {
+        VALUE,
+    }
+
     @Test
     fun asmUtilRoundTripsClassfile() {
         val bytes = TestMixins.bytes(Sample::class.java)
@@ -90,6 +94,7 @@ class CoverageGapsTest {
         assertEquals(0.0f, p.defaultValue(Float::class.javaPrimitiveType!!))
         assertEquals(0.0, p.defaultValue(Double::class.javaPrimitiveType!!))
         assertEquals(0.toChar(), p.defaultValue(Char::class.javaPrimitiveType!!))
+        assertNull(p.defaultValue(SampleEnum::class.java))
         assertEquals("", p.defaultValue(String::class.java))
         assertEquals("", p.defaultValue(CharSequence::class.java))
         assertNull(p.defaultValue(AbstractType::class.java))

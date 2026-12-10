@@ -21,6 +21,7 @@ import java.lang.reflect.Proxy
  *
  * - `void` 返回 `null`
  * - 基础类型返回 JVM 默认零值
+ * - 枚举返回 `null`，避免反射构造出不存在的枚举常量
  * - 接口返回动态代理，代理方法继续按返回类型生成默认值
  * - 数组返回对应维度的空数组
  * - 抽象类返回 `null`
@@ -45,6 +46,7 @@ object DefaultReturnValueProvider {
         when {
             type == Void.TYPE -> null
             type.isPrimitive -> primitiveValue(type)
+            type.isEnum -> null
             type == String::class.java -> ""
             type == CharSequence::class.java -> ""
             type.isInterface -> proxyFor(type)
