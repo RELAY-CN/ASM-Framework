@@ -22,6 +22,7 @@ package kim.der.relaycn.asm.api.annotation
  *
  * - 覆写会清空目标方法原有方法体，并移除目标方法的 `abstract` / `native` 标志。
  * - 目标方法签名以 [method] 指定；为空时按 ASM 方法名与描述符匹配。
+ * - 目标签名收窄引用返回类型时，覆盖方法返回不兼容的非空值会抛出 [ClassCastException]。
  * - 方法体内对 [AddField] / [Shadow] 字段的直接指令会绑定到目标字段，支持别名；
  *   [Shadow] 方法调用同样按显式名称、`shadow_` 前缀或声明名绑定，并保留重载描述符。
  * - 字段初始化表达式不会随方法体复制，Kotlin 属性访问边界见 [AddField]。

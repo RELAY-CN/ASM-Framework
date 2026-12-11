@@ -19,6 +19,7 @@ package kim.der.relaycn.asm.api.annotation
  * 与 [Overwrite] 不同，[Copy] 不会覆盖同名同签名的方法；当目标方法已存在时会跳过并输出 warning。
  * 普通复制方法会作为 `public` 方法写入目标类，同时保留 ASM 方法的 `static`、`synchronized`、`strictfp`
  * 与 `varargs` 等 JVM 调用契约。
+ * 若显式签名收窄了引用返回类型，复制的方法在返回时检查实际值，不兼容的非空值会抛出 [ClassCastException]。
  * 复制体内的 [AddField] / [Shadow] 字段指令及 [Shadow] / [Copy] 方法调用会改写到目标类；
  * 别名解析与 [Overwrite]、内联 [AsmInject] 一致，字段初始化和 Kotlin 属性边界见 [AddField]。
  *

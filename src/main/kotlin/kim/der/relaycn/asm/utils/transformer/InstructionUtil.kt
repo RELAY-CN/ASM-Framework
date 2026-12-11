@@ -192,6 +192,22 @@ internal object InstructionUtil {
         }
 
     /**
+     * 判断复制方法体后是否需要改写返回指令。引用共享 ARETURN，是否收窄取决于描述符与类层级。
+     * 向上转型保留原指令，避免 CHECKCAST 对包私有父类型引入额外的运行期访问检查。
+     *
+     * @param source 被复制方法的返回类型
+     * @param target 目标方法的返回类型
+     * @param hierarchy 目标转换使用的 classfile 继承关系
+     * @return 需要适配或检查能否适配时返回 `true`
+     */
+    fun needsReturnAdaptation(source: Type, target: Type, hierarchy: ClassHierarchy): Boolean {
+        if (source == target) return false
+        if (source.sort < Type.ARRAY || target.sort < Type.ARRAY) return true
+        if (target.internalName == "java/lang/Object") return false
+        return source.internalName == "java/lang/Object" || !hierarchy.isAssignableFrom(target, source)
+    }
+
+    /**
      * 查找指定指令之后最近的真实字节码指令。
      *
      * 会跳过 label、line number、frame 等 `opcode < 0` 的伪节点。

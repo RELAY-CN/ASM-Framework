@@ -8,6 +8,7 @@ import kim.der.relaycn.asm.api.annotation.Copy
 import kim.der.relaycn.asm.api.annotation.Shadow
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.MixinFieldReferences
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
@@ -289,8 +290,7 @@ class OverwriteInjector(
         val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
         val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
 
-        // 如果返回类型不同，需要适配返回指令
-        if (sourceReturnType != targetReturnType) {
+        if (InstructionUtil.needsReturnAdaptation(sourceReturnType, targetReturnType, hierarchy)) {
             adaptReturnInstructions(target, sourceReturnType, targetReturnType)
         }
 
@@ -322,7 +322,7 @@ class OverwriteInjector(
                 val sourceOpcode = getReturnOpcode(sourceReturnType)
                 val targetOpcode = getReturnOpcode(targetReturnType)
 
-                if (opcode == sourceOpcode && opcode != targetOpcode) {
+                if (opcode == sourceOpcode) {
                     val il = InsnList()
                     instructions.remove(insn)
 
