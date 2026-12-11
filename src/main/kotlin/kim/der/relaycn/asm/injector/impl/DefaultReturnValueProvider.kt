@@ -22,7 +22,7 @@ import java.lang.reflect.Proxy
  * - `String` 和 `CharSequence` 返回空字符串
  * - 枚举及带类体的枚举常量子类返回 `null`，避免构造出不存在的枚举常量
  * - 接口返回动态代理，代理方法继续按返回类型生成默认值。JVM 禁止创建代理时返回 `null`
- * - 数组返回对应维度的空数组
+ * - 数组只创建长度为零的最外层，直接分量类型保留其余维度
  * - 抽象类返回 `null`
  * - 普通类优先调用无参构造器，缺少时使用首个构造器并填充参数默认值。构造器不可访问时返回 `null`
  *
@@ -49,7 +49,7 @@ object DefaultReturnValueProvider {
             type == String::class.java -> ""
             type == CharSequence::class.java -> ""
             type.isInterface -> proxyFor(type)
-            type.isArray -> emptyArrayValue(type)
+            type.isArray -> ReflectArray.newInstance(type.componentType, 0)
             Modifier.isAbstract(type.modifiers) -> null
             else -> instantiate(type)
         }
@@ -76,16 +76,6 @@ object DefaultReturnValueProvider {
         } catch (_: SecurityException) {
             null
         }
-
-    private fun emptyArrayValue(type: Class<*>): Any {
-        var componentType = type
-        var dimension = 0
-        while (componentType.isArray) {
-            dimension++
-            componentType = componentType.componentType
-        }
-        return ReflectArray.newInstance(componentType, *IntArray(dimension))
-    }
 
     private fun instantiate(type: Class<*>): Any? =
         try {

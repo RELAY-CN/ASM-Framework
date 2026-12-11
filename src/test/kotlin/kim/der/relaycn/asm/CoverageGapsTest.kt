@@ -148,6 +148,17 @@ class CoverageGapsTest {
     }
 
     @Test
+    fun emptyArrayDefaultsKeepTheirExactTypeAtMaximumJvmRank() {
+        val dimensions = "[".repeat(255)
+        for (component in listOf("I", "Ljava.lang.String;")) {
+            val type = Class.forName(dimensions + component)
+            val value = DefaultReturnValueProvider.defaultValue(type) as Array<*>
+            assertEquals(type, value.javaClass)
+            assertEquals(0, value.size)
+        }
+    }
+
+    @Test
     fun closedModuleConstructorsReturnNull() {
         assertNull(DefaultReturnValueProvider.defaultValue(HttpResponse.BodyHandlers::class.java))
         assertNull(DefaultReturnValueProvider.defaultValue(HttpHeaders::class.java))
