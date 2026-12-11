@@ -13,19 +13,18 @@ import java.lang.reflect.Proxy
 /**
  * 默认返回值提供器。
  *
- * 该对象是 `@ReplaceAllMethods` 在遇到非基础对象返回值时调用的内部运行期入口。
- * 它只负责为被清空的方法体生成一个可验证的默认返回值，不再承载旧版 Redirection manager、
- * listener 或按调用描述符分派的扩展语义。
+ * 该对象为 `@ReplaceAllMethods` 替换的方法和 `@WrapWithCondition` 跳过的操作提供运行期默认值。
  *
  * ## 默认值策略
  *
  * - `void` 返回 `null`
  * - 基础类型返回 JVM 默认零值
- * - 枚举返回 `null`，避免反射构造出不存在的枚举常量
- * - 接口返回动态代理，代理方法继续按返回类型生成默认值
+ * - `String` 和 `CharSequence` 返回空字符串
+ * - 枚举及带类体的枚举常量子类返回 `null`，避免构造出不存在的枚举常量
+ * - 接口返回动态代理，代理方法继续按返回类型生成默认值。JVM 禁止创建代理时返回 `null`
  * - 数组返回对应维度的空数组
  * - 抽象类返回 `null`
- * - 普通类优先调用无参构造；没有无参构造时使用第一个构造器并填充参数默认值
+ * - 普通类优先调用无参构造器，缺少时使用首个构造器并填充参数默认值。构造器不可访问时返回 `null`
  *
  * @author Dr (dr@der.kim)
  * @date 2026-06-01
@@ -46,7 +45,7 @@ object DefaultReturnValueProvider {
         when {
             type == Void.TYPE -> null
             type.isPrimitive -> primitiveValue(type)
-            type.isEnum -> null
+            Enum::class.java.isAssignableFrom(type) -> null
             type == String::class.java -> ""
             type == CharSequence::class.java -> ""
             type.isInterface -> proxyFor(type)
@@ -68,12 +67,15 @@ object DefaultReturnValueProvider {
             else -> error("Unsupported primitive return type: ${type.name}")
         }
 
-    private fun proxyFor(type: Class<*>): Any =
-        Proxy.newProxyInstance(
-            type.classLoader,
-            arrayOf(type),
-            DefaultReturnInvocationHandler,
-        )
+    private fun proxyFor(type: Class<*>): Any? =
+        try {
+            Proxy.newProxyInstance(type.classLoader, arrayOf(type), DefaultReturnInvocationHandler)
+        } catch (_: IllegalArgumentException) {
+            // 由运行中的 JDK 判定接口能否代理，包括新版 JDK 的密封接口和隐藏接口。
+            null
+        } catch (_: SecurityException) {
+            null
+        }
 
     private fun emptyArrayValue(type: Class<*>): Any {
         var componentType = type
@@ -87,23 +89,20 @@ object DefaultReturnValueProvider {
 
     private fun instantiate(type: Class<*>): Any? =
         try {
-            val constructor = type.getDeclaredConstructor()
-            constructor.isAccessible = true
-            constructor.newInstance()
-        } catch (_: NoSuchMethodException) {
-            instantiateWithFirstConstructor(type)
-        } catch (_: ReflectiveOperationException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
-
-    private fun instantiateWithFirstConstructor(type: Class<*>): Any? =
-        try {
-            val constructor = type.declaredConstructors.firstOrNull() ?: return null
-            constructor.isAccessible = true
-            val arguments = constructor.parameterTypes.map(::constructorArgumentValue).toTypedArray()
-            constructor.newInstance(*arguments)
+            val constructor = try {
+                type.getDeclaredConstructor()
+            } catch (_: NoSuchMethodException) {
+                type.declaredConstructors.firstOrNull() ?: return null
+            }
+            if (!constructor.trySetAccessible()) {
+                return null
+            }
+            if (constructor.parameterCount == 0) {
+                constructor.newInstance()
+            } else {
+                val arguments = constructor.parameterTypes.map(::constructorArgumentValue).toTypedArray()
+                constructor.newInstance(*arguments)
+            }
         } catch (_: ReflectiveOperationException) {
             null
         } catch (_: SecurityException) {

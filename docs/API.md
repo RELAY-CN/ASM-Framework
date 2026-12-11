@@ -394,7 +394,9 @@ Agent 安装后、目标类加载前，通过 `AsmRegistry` / `AsmScanner` 注�
 
 ### DefaultReturnValueProvider
 
-`DefaultReturnValueProvider` 是 `@ReplaceAllMethods` 使用的内部默认返回值生成器。
+`@ReplaceAllMethods` 替换方法和 `@WrapWithCondition` 跳过操作时，需要动态生成的引用默认值由此提供。
+枚举及其常量子类返回 `null`。`CharSequence` 返回空字符串，其他可代理接口返回动态代理，代理的方法也使用相同的默认值规则。
+JVM 禁止代理的接口（如密封接口）以及构造器因模块访问限制而无法调用的类返回 `null`。
 
 #### 方法
 

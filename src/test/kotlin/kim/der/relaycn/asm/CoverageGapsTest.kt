@@ -4,9 +4,17 @@
 
 package kim.der.relaycn.asm
 
+import kim.der.relaycn.asm.api.annotation.AsmMixin
+import kim.der.relaycn.asm.api.annotation.At
 import kim.der.relaycn.asm.api.annotation.CallbackInfoReturnable
+import kim.der.relaycn.asm.api.annotation.InjectionPoint
+import kim.der.relaycn.asm.api.annotation.ReplaceAllMethods
+import kim.der.relaycn.asm.api.annotation.WrapWithCondition
 import kim.der.relaycn.asm.injector.impl.DefaultReturnValueProvider
+import kim.der.relaycn.asm.support.TestBytecode
 import kim.der.relaycn.asm.support.TestMixins
+import kim.der.relaycn.asm.support.TestReflection
+import kim.der.relaycn.asm.transformer.AsmProcessor
 import kim.der.relaycn.asm.utils.transformer.AsmUtil
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,9 +24,20 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledForJreRange
+import org.junit.jupiter.api.condition.JRE
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Type
+import java.net.URI
+import java.net.http.HttpHeaders
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+
+private const val HEADER_TARGET = "kim/der/relaycn/asm/CoverageGapsTest\$HeaderTarget"
+private const val READ_HEADERS = "read(Ljava/net/http/HttpRequest;)Ljava/net/http/HttpHeaders;"
 
 /** 覆盖率补齐：AsmUtil 读写、CallbackInfoReturnable 类型化读取、DefaultReturnValueProvider 默认值策略。 */
 class CoverageGapsTest {
@@ -30,6 +49,7 @@ class CoverageGapsTest {
         fun number(): Int
         fun text(): String
         fun nested(): Probe
+        fun headers(): HttpHeaders?
     }
 
     class NoDefaultCtor(val i: Int, val j: Long)
@@ -37,7 +57,27 @@ class CoverageGapsTest {
     abstract class AbstractType
 
     enum class SampleEnum {
-        VALUE,
+        VALUE {
+            override fun toString() = name
+        },
+    }
+
+    class HeaderTarget {
+        fun read(request: HttpRequest): HttpHeaders? = request.headers()
+    }
+
+    @AsmMixin(HEADER_TARGET)
+    @ReplaceAllMethods
+    object ReplaceHeaders
+
+    @AsmMixin(HEADER_TARGET)
+    object SkipHeaders {
+        @JvmStatic
+        @WrapWithCondition(
+            method = READ_HEADERS,
+            at = At(InjectionPoint.INVOKE, target = "java/net/http/HttpRequest.headers()Ljava/net/http/HttpHeaders;"),
+        )
+        fun allow(request: HttpRequest): Boolean = request.headers().firstValue("allow").isPresent
     }
 
     @Test
@@ -95,6 +135,7 @@ class CoverageGapsTest {
         assertEquals(0.0, p.defaultValue(Double::class.javaPrimitiveType!!))
         assertEquals(0.toChar(), p.defaultValue(Char::class.javaPrimitiveType!!))
         assertNull(p.defaultValue(SampleEnum::class.java))
+        assertNull(p.defaultValue(SampleEnum.VALUE.javaClass))
         assertEquals("", p.defaultValue(String::class.java))
         assertEquals("", p.defaultValue(CharSequence::class.java))
         assertNull(p.defaultValue(AbstractType::class.java))
@@ -107,11 +148,37 @@ class CoverageGapsTest {
     }
 
     @Test
+    fun closedModuleConstructorsReturnNull() {
+        assertNull(DefaultReturnValueProvider.defaultValue(HttpResponse.BodyHandlers::class.java))
+        assertNull(DefaultReturnValueProvider.defaultValue(HttpHeaders::class.java))
+    }
+
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_17)
+    fun sealedInterfaceReturnsNull() {
+        val sealedInterface = Class.forName("java.lang.constant.ConstantDesc")
+        assertNull(DefaultReturnValueProvider.defaultValue(sealedInterface))
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = [ReplaceHeaders::class, SkipHeaders::class])
+    fun transformedMethodsReturnNullForClosedModuleType(mixin: Class<*>) {
+        val registry = MixinRegistry()
+        registry.register(mixin)
+        val target = HeaderTarget::class.java
+        val bytes = AsmProcessor(registry).transform(HEADER_TARGET, TestMixins.bytes(target), TestMixins.source(target))
+        val instance = TestReflection.newInstance(TestBytecode.verifyAndLoad(bytes))
+        val request = HttpRequest.newBuilder(URI.create("https://example.org/")).build()
+        assertNull(TestReflection.invoke(instance, READ_HEADERS, request))
+    }
+
+    @Test
     fun interfaceProxyReturnsDefaultsAndIdentitySemantics() {
         val probe = DefaultReturnValueProvider.defaultValue(Probe::class.java) as Probe
         assertEquals(0, probe.number())
         assertEquals("", probe.text())
         assertNotNull(probe.nested())
+        assertNull(probe.headers())
         assertTrue(probe == probe)
         assertNotEquals(probe, probe.nested())
         assertEquals(System.identityHashCode(probe), probe.hashCode())
