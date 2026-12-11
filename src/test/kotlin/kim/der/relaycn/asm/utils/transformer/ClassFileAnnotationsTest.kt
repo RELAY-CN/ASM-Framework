@@ -10,6 +10,46 @@ import kotlin.test.assertFailsWith
 
 /** 默认值、嵌套注解及 class literal 均由未加载的 classfile 描述。 */
 class ClassFileAnnotationsTest {
+    private annotation class PrimitiveArrays(
+        val flags: BooleanArray = [],
+        val bytes: ByteArray = [],
+        val chars: CharArray = [],
+        val shorts: ShortArray = [],
+        val ints: IntArray = [],
+        val longs: LongArray = [],
+        val floats: FloatArray = [],
+        val doubles: DoubleArray = [],
+    )
+
+    @Test
+    fun decodesPrimitiveArrayDefaultsAndChecksTheTypeOfEachSuppliedElement() {
+        val type = PrimitiveArrays::class.java
+        val descriptor = Type.getDescriptor(type)
+        val parser = ClassFileAnnotations(ClassFileSource.fromLoader(type.classLoader))
+        val defaults = parser.read(AnnotationNode(descriptor))
+        val samples = listOf(
+            Triple("flags", booleanArrayOf(true, false), listOf(true, false)),
+            Triple("bytes", byteArrayOf(-1, 2), listOf<Byte>(-1, 2)),
+            Triple("chars", charArrayOf('甲', 'a'), listOf('甲', 'a')),
+            Triple("shorts", shortArrayOf(-400, 300), listOf<Short>(-400, 300)),
+            Triple("ints", intArrayOf(-17, 42), listOf(-17, 42)),
+            Triple("longs", longArrayOf(Long.MIN_VALUE, 1L), listOf(Long.MIN_VALUE, 1L)),
+            Triple("floats", floatArrayOf(-0.5f, 1.25f), listOf(-0.5f, 1.25f)),
+            Triple("doubles", doubleArrayOf(-2.5, 0.75), listOf(-2.5, 0.75)),
+        )
+        for ((name, array, expected) in samples) {
+            assertEquals(emptyList<Any>(), defaults[name], name)
+            val visited = AnnotationNode(descriptor).apply { visit(name, array) }
+            assertEquals(expected, parser.read(visited)[name], name)
+
+            // ASM 的 visit 会转成 List，直接构造树节点的调用方也可以提供 JVM 数组。
+            val raw = AnnotationNode(descriptor).apply { values = mutableListOf(name, array) }
+            assertEquals(expected, parser.read(raw)[name], name)
+            val wrong = AnnotationNode(descriptor).apply { visitArray(name).visit(null, "wrong") }
+            assertFailsWith<IllegalArgumentException>(name) { parser.read(wrong) }
+        }
+    }
+
     @Test
     fun readsNestedDefaultsEnumsClassLiteralsAndPrimitiveArraysWithoutReflection() {
         val reads = mutableMapOf<String, Int>()
