@@ -35,6 +35,9 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
 import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
+import org.objectweb.asm.tree.analysis.Analyzer
+import org.objectweb.asm.tree.analysis.AnalyzerException
+import org.objectweb.asm.tree.analysis.BasicVerifier
 import kim.der.relaycn.asm.data.MixinMethod
 import kim.der.relaycn.asm.data.MixinAnnotations
 
@@ -1304,7 +1307,7 @@ class WrapWithConditionInjector(
      *
      * @param target 目标方法
      * @return 实际插入条件包裹逻辑的异常抛出数量
-     * @throws IllegalArgumentException handler 签名不兼容时抛出
+     * @throws IllegalArgumentException handler 签名不兼容或跳过抛出后的控制流无法通过栈校验
      */
     private fun injectThrow(target: MethodNode): Int {
         val normalizedTarget = at.target.replace('.', '/')
@@ -1341,6 +1344,18 @@ class WrapWithConditionInjector(
             injectionCount++
         }
 
+        // ATHROW 原本没有正常后继。新增跳转可能越过方法末尾，也可能进入要求不同栈高度的分支。
+        // 全部命中处理后只分析一次，BasicVerifier 不加载目标类。
+        if (injectionCount > 0) {
+            try {
+                Analyzer(BasicVerifier()).analyzeAndComputeMaxs(asmInfo.targetClassName ?: asmInfo.asmClass.internalName, target)
+            } catch (failure: AnalyzerException) {
+                throw IllegalArgumentException(
+                    "@WrapWithCondition cannot skip ATHROW in ${target.name}${target.desc}: ${failure.message}",
+                    failure,
+                )
+            }
+        }
         return injectionCount
     }
 
