@@ -6,6 +6,13 @@ package kim.der.relaycn.asm.injector.util
 import kim.der.relaycn.asm.data.MixinClass
 import kim.der.relaycn.asm.data.MixinField
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
+import org.objectweb.asm.tree.FieldInsnNode
+import org.objectweb.asm.tree.MethodInsnNode
+import org.objectweb.asm.tree.MethodNode
+import org.objectweb.asm.tree.VarInsnNode
+import org.objectweb.asm.tree.analysis.Analyzer
+import org.objectweb.asm.tree.analysis.SourceInterpreter
 
 /**
  * 统一 handler 接收者的字段契约，兼容 Kotlin object 与等价的 Java 单例。
@@ -28,5 +35,29 @@ internal object HandlerInstances {
     fun singletonField(type: MixinClass): MixinField? = type.fields.firstOrNull { field ->
         field.name == "INSTANCE" && field.type == type.type &&
             field.modifiers and Opcodes.ACC_STATIC != 0 && field.modifiers and Opcodes.ACC_PUBLIC != 0
+    }
+
+    /** 静态源没有 this，静态目标的 this 已在调整局部变量时替换，零号槽可能是普通参数。 */
+    fun needsSelfRemap(source: MethodNode, target: MethodNode, type: MixinClass): Boolean =
+        source.access and Opcodes.ACC_STATIC == 0 && target.access and Opcodes.ACC_STATIC == 0 &&
+            singletonField(type) != null
+
+    /** 成员重映射后，只有仍调用单例自身方法的 this 需要改为 INSTANCE。 */
+    fun remapSelfCalls(method: MethodNode, owner: String) {
+        // 返回值适配可能使原方法的 maxStack 失效，应基于改写后的指令分析。
+        val frames = Analyzer(SourceInterpreter()).analyzeAndComputeMaxs(owner, method)
+        for ((index, insn) in method.instructions.toArray().withIndex()) {
+            if (insn !is MethodInsnNode || insn.owner != owner ||
+                insn.opcode == Opcodes.INVOKESTATIC || insn.name == "<init>"
+            ) continue
+
+            val frame = frames[index] ?: continue
+            // Frame 的操作数栈按值计数，long 和 double 各占一个元素。
+            val receiverIndex = frame.stackSize - Type.getArgumentCount(insn.desc) - 1
+            val source = frame.getStack(receiverIndex).insns.singleOrNull() as? VarInsnNode ?: continue
+            if (source.opcode == Opcodes.ALOAD && source.`var` == 0) {
+                method.instructions[source] = FieldInsnNode(Opcodes.GETSTATIC, owner, "INSTANCE", "L$owner;")
+            }
+        }
     }
 }

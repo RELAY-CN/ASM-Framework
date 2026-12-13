@@ -10,13 +10,13 @@ import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
+import kim.der.relaycn.asm.injector.util.HandlerInstances
+import kim.der.relaycn.asm.injector.util.LocalSlots
 import kim.der.relaycn.asm.injector.util.MixinFieldReferences
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import org.objectweb.asm.tree.analysis.Analyzer
-import org.objectweb.asm.tree.analysis.SourceInterpreter
 import kim.der.relaycn.asm.data.MixinMethod
 import kim.der.relaycn.asm.data.MixinAnnotations
 
@@ -64,15 +64,12 @@ class CopyInjector(
         // 创建新方法节点（使用目标方法的签名，但内容来自 ASM 方法）
         val newMethod =
             MethodNode(
-                targetMethodSignature.access,
+                targetMethodSignature.access and Opcodes.ACC_ABSTRACT.inv() and Opcodes.ACC_NATIVE.inv(),
                 targetMethodSignature.name,
                 targetMethodSignature.desc,
                 targetMethodSignature.signature,
                 targetMethodSignature.exceptions?.toTypedArray(),
             )
-
-        // 移除 abstract 和 native 修饰符
-        newMethod.access = newMethod.access and Opcodes.ACC_ABSTRACT.inv() and Opcodes.ACC_NATIVE.inv()
 
         // 复制方法体
         copyMethodBody(asmMethodNode, newMethod)
@@ -85,8 +82,9 @@ class CopyInjector(
         if (targetClassName != null) {
             transformMemberReferences(newMethod, targetClassName)
         }
-        recalculateMaxLocals(newMethod)
-        adaptKotlinObjectSelfReceivers(newMethod)
+        if (HandlerInstances.needsSelfRemap(asmMethodNode, newMethod, asmInfo.asmClass)) {
+            HandlerInstances.remapSelfCalls(newMethod, asmInfo.asmClass.internalName)
+        }
 
         // 重新计算 maxLocals
         recalculateMaxLocals(newMethod)
@@ -233,10 +231,6 @@ class CopyInjector(
         val targetParamTypes = Type.getArgumentTypes(target.desc)
 
         val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
-        val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
-
-        val sourceFirstVar = if (sourceIsStatic) 0 else 1
-        val targetFirstVar = if (targetIsStatic) 0 else 1
 
         // 计算源方法和目标方法的参数占用的局部变量数
         val sourceParamSlots = calculateParamSlots(source)
@@ -256,10 +250,10 @@ class CopyInjector(
             }
 
             // 局部变量在参数区域，使用映射表来确保正确映射
-            val indexMap = buildParameterIndexMap(source, target, sourceParamTypes, targetParamTypes)
+            val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
             val newIndex =
                 indexMap[localVar.index] ?: run {
-                    // 如果映射表中没有（比如 this 参数），跳过
+                    // 目标未声明的尾部参数不写入调试表。
                     return false
                 }
 
@@ -338,6 +332,7 @@ class CopyInjector(
                         il.add(InsnNode(if (sourceReturnType.size == 2) Opcodes.POP2 else Opcodes.POP))
                         il.add(InsnNode(Opcodes.RETURN))
                     } else if (sourceReturnType == Type.VOID_TYPE) {
+                        target.maxStack = maxOf(target.maxStack, targetReturnType.size)
                         loadDefaultValue(il, targetReturnType)
                         il.add(InsnNode(targetOpcode))
                     } else {
@@ -399,7 +394,7 @@ class CopyInjector(
         val paramDiff = targetParamSlots - sourceParamSlots
 
         // 构建完整的索引映射（包括参数区域和非参数区域）
-        val indexMap = buildParameterIndexMap(source, target, sourceParamTypes, targetParamTypes)
+        val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
 
         // 遍历所有指令，调整局部变量索引
         val instructions = target.instructions
@@ -499,38 +494,6 @@ class CopyInjector(
         for (insn in toRemove) {
             instructions.remove(insn)
         }
-    }
-
-    /**
-     * 构建参数索引映射
-     */
-    private fun buildParameterIndexMap(
-        source: MethodNode,
-        target: MethodNode,
-        sourceParamTypes: Array<Type>,
-        targetParamTypes: Array<Type>,
-    ): Map<Int, Int> {
-        val map = mutableMapOf<Int, Int>()
-
-        val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
-        val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
-
-        var sourceIndex = if (sourceIsStatic) 0 else 1
-        var targetIndex = if (targetIsStatic) 0 else 1
-
-        val minParams = minOf(sourceParamTypes.size, targetParamTypes.size)
-
-        // 映射相同位置的参数
-        for (i in 0 until minParams) {
-            if (sourceIndex != 0 || sourceIsStatic) {
-                map[sourceIndex] = targetIndex
-            }
-
-            sourceIndex += sourceParamTypes[i].size
-            targetIndex += targetParamTypes[i].size
-        }
-
-        return map
     }
 
     /**
@@ -695,55 +658,6 @@ class CopyInjector(
                         }
                     }
                 }
-            }
-        }
-    }
-
-    /**
-     * Kotlin object 的非 @JvmStatic 方法体内，ALOAD 0 是 object receiver，而不是目标类 this。
-     *
-     * Shadow/Copy 调用已经在前一步改写到目标类，剩余 owner 仍为 ASM 类的实例调用需要继续通过 INSTANCE 调用。
-     */
-    private fun adaptKotlinObjectSelfReceivers(target: MethodNode) {
-        if (!isKotlinObject()) {
-            return
-        }
-
-        val asmClassName = asmInfo.asmClass.type.internalName
-        val instructions = target.instructions
-        val insns = instructions.toArray()
-        val frames =
-            Analyzer(SourceInterpreter()).analyze(asmClassName, target)
-
-        for (index in insns.indices) {
-            val insn = insns[index]
-            if (insn !is MethodInsnNode ||
-                insn.owner != asmClassName ||
-                insn.opcode == Opcodes.INVOKESTATIC ||
-                insn.name == "<init>"
-            ) {
-                continue
-            }
-
-            val frame = frames[index] ?: continue
-            val argumentSlots = Type.getArgumentTypes(insn.desc).sumOf { it.size }
-            val receiverIndex = frame.stackSize - argumentSlots - 1
-            if (receiverIndex < 0) {
-                continue
-            }
-
-            val receiverSource = frame.getStack(receiverIndex).insns.singleOrNull()
-            if (receiverSource is VarInsnNode &&
-                receiverSource.opcode == Opcodes.ALOAD &&
-                receiverSource.`var` == 0
-            ) {
-                instructions[receiverSource] =
-                    FieldInsnNode(
-                        Opcodes.GETSTATIC,
-                        asmClassName,
-                        "INSTANCE",
-                        "L$asmClassName;",
-                    )
             }
         }
     }

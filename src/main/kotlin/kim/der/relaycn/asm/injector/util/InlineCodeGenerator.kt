@@ -10,8 +10,6 @@ import kim.der.relaycn.asm.data.AsmInfo
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import org.objectweb.asm.tree.analysis.Analyzer
-import org.objectweb.asm.tree.analysis.SourceInterpreter
 import kim.der.relaycn.asm.data.MixinMethod
 import kim.der.relaycn.asm.data.MixinAnnotations
 
@@ -137,12 +135,21 @@ object InlineCodeGenerator {
         // 转换目标字段以及 Shadow/Copy 方法引用
         transformMemberReferences(il, asmInfo, targetClassName, copyMethodNames)
         normalizeInlineReturns(il)
-        adaptKotlinObjectSelfReceivers(il, target, asmInfo, targetClassName)
+        val blocks = cloneTryCatchBlocks(asmMethodNode.tryCatchBlocks, labelMap)
+        if (HandlerInstances.needsSelfRemap(asmMethodNode, target, asmInfo.asmClass)) {
+            // 分析时保留异常入口，临时补齐正常出口，避免把临时返回指令写入目标方法。
+            val body = MethodNode(target.access, target.name, target.desc, null, null)
+            body.instructions = il
+            body.tryCatchBlocks.addAll(blocks)
+            val exits = appendSyntheticReturnForAnalysis(il, Type.getReturnType(target.desc))
+            try {
+                HandlerInstances.remapSelfCalls(body, asmInfo.asmClass.internalName)
+            } finally {
+                exits.forEach { il.remove(it) }
+            }
+        }
 
-        return InlineCode(
-            instructions = il,
-            tryCatchBlocks = cloneTryCatchBlocks(asmMethodNode.tryCatchBlocks, labelMap),
-        )
+        return InlineCode(il, blocks)
     }
 
     private fun cloneTryCatchBlocks(
@@ -212,7 +219,7 @@ object InlineCodeGenerator {
         val targetParamSlots = calculateParamSlots(target)
 
         // 构建参数索引映射
-        val indexMap = buildParameterIndexMap(source, target, sourceParamTypes, targetParamTypes)
+        val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
 
         // 调整所有局部变量索引
         val insns = il.toArray()
@@ -275,76 +282,6 @@ object InlineCodeGenerator {
         }
     }
 
-    /**
-     * Kotlin object 的非 @JvmStatic 方法体内，ALOAD 0 是 object receiver，而不是目标类 this。
-     *
-     * Shadow/Copy 调用已经在前一步改写到目标类，剩余 owner 仍为 ASM 类的实例调用需要继续通过 INSTANCE 调用。
-     */
-    private fun adaptKotlinObjectSelfReceivers(
-        il: InsnList,
-        target: MethodNode,
-        asmInfo: AsmInfo,
-        targetClassName: String,
-    ) {
-        if (HandlerInstances.singletonField(asmInfo.asmClass) == null) {
-            return
-        }
-
-        val asmClassName = asmInfo.asmClass.type.internalName
-        val insns = il.toArray()
-        val syntheticReturnInsns = appendSyntheticReturnForAnalysis(il, Type.getReturnType(target.desc))
-        val frames =
-            try {
-                val tempMethod =
-                    MethodNode(
-                        target.access,
-                        target.name,
-                        target.desc,
-                        target.signature,
-                        target.exceptions?.toTypedArray(),
-                    )
-                tempMethod.instructions = il
-                tempMethod.maxLocals = calculateMaxLocals(target, il)
-                tempMethod.maxStack = calculateMaxStackUpperBound(target, il)
-
-                Analyzer(SourceInterpreter()).analyze(targetClassName, tempMethod)
-            } finally {
-                syntheticReturnInsns.forEach { il.remove(it) }
-            }
-
-        for (index in insns.indices) {
-            val insn = insns[index]
-            if (insn !is MethodInsnNode ||
-                insn.owner != asmClassName ||
-                insn.opcode == Opcodes.INVOKESTATIC ||
-                insn.name == "<init>"
-            ) {
-                continue
-            }
-
-            val frame = frames[index] ?: continue
-            val argumentSlots = Type.getArgumentTypes(insn.desc).sumOf { it.size }
-            val receiverIndex = frame.stackSize - argumentSlots - 1
-            if (receiverIndex < 0) {
-                continue
-            }
-
-            val receiverSource = frame.getStack(receiverIndex).insns.singleOrNull()
-            if (receiverSource is VarInsnNode &&
-                receiverSource.opcode == Opcodes.ALOAD &&
-                receiverSource.`var` == 0
-            ) {
-                il[receiverSource] =
-                    FieldInsnNode(
-                        Opcodes.GETSTATIC,
-                        asmClassName,
-                        "INSTANCE",
-                        "L$asmClassName;",
-                    )
-            }
-        }
-    }
-
     private fun appendSyntheticReturnForAnalysis(
         il: InsnList,
         returnType: Type,
@@ -364,31 +301,6 @@ object InlineCodeGenerator {
         return nodes
     }
 
-    private fun calculateMaxLocals(
-        target: MethodNode,
-        il: InsnList,
-    ): Int {
-        var maxLocals = calculateParamSlots(target)
-
-        for (insn in il.toArray()) {
-            if (insn is VarInsnNode) {
-                val size =
-                    when (insn.opcode) {
-                        Opcodes.LLOAD, Opcodes.LSTORE, Opcodes.DLOAD, Opcodes.DSTORE -> 2
-                        else -> 1
-                    }
-                maxLocals = maxOf(maxLocals, insn.`var` + size)
-            }
-        }
-
-        return maxOf(1, maxLocals)
-    }
-
-    private fun calculateMaxStackUpperBound(
-        target: MethodNode,
-        il: InsnList,
-    ): Int = minOf(65535, maxOf(target.maxStack, il.size() * 2 + 8))
-
     /**
      * 计算参数占用的局部变量槽数
      */
@@ -402,38 +314,6 @@ object InlineCodeGenerator {
         }
 
         return slots
-    }
-
-    /**
-     * 构建参数索引映射
-     */
-    private fun buildParameterIndexMap(
-        source: MethodNode,
-        target: MethodNode,
-        sourceParamTypes: Array<Type>,
-        targetParamTypes: Array<Type>,
-    ): Map<Int, Int> {
-        val map = mutableMapOf<Int, Int>()
-
-        val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
-        val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
-
-        var sourceIndex = if (sourceIsStatic) 0 else 1
-        var targetIndex = if (targetIsStatic) 0 else 1
-
-        val minParams = minOf(sourceParamTypes.size, targetParamTypes.size)
-
-        // 映射相同位置的参数
-        for (i in 0 until minParams) {
-            if (sourceIndex != 0 || sourceIsStatic) {
-                map[sourceIndex] = targetIndex
-            }
-
-            sourceIndex += sourceParamTypes[i].size
-            targetIndex += targetParamTypes[i].size
-        }
-
-        return map
     }
 
     /**

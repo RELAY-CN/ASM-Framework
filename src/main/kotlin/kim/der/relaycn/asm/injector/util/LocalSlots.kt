@@ -10,12 +10,31 @@ import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.VarInsnNode
 
 /**
- * 查找临时槽起点，同时考虑原方法和此前尚未写回 maxLocals 的注入指令。
+ * 计算方法体复制时的参数槽映射，以及注入临时变量时的可用槽起点。
  *
  * @author Codex
  * @date 2026-12-06
  */
 internal object LocalSlots {
+    /** 复制方法体时只映射共有的参数前缀。两端都是实例方法时 this 保持在槽 0。 */
+    fun parameterMap(
+        source: MethodNode,
+        target: MethodNode,
+        sourceTypes: Array<Type>,
+        targetTypes: Array<Type>,
+    ): Map<Int, Int> {
+        val slots = mutableMapOf<Int, Int>()
+        var from = if (source.access and Opcodes.ACC_STATIC == 0) 1 else 0
+        var to = if (target.access and Opcodes.ACC_STATIC == 0) 1 else 0
+        if (from == 1 && to == 1) slots[0] = 0
+        for (i in 0 until minOf(sourceTypes.size, targetTypes.size)) {
+            slots[from] = to
+            from += sourceTypes[i].size
+            to += targetTypes[i].size
+        }
+        return slots
+    }
+
     /**
      * 单次扫描参数、调试表及实际变量指令，不修改方法。
      *

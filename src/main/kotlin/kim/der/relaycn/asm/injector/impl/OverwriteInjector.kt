@@ -10,13 +10,13 @@ import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
+import kim.der.relaycn.asm.injector.util.HandlerInstances
+import kim.der.relaycn.asm.injector.util.LocalSlots
 import kim.der.relaycn.asm.injector.util.MixinFieldReferences
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import org.objectweb.asm.tree.analysis.Analyzer
-import org.objectweb.asm.tree.analysis.SourceInterpreter
 import kim.der.relaycn.asm.data.MixinMethod
 import kim.der.relaycn.asm.data.MixinAnnotations
 
@@ -59,7 +59,10 @@ class OverwriteInjector(
 
         // 清空目标方法
         target.instructions.clear()
-        target.localVariables.clear()
+        // ASM 为抽象方法保留空引用，替换实现时需要新的局部变量表和作用域。
+        target.localVariables = mutableListOf()
+        target.visibleLocalVariableAnnotations = null
+        target.invisibleLocalVariableAnnotations = null
         target.tryCatchBlocks.clear()
         target.parameters = null
 
@@ -74,8 +77,9 @@ class OverwriteInjector(
         if (targetClassName != null) {
             transformMemberReferences(target, targetClassName)
         }
-        recalculateMaxLocals(target)
-        adaptKotlinObjectSelfReceivers(target)
+        if (HandlerInstances.needsSelfRemap(asmMethodNode, target, asmInfo.asmClass)) {
+            HandlerInstances.remapSelfCalls(target, asmInfo.asmClass.internalName)
+        }
 
         // 重新计算 maxLocals，确保包含所有使用的局部变量
         recalculateMaxLocals(target)
@@ -224,10 +228,6 @@ class OverwriteInjector(
         val targetParamTypes = Type.getArgumentTypes(target.desc)
 
         val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
-        val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
-
-        val sourceFirstVar = if (sourceIsStatic) 0 else 1
-        val targetFirstVar = if (targetIsStatic) 0 else 1
 
         // 计算源方法和目标方法的参数占用的局部变量数
         val sourceParamSlots = calculateParamSlots(source)
@@ -247,10 +247,10 @@ class OverwriteInjector(
             }
 
             // 局部变量在参数区域，使用映射表来确保正确映射
-            val indexMap = buildParameterIndexMap(source, target, sourceParamTypes, targetParamTypes)
+            val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
             val newIndex =
                 indexMap[localVar.index] ?: run {
-                    // 如果映射表中没有（比如 this 参数），跳过
+                    // 目标未声明的尾部参数不写入调试表。
                     return false
                 }
 
@@ -330,6 +330,7 @@ class OverwriteInjector(
                         il.add(InsnNode(if (sourceReturnType.size == 2) Opcodes.POP2 else Opcodes.POP))
                         il.add(InsnNode(Opcodes.RETURN))
                     } else if (sourceReturnType == Type.VOID_TYPE) {
+                        target.maxStack = maxOf(target.maxStack, targetReturnType.size)
                         loadDefaultValue(il, targetReturnType)
                         il.add(InsnNode(targetOpcode))
                     } else {
@@ -392,7 +393,7 @@ class OverwriteInjector(
         val paramDiff = targetParamSlots - sourceParamSlots
 
         // 构建完整的索引映射（包括参数区域和非参数区域）
-        val indexMap = buildParameterIndexMap(source, target, sourceParamTypes, targetParamTypes)
+        val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
 
         // 遍历所有指令，调整局部变量索引
         val instructions = target.instructions
@@ -474,9 +475,7 @@ class OverwriteInjector(
                     // 参数区域：使用映射表
                     val mapped = indexMap[oldIndex]
                     if (mapped == null) {
-                        // 如果映射表中没有（比如 this 参数），这是一个严重错误
-                        // 但我们已经处理了 this 参数的情况（oldIndex == 0），所以这不应该发生
-                        // 如果确实发生了，说明映射表构建有问题
+                        // 源方法实际读取了目标没有提供的参数，不能生成有效的方法体。
                         throw IllegalStateException(
                             "Local variable index $oldIndex not found in parameter index map. " +
                                 "Source is static: $sourceIsStatic, Target is static: $targetIsStatic, " +
@@ -519,44 +518,6 @@ class OverwriteInjector(
         for (insn in toRemove) {
             instructions.remove(insn)
         }
-    }
-
-    /**
-     * 构建参数索引映射
-     */
-    private fun buildParameterIndexMap(
-        source: MethodNode,
-        target: MethodNode,
-        sourceParamTypes: Array<Type>,
-        targetParamTypes: Array<Type>,
-    ): Map<Int, Int> {
-        val map = mutableMapOf<Int, Int>()
-
-        val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
-        val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
-
-        var sourceIndex = if (sourceIsStatic) 0 else 1
-        var targetIndex = if (targetIsStatic) 0 else 1
-
-        val minParams = minOf(sourceParamTypes.size, targetParamTypes.size)
-
-        // 映射相同位置的参数
-        // 注意：源方法的 this 参数（索引 0，如果是实例方法）不应该被映射
-        for (i in 0 until minParams) {
-            val sourceType = sourceParamTypes[i]
-            val targetType = targetParamTypes[i]
-
-            // 只有当源索引不是 this 参数时才映射
-            if (sourceIndex != 0 || sourceIsStatic) {
-                map[sourceIndex] = targetIndex
-            }
-
-            // 使用 getSize() 方法，与 ASM 框架保持一致
-            sourceIndex += sourceType.size
-            targetIndex += targetType.size
-        }
-
-        return map
     }
 
     /**
@@ -701,55 +662,6 @@ class OverwriteInjector(
         // 确保 maxLocals 至少为 1（即使是静态方法也可能有局部变量）
         // 并且不超过有效范围
         target.maxLocals = maxOf(1, minOf(maxIndex, 65535))
-    }
-
-    /**
-     * Kotlin object 的非 @JvmStatic 方法体内，ALOAD 0 是 object receiver，而不是目标类 this。
-     *
-     * Shadow/Copy 调用已经在前一步改写到目标类，剩余 owner 仍为 ASM 类的实例调用需要继续通过 INSTANCE 调用。
-     */
-    private fun adaptKotlinObjectSelfReceivers(target: MethodNode) {
-        if (!isKotlinObject()) {
-            return
-        }
-
-        val asmClassName = asmInfo.asmClass.type.internalName
-        val instructions = target.instructions
-        val insns = instructions.toArray()
-        val frames =
-            Analyzer(SourceInterpreter()).analyze(asmClassName, target)
-
-        for (index in insns.indices) {
-            val insn = insns[index]
-            if (insn !is MethodInsnNode ||
-                insn.owner != asmClassName ||
-                insn.opcode == Opcodes.INVOKESTATIC ||
-                insn.name == "<init>"
-            ) {
-                continue
-            }
-
-            val frame = frames[index] ?: continue
-            val argumentSlots = Type.getArgumentTypes(insn.desc).sumOf { it.size }
-            val receiverIndex = frame.stackSize - argumentSlots - 1
-            if (receiverIndex < 0) {
-                continue
-            }
-
-            val receiverSource = frame.getStack(receiverIndex).insns.singleOrNull()
-            if (receiverSource is VarInsnNode &&
-                receiverSource.opcode == Opcodes.ALOAD &&
-                receiverSource.`var` == 0
-            ) {
-                instructions[receiverSource] =
-                    FieldInsnNode(
-                        Opcodes.GETSTATIC,
-                        asmClassName,
-                        "INSTANCE",
-                        "L$asmClassName;",
-                    )
-            }
-        }
     }
 
     /**

@@ -31,6 +31,13 @@ private class ReturnSubtype : HiddenReturnType()
 class CopiedMethodReturnTest {
     class Target {
         fun text(value: Any?): String = "original: $value"
+        fun count(): Long = -1
+        fun ratio(): Double = -1.0
+        fun size(): Int = -1
+        fun weight(): Float = -1f
+        fun name(): String? = "original"
+        fun dropInt() { error("original") }
+        fun dropDouble() { error("original") }
     }
 
     @AsmMixin(TARGET)
@@ -46,6 +53,52 @@ class CopiedMethodReturnTest {
     private class WideningCopy {
         @Copy(WIDEN_METHOD)
         fun widen(value: ReturnSubtype?): ReturnSubtype? = value
+    }
+
+    @AsmMixin(TARGET)
+    object Defaults {
+        @Copy("copiedCount()J") fun copyLong() = Unit
+        @Copy("copiedRatio()D") fun copyDouble() = Unit
+        @Copy("copiedSize()I") fun copyInt() = Unit
+        @Copy("copiedWeight()F") fun copyFloat() = Unit
+        @Copy("copiedName()[I") fun copyArray() = Unit
+        @Copy("copiedDropInt()V") fun copyDropInt() = 42
+        @Copy("copiedDropDouble()V") fun copyDropDouble() = 2.5
+    }
+
+    @AsmMixin(TARGET)
+    object OverwriteDefaults {
+        @Overwrite("count()J") fun count() = Unit
+        @Overwrite("ratio()D") fun ratio() = Unit
+        @Overwrite("size()I") fun size() = Unit
+        @Overwrite("weight()F") fun weight() = Unit
+        @Overwrite("name()Ljava/lang/String;") fun name() = Unit
+        @Overwrite("dropInt()V") fun dropInt() = 42
+        @Overwrite("dropDouble()V") fun dropDouble() = 2.5
+    }
+
+    @Test
+    fun copyAdaptsEmptyBodiesAndDiscardsSingleAndDoubleSlotValues() {
+        val instance = transform(Defaults::class.java)
+        assertEquals(0L, TestReflection.invoke(instance, "copiedCount()J"))
+        assertEquals(0.0, TestReflection.invoke(instance, "copiedRatio()D"))
+        assertEquals(0, TestReflection.invoke(instance, "copiedSize()I"))
+        assertEquals(0f, TestReflection.invoke(instance, "copiedWeight()F"))
+        assertNull(TestReflection.invoke(instance, "copiedName()[I"))
+        assertNull(TestReflection.invoke(instance, "copiedDropInt()V"))
+        assertNull(TestReflection.invoke(instance, "copiedDropDouble()V"))
+    }
+
+    @Test
+    fun overwriteAdaptsEmptyBodiesAndDiscardsSingleAndDoubleSlotValues() {
+        val instance = transform(OverwriteDefaults::class.java)
+        assertEquals(0L, TestReflection.invoke(instance, "count()J"))
+        assertEquals(0.0, TestReflection.invoke(instance, "ratio()D"))
+        assertEquals(0, TestReflection.invoke(instance, "size()I"))
+        assertEquals(0f, TestReflection.invoke(instance, "weight()F"))
+        assertNull(TestReflection.invoke(instance, "name()Ljava/lang/String;"))
+        assertNull(TestReflection.invoke(instance, "dropInt()V"))
+        assertNull(TestReflection.invoke(instance, "dropDouble()V"))
     }
 
     @Test
