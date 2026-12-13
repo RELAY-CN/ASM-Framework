@@ -8,19 +8,24 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AnnotationNode
 import org.objectweb.asm.tree.ClassNode
+import java.util.Collections
 
 /**
  * 从 classfile 解码注解及其默认值，不创建反射代理、不解析 Class 或 Kotlin KClass。
  *
  * 默认值只取自注解类型的方法 `AnnotationDefault`，嵌套注解也使用同一个来源。
  * 缓存只属于此解析器，调用方应与一次注册或转换共用其生命周期。
+ * 同一实例串行读取，包含对 [source] 的访问；缺失的定义可在补齐后重试。
  *
  * @param source 包含注解定义的 classfile 来源
  * @author Codex
  * @date 2026-12-07
  */
 class ClassFileAnnotations(private val source: ClassFileSource) {
-    private data class Member(val type: Type, val default: Any?)
+    private class Member(val type: Type, val rawDefault: Any?) {
+        var decodedDefault: Any? = null
+    }
+
     private val definitions = HashMap<String, Map<String, Member>>()
 
     /**
@@ -29,6 +34,7 @@ class ClassFileAnnotations(private val source: ClassFileSource) {
      * @param annotation 可见或不可见的 ASM 注解节点
      * @return 与节点解耦的只读注解值
      */
+    @Synchronized
     fun read(annotation: AnnotationNode): Values = read(annotation, HashSet())
 
     private fun read(annotation: AnnotationNode, active: MutableSet<AnnotationNode>): Values {
@@ -46,20 +52,30 @@ class ClassFileAnnotations(private val source: ClassFileSource) {
                 method.name to Member(Type.getReturnType(method.desc), method.annotationDefault)
             }
         }
-        val supplied = linkedMapOf<String, Any>()
+        // 校验完使用处的全部成员后，按定义顺序原地解码，避免为结果再分配一张表。
+        val members = HashMap<String, Any>(definition.size)
         val values = annotation.values.orEmpty()
         require(values.size % 2 == 0) { "Unpaired annotation values: ${annotation.desc}" }
         for (index in values.indices step 2) {
             val name = values[index] as? String ?: error("Invalid annotation member name: ${annotation.desc}")
             require(name in definition) { "Unknown annotation member ${annotation.desc}.$name" }
-            require(supplied.put(name, values[index + 1]) == null) { "Duplicate annotation member ${annotation.desc}.$name" }
+            val value = requireNotNull(values[index + 1]) { "Null annotation member ${annotation.desc}.$name" }
+            require(members.put(name, value) == null) { "Duplicate annotation member ${annotation.desc}.$name" }
         }
         check(active.add(annotation)) { "Cyclic annotation default: ${annotation.desc}" }
         return try {
-            Values(annotation.desc, definition.mapValues { (name, member) ->
-                val raw = supplied[name] ?: member.default ?: error("Missing annotation member ${annotation.desc}.$name")
-                decode(member.type, raw, active)
-            })
+            for ((name, member) in definition) {
+                val value = members[name]
+                members[name] = when {
+                    value != null -> decode(member.type, value, active)
+                    member.rawDefault == null -> error("Missing annotation member ${annotation.desc}.$name")
+                    // 默认值属于注解定义；完整解码后才共享，覆盖值和解析失败均不进入缓存。
+                    else -> member.decodedDefault ?: decode(member.type, member.rawDefault, active).also {
+                        member.decodedDefault = it
+                    }
+                }
+            }
+            Values(annotation.desc, members)
         } finally {
             active.remove(annotation)
         }
@@ -67,19 +83,28 @@ class ClassFileAnnotations(private val source: ClassFileSource) {
 
     private fun decode(type: Type, value: Any, active: MutableSet<AnnotationNode>): Any = when (type.sort) {
         Type.ARRAY -> {
-            val elements = when (value) {
-                is List<*> -> value
-                is BooleanArray -> value.toList()
-                is ByteArray -> value.toList()
-                is CharArray -> value.toList()
-                is ShortArray -> value.toList()
-                is IntArray -> value.toList()
-                is LongArray -> value.toList()
-                is FloatArray -> value.toList()
-                is DoubleArray -> value.toList()
-                else -> error("Invalid annotation array for $type")
+            // ASM 的列表需逐项校验；直接传入的 JVM 数组即使为空也保留分量类型。
+            val elements = if (value is List<*>) {
+                if (value.isEmpty()) {
+                    emptyList()
+                } else {
+                    val component = Type.getType(type.descriptor.substring(1))
+                    value.map { decode(component, requireNotNull(it), active) }
+                }
+            } else {
+                requireNotNull(when (type.descriptor) {
+                    "[Z" -> (value as? BooleanArray)?.toList()
+                    "[B" -> (value as? ByteArray)?.toList()
+                    "[C" -> (value as? CharArray)?.toList()
+                    "[S" -> (value as? ShortArray)?.toList()
+                    "[I" -> (value as? IntArray)?.toList()
+                    "[J" -> (value as? LongArray)?.toList()
+                    "[F" -> (value as? FloatArray)?.toList()
+                    "[D" -> (value as? DoubleArray)?.toList()
+                    else -> null
+                }) { "Invalid annotation array for $type" }
             }
-            elements.map { decode(Type.getType(type.descriptor.substring(1)), requireNotNull(it), active) }
+            if (elements.isEmpty()) emptyList<Any>() else Collections.unmodifiableList(elements)
         }
         Type.OBJECT -> when {
             type.internalName == "java/lang/String" -> {
