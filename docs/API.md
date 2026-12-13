@@ -937,7 +937,8 @@ handler 先接收已经读取出的元素值，不接收数组引用或索引，
 
 `THROW` 模式匹配 `ATHROW` 前即将抛出的异常对象。handler 先接收 `Throwable`，并可继续接收目标方法参数前缀；返回 `true` 时恢复原异常并继续原 `ATHROW`，返回 `false` 时跳过该 `ATHROW` 并继续后续字节码。`At.target` 可写异常类型 internal name 或 binary name，只匹配 `ATHROW` 前一条真实指令为同类型 `<init>` 的直接构造异常；省略时会按 handler 签名筛选兼容抛异常候选。`THROW` 模式同样可用 `slice.from` / `slice.to` 把候选抛异常点限制在一段 `INVOKE`、`FIELD`、`FIELD_ASSIGN` 或 `CONSTANT` 边界之间。
 
-跳过 `ATHROW` 会新增一条继续执行的路径。如果这条路径越过方法末尾，或与后续指令要求的操作数栈不兼容，转换器会拒绝这次转换。
+跳过 `ATHROW` 会新增一条继续执行的路径。如果这条路径越过方法末尾，或合流后的栈高度、引用类型与后续指令不兼容，转换器会拒绝这次转换。
+验证使用当前 `ClassHierarchy`，缺失必要的依赖 classfile 会导致转换失败。直接调用注入器工厂处理实例方法时，请传入 `ClassHierarchy(source, node)` 或提供唯一的目标类名。
 可用 `ordinal` 或 `slice` 限定抛出点。只需观察逸出异常时，使用 `EXCEPTION_EXIT` 和 `@Thrown`。
 
 `@WrapWithCondition` 会统计实际插入条件判断的操作点数量。未设置 `ordinal` 时，普通方法调用、

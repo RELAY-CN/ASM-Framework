@@ -21,6 +21,9 @@ import org.objectweb.asm.tree.ClassNode
  * @date 2026-12-07
  */
 class ClassHierarchy(internal val source: ClassFileSource, private val current: ClassNode? = null) {
+    /** 直接使用注入器工厂时，路径匹配的注册信息可能没有唯一目标。 */
+    internal val currentClassName: String? get() = current?.name
+
     private val headers: MutableMap<String, ClassHeader> =
         (source as? LoaderClassFileSource)?.headers ?: HashMap()
 

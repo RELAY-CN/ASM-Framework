@@ -16,7 +16,6 @@ import org.objectweb.asm.tree.analysis.Analyzer
 import org.objectweb.asm.tree.analysis.AnalyzerException
 import org.objectweb.asm.tree.analysis.BasicValue
 import org.objectweb.asm.tree.analysis.Frame
-import org.objectweb.asm.tree.analysis.SimpleVerifier
 import org.objectweb.asm.tree.analysis.SourceInterpreter
 import org.objectweb.asm.tree.analysis.SourceValue
 
@@ -63,7 +62,7 @@ internal object ParameterBindingValidator {
         if (loads.isEmpty()) {
             return
         }
-        val verifier = BindingVerifier(owner, hierarchy)
+        val verifier = BindingVerifier(hierarchy)
         val frames = try {
             Analyzer(verifier).analyzeAndComputeMaxs(owner.name, method)
         } catch (failure: AnalyzerException) {
@@ -102,42 +101,7 @@ internal object ParameterBindingValidator {
         origin: AbstractInsnNode,
     ): Boolean = frame?.getLocal(slot)?.insns?.let { it.size == 1 && origin in it } == true
 
-    private class BindingVerifier(owner: ClassNode, private val hierarchy: ClassHierarchy) : SimpleVerifier(
-        Opcodes.ASM9,
-        Type.getObjectType(owner.name),
-        owner.superName?.let(Type::getObjectType),
-        owner.interfaces.map(Type::getObjectType),
-        owner.access and Opcodes.ACC_INTERFACE != 0,
-    ) {
-        override fun isInterface(type: Type): Boolean = hierarchy.isInterface(type)
-
-        override fun getSuperClass(type: Type): Type? = hierarchy.superClass(type)
-
-        override fun isAssignableFrom(expected: Type, actual: Type): Boolean =
-            hierarchy.isAssignableFrom(expected, actual)
-
-        override fun getClass(type: Type): Class<*> = error("Unexpected reflective verification of $type")
-
-        override fun isSubTypeOf(value: BasicValue, expected: BasicValue): Boolean {
-            val expectedType = expected.type ?: return value == expected
-            val actual = value.type ?: return false
-            return acceptsInstructionType(expectedType, actual)
-        }
-
-        private fun acceptsInstructionType(expected: Type, actual: Type): Boolean {
-            if (expected == actual) return true
-            if (expected.sort != Type.OBJECT && expected.sort != Type.ARRAY) return false
-            if (actual == NULL_TYPE) return true
-            if (actual.sort != Type.OBJECT && actual.sort != Type.ARRAY) return false
-            if (expected.sort == Type.ARRAY) {
-                return actual.sort == Type.ARRAY && acceptsInstructionType(
-                    Type.getType(expected.descriptor.substring(1)), Type.getType(actual.descriptor.substring(1)),
-                )
-            }
-            // 普通 JVM 指令允许接口宽松验证；显式绑定在 accepts 中逐分支严格检查。
-            return isAssignableFrom(expected, actual) || isInterface(expected)
-        }
-
+    private class BindingVerifier(hierarchy: ClassHierarchy) : ClassFileVerifier(hierarchy) {
         override fun newValue(type: Type?): BasicValue? {
             val value = super.newValue(type) ?: return null
             return if (value.isReference) ReferenceValue(value.type, setOf(value.type)) else value

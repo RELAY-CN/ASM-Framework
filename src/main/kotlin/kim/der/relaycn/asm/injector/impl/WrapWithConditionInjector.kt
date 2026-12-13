@@ -14,6 +14,7 @@ import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
+import kim.der.relaycn.asm.injector.util.ClassFileVerifier
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
@@ -37,7 +38,7 @@ import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
 import org.objectweb.asm.tree.analysis.Analyzer
 import org.objectweb.asm.tree.analysis.AnalyzerException
-import org.objectweb.asm.tree.analysis.BasicVerifier
+import org.objectweb.asm.tree.analysis.BasicValue
 import kim.der.relaycn.asm.data.MixinMethod
 import kim.der.relaycn.asm.data.MixinAnnotations
 
@@ -1311,8 +1312,7 @@ class WrapWithConditionInjector(
      */
     private fun injectThrow(target: MethodNode): Int {
         val normalizedTarget = at.target.replace('.', '/')
-        val inferTarget = normalizedTarget.isEmpty()
-        var injectionCount = 0
+        val matches = mutableListOf<AbstractInsnNode>()
         var matchedOrdinal = 0
         val insns = target.instructions.toArray()
         val (sliceStartIndex, sliceEndIndex) = resolveSliceRange(insns)
@@ -1324,51 +1324,53 @@ class WrapWithConditionInjector(
             if (insn.opcode != Opcodes.ATHROW) {
                 continue
             }
-            if (!inferTarget && directThrownTypeInternalName(insn) != normalizedTarget) {
-                continue
-            }
-            if (inferTarget && !isThrowHandlerCompatible(target)) {
+            if (normalizedTarget.isNotEmpty() && directThrownTypeInternalName(insn) != normalizedTarget) {
                 continue
             }
 
-            val currentOrdinal = matchedOrdinal++
-            if (!matchesOrdinal(currentOrdinal)) {
-                continue
+            if (matchesOrdinal(matchedOrdinal++)) {
+                matches.add(insn)
             }
+        }
+        if (matches.isEmpty()) return 0
 
-            val targetParamCount = validateThrowHandlerSignature(target)
+        // 同一方法的所有抛出点都传递 Throwable 和相同的形参前缀，签名只需校验一次。
+        val targetParamCount = throwHandlerParameterCount(target) ?: return 0
+        // 静态方法没有 this 槽，Analyzer 不会使用 owner。实例方法必须知道真实的接收者类型。
+        val owner = hierarchy.currentClassName ?: asmInfo.targetClassName ?: asmInfo.targets.singleOrNull() ?: run {
+            require(target.access and Opcodes.ACC_STATIC != 0) { "Cannot determine owner of ${target.name}${target.desc}" }
+            "java/lang/Object"
+        }
+        for (insn in matches) {
             val skipOriginalLabel = LabelNode()
             val il = buildThrowConditionWrapper(target, targetParamCount, skipOriginalLabel)
             target.instructions.insertBefore(insn, il)
             target.instructions.insert(insn, skipOriginalLabel)
-            injectionCount++
         }
 
-        // ATHROW 原本没有正常后继。新增跳转可能越过方法末尾，也可能进入要求不同栈高度的分支。
-        // 全部命中处理后只分析一次，BasicVerifier 不加载目标类。
-        if (injectionCount > 0) {
-            try {
-                Analyzer(BasicVerifier()).analyzeAndComputeMaxs(asmInfo.targetClassName ?: asmInfo.asmClass.internalName, target)
-            } catch (failure: AnalyzerException) {
-                throw IllegalArgumentException(
-                    "@WrapWithCondition cannot skip ATHROW in ${target.name}${target.desc}: ${failure.message}",
-                    failure,
-                )
-            }
+        // ATHROW 原本没有正常后继。全部改写后只分析一次，检查新增路径的栈高度和引用类型。
+        try {
+            Analyzer(ThrowVerifier(hierarchy)).analyzeAndComputeMaxs(owner.replace('.', '/'), target)
+        } catch (failure: AnalyzerException) {
+            throw IllegalArgumentException(
+                "@WrapWithCondition cannot skip ATHROW in ${target.name}${target.desc}: ${failure.message}",
+                failure,
+            )
         }
-        return injectionCount
+        return matches.size
     }
 
-    /**
-     * 判断 handler 是否兼容候选异常抛出操作。
-     *
-     * 该方法用于目标推断模式，签名不兼容候选不会计入 ordinal 或命中数。
-     *
-     * @param target 目标方法
-     * @return handler 可条件包裹异常抛出时返回 `true`
-     */
-    private fun isThrowHandlerCompatible(target: MethodNode): Boolean =
-        runCatching { validateThrowHandlerSignature(target) }.isSuccess
+    private class ThrowVerifier(hierarchy: ClassHierarchy) : ClassFileVerifier(hierarchy) {
+        private val throwable = BasicValue(THROWABLE_TYPE)
+
+        override fun unaryOperation(insn: AbstractInsnNode, value: BasicValue): BasicValue? {
+            // ASM 对 ATHROW 只要求引用，JVM 还要求合流后的类型可赋给 Throwable。
+            if (insn.opcode == Opcodes.ATHROW && !isSubTypeOf(value, throwable)) {
+                throw AnalyzerException(insn, "Invalid ATHROW operand", THROWABLE_TYPE, value)
+            }
+            return super.unaryOperation(insn, value)
+        }
+    }
 
     /**
      * 构造普通方法调用条件包裹的前置指令序列。
@@ -2071,7 +2073,6 @@ class WrapWithConditionInjector(
         skipOriginalLabel: LabelNode,
     ): InsnList {
         val il = InsnList()
-        val throwableType = Type.getObjectType("java/lang/Throwable")
         val throwableIndex = nextLocalIndex(target)
 
         il.add(VarInsnNode(Opcodes.ASTORE, throwableIndex))
@@ -2977,35 +2978,40 @@ class WrapWithConditionInjector(
      * 其余参数会被解释为目标方法开头的参数前缀。
      *
      * @param target 目标方法
-     * @return handler 追加接收的目标方法参数数量
-     * @throws IllegalArgumentException handler 返回值、异常参数或追加目标参数不兼容时抛出
+     * @return handler 追加接收的目标方法参数数量，推断时签名不匹配返回 null
+     * @throws IllegalArgumentException 显式指定异常类型且 handler 签名不兼容
      */
-    private fun validateThrowHandlerSignature(target: MethodNode): Int {
-        val returnType = Type.getReturnType(asmMethod.descriptor)
+    private fun throwHandlerParameterCount(target: MethodNode): Int? {
+        // 只将确定的签名不匹配视为未命中。读取依赖失败时必须保留原始错误。
+        fun mismatch(message: String): Int? {
+            require(at.target.isEmpty()) { message }
+            return null
+        }
+
+        val returnType = asmMethod.returnType
         if (returnType.sort != Type.BOOLEAN) {
-            throw IllegalArgumentException(
+            return mismatch(
                 "@WrapWithCondition handler ${asmMethod.name} must return boolean, actual $returnType",
             )
         }
 
-        val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
-        val throwableType = Type.getObjectType("java/lang/Throwable")
+        val actualParams = asmMethod.parameterTypes
         if (actualParams.isEmpty()) {
-            throw IllegalArgumentException(
+            return mismatch(
                 "@WrapWithCondition THROW handler ${asmMethod.name} must receive original throwable",
             )
         }
-        if (!isHandlerParameterCompatible(throwableType, actualParams[0])) {
-            throw IllegalArgumentException(
+        if (!isHandlerParameterCompatible(THROWABLE_TYPE, actualParams[0])) {
+            return mismatch(
                 "@WrapWithCondition handler ${asmMethod.name} parameter #0 mismatch: " +
-                    "expected $throwableType, actual ${actualParams[0]}",
+                    "expected $THROWABLE_TYPE, actual ${actualParams[0]}",
             )
         }
 
         val targetParamTypes = Type.getArgumentTypes(target.desc)
         val requestedTargetParamCount = actualParams.size - 1
         if (requestedTargetParamCount > targetParamTypes.size) {
-            throw IllegalArgumentException(
+            return mismatch(
                 "@WrapWithCondition handler ${asmMethod.name} requests " +
                     "$requestedTargetParamCount target parameter(s), " +
                     "but target method ${target.name}${target.desc} has only ${targetParamTypes.size}",
@@ -3016,7 +3022,7 @@ class WrapWithConditionInjector(
             val expected = targetParamTypes[index]
             val actual = actualParams[1 + index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalArgumentException(
+                return mismatch(
                     "@WrapWithCondition handler ${asmMethod.name} target parameter #$index mismatch: " +
                         "expected $expected, actual $actual",
                 )
@@ -4041,6 +4047,8 @@ class WrapWithConditionInjector(
      * WrapWithCondition 注入器使用的 opcode 集合与助记名索引。
      */
     private companion object {
+        private val THROWABLE_TYPE = Type.getObjectType("java/lang/Throwable")
+
         /**
          * 可作为数组字段来源或字段写入匹配辅助的字段读取 opcode。
          */
