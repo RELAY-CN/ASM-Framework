@@ -195,10 +195,7 @@ class WrapWithConditionInjector(
         if (!inferTarget && (targetName == null || targetDesc == null)) {
             throw IllegalArgumentException("@WrapWithCondition INVOKE requires at.target method signature")
         }
-        val stringLiteral = DirectStringArgumentMatcher.parseOptionalFilter(at.args, "@WrapWithCondition(INVOKE)")
-        val frames = stringLiteral?.let {
-            DirectStringArgumentMatcher.analyzeFrames(asmInfo, target, "@WrapWithCondition(INVOKE)")
-        }
+        val stringFilter = DirectStringArgumentMatcher.optional(asmInfo, target, at.args, "@WrapWithCondition(INVOKE)")
 
         var injectionCount = 0
         var matchedOrdinal = 0
@@ -215,12 +212,7 @@ class WrapWithConditionInjector(
                         continue
                     }
 
-                    if (stringLiteral != null) {
-                        val analyzedFrames = frames ?: error("@WrapWithCondition(INVOKE) source frames must be analyzed before filtering")
-                        if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                            continue
-                        }
-                    }
+                    if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
                     if (insn.name == "<init>") {
                         throw IllegalArgumentException(
@@ -246,12 +238,7 @@ class WrapWithConditionInjector(
                         continue
                     }
 
-                    if (stringLiteral != null) {
-                        val analyzedFrames = frames ?: error("@WrapWithCondition(INVOKE) source frames must be analyzed before filtering")
-                        if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                            continue
-                        }
-                    }
+                    if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
                     val currentOrdinal = matchedOrdinal++
                     if (!matchesOrdinal(currentOrdinal)) {
@@ -326,10 +313,7 @@ class WrapWithConditionInjector(
         if (!inferTarget && (targetName == null || targetDesc == null)) {
             throw IllegalArgumentException("@WrapWithCondition INVOKE_ASSIGN requires at.target method signature")
         }
-        val stringLiteral = DirectStringArgumentMatcher.parseOptionalFilter(at.args, "@WrapWithCondition(INVOKE_ASSIGN)")
-        val frames = stringLiteral?.let {
-            DirectStringArgumentMatcher.analyzeFrames(asmInfo, target, "@WrapWithCondition(INVOKE_ASSIGN)")
-        }
+        val stringFilter = DirectStringArgumentMatcher.optional(asmInfo, target, at.args, "@WrapWithCondition(INVOKE_ASSIGN)")
 
         var injectionCount = 0
         var matchedOrdinal = 0
@@ -369,12 +353,7 @@ class WrapWithConditionInjector(
             if (inferTarget && !isCallReturnHandlerCompatible(target, callReturnType)) {
                 continue
             }
-            if (stringLiteral != null) {
-                val analyzedFrames = frames ?: error("@WrapWithCondition(INVOKE_ASSIGN) source frames must be analyzed before filtering")
-                if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                    continue
-                }
-            }
+            if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
             val currentOrdinal = matchedOrdinal++
             if (!matchesOrdinal(currentOrdinal)) {

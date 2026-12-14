@@ -99,6 +99,11 @@ class InstructionPointInjector(
         val injectAnnotation = asmMethod.getAnnotation(MixinAnnotations.ASM_INJECT) ?: return 0
         requireSupportedShift(injectAnnotation.at.shift, injectAnnotation.at.by)
         val localVariableFilter = parseLocalVariableFilter(injectAnnotation.at.args)
+        val stringFilter = if (point == InjectionPoint.INVOKE_STRING) {
+            DirectStringArgumentMatcher.required(asmInfo, target, injectAnnotation.at.args, "@AsmInject(INVOKE_STRING)")
+        } else {
+            null
+        }
         val matcher = buildMatcher(target, injectAnnotation.at.target, localVariableFilter, injectAnnotation.at.args)
         val instructions = target.instructions
         val insns = instructions.toArray()
@@ -115,7 +120,7 @@ class InstructionPointInjector(
             if (index < sliceStartIndex || index >= sliceEndIndex) {
                 continue
             }
-            if (!matcher(insn)) {
+            if (!matcher(insn) || (stringFilter != null && !stringFilter.matches(index, insn))) {
                 continue
             }
 
@@ -407,7 +412,7 @@ class InstructionPointInjector(
      * 构造当前指令点的候选指令匹配器。
      *
      * 匹配器会把 `At.target` 解析为字段、类型、跳转 opcode、常量文本或异常类型约束；
-     * `INVOKE_STRING` 会叠加直接字符串常量实参过滤，`LOAD` / `STORE` 还会叠加局部变量槽位或名称过滤。
+     * `INVOKE_STRING` 的实参过滤由扫描循环按原始下标执行，`LOAD` / `STORE` 在此按局部变量槽位或名称过滤。
      *
      * @param method 目标方法
      * @param target 注解声明的 `At.target`
@@ -424,26 +429,14 @@ class InstructionPointInjector(
     ): (AbstractInsnNode) -> Boolean {
         return when (point) {
             InjectionPoint.INVOKE_STRING -> {
-                val stringLiteral = DirectStringArgumentMatcher.parseRequiredFilter(args, "@AsmInject(INVOKE_STRING)")
                 val (targetOwner, targetName, targetDesc) = parseTargetMethod(target)
                 if (targetOwner == null || targetName == null || targetDesc == null) {
                     throw IllegalArgumentException(
                         "@AsmInject(INVOKE_STRING) requires at.target owner.name(desc) or owner/name(desc): $target",
                     )
                 }
-                val frames = DirectStringArgumentMatcher.analyzeFrames(asmInfo, method, "@AsmInject(INVOKE_STRING)")
-                val insns = method.instructions.toArray()
-                val insnIndexes = java.util.IdentityHashMap<AbstractInsnNode, Int>(insns.size * 2)
-                for ((i, node) in insns.withIndex()) {
-                    insnIndexes[node] = i
-                }
-                fun(insn: AbstractInsnNode): Boolean {
-                    if (insn !is MethodInsnNode || !matchesTargetMethod(insn, targetOwner, targetName, targetDesc)) {
-                        return false
-                    }
-                    val index = insnIndexes[insn] ?: -1
-                    return index >= 0 && DirectStringArgumentMatcher.hasDirectStringArgument(frames[index], insn, stringLiteral)
-                }
+                fun(insn: AbstractInsnNode): Boolean =
+                    insn is MethodInsnNode && matchesTargetMethod(insn, targetOwner, targetName, targetDesc)
             }
             InjectionPoint.FIELD -> {
                 val fieldTarget = parseFieldTarget(target)

@@ -191,10 +191,7 @@ class ModifyExpressionValueInjector(
             } else {
                 "@ModifyExpressionValue(INVOKE)"
             }
-        val stringLiteral = DirectStringArgumentMatcher.parseOptionalFilter(at.args, annotationName)
-        val frames = stringLiteral?.let {
-            DirectStringArgumentMatcher.analyzeFrames(asmInfo, target, annotationName)
-        }
+        val stringFilter = DirectStringArgumentMatcher.optional(asmInfo, target, at.args, annotationName)
 
         var injectionCount = 0
         var matchedOrdinal = 0
@@ -236,12 +233,7 @@ class ModifyExpressionValueInjector(
             if (inferTarget && !isHandlerCompatible(callReturnType, allowThrowableSubtypeReturn = false)) {
                 continue
             }
-            if (stringLiteral != null) {
-                val analyzedFrames = frames ?: error("$annotationName source frames must be analyzed before filtering")
-                if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                    continue
-                }
-            }
+            if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
             val currentOrdinal = matchedOrdinal++
             if (!matchesOrdinal(currentOrdinal)) {

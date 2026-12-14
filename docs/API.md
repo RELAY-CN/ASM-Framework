@@ -2033,7 +2033,10 @@ handler 替换匹配方法调用或构造器创建表达式”，把 `FIELD` 解
 普通 `@AsmInject(ARRAY_LENGTH)` 可观察裸 `ARRAYLENGTH` 指令，不接收数组引用或长度值，不替换长度结果，并且不使用 `At.target` 或 `At.args`；字段来源数组长度仍使用 `FIELD + args = ["array=length"]`。需要读取或改写裸数组长度时，应使用 `@Redirect`、`@WrapOperation`、`@WrapWithCondition` 或 `@ModifyExpressionValue`。
 普通 `@AsmInject(LOAD/STORE)` 可使用 `args = ["index=N"]` 或 `args = ["var=N"]`，只在 JVM 局部变量槽位 `N`
 的 `xLOAD` / `xSTORE` 指令附近插入 handler；也可使用 `args = ["name=localName"]` 按 LocalVariableTable 名称匹配变量生命周期内的读写点。名称过滤依赖目标 class 保留调试变量表，缺失时不会命中。这些普通观察 hook 不会自动把槽位值传入 handler，也不会写回槽位；只读读取同作用域局部变量时可在 handler 参数上显式使用 `@Local`。
-普通 `@AsmInject(INVOKE_STRING)` 必须且只能使用一个 `args = ["ldc=value"]` 或 `args = ["string=value"]`，只在目标调用的实参栈来源包含直接 `LDC String` 时插入 handler；它不会追踪先保存到局部变量再传入的同值字符串，也不会追踪拼接字符串、方法返回值或 `invokedynamic` 生成的字符串。
+普通 `@AsmInject(INVOKE_STRING)` 必须且只能使用一个 `args = ["ldc=value"]` 或 `args = ["string=value"]`。它只匹配直接加载的字符串常量，不追踪局部变量、拼接结果、方法返回值或 `invokedynamic` 生成的字符串。
+
+字符串过滤在转换时选中整条调用指令。至少一个固定位置的实参必须在所有可达路径上都直接来自指定的 `LDC String`。例如两个分支共用 `send(if (flag) "a" else "b")` 的调用指令时，`ldc=a` 不会命中，也不会占用 `ordinal`。两条路径都直接加载 `"a"` 时可以命中。分析也将异常处理入口作为独立来源，不会把异常对象合流误认成该常量。与 [Mixin 0.8.7 的 BeforeStringInvoke](https://github.com/SpongePowered/Mixin/blob/0.8.7/src/main/java/org/spongepowered/asm/mixin/injection/points/BeforeStringInvoke.java) 对照，本框架通过 ASM 操作数栈来源判断，还支持多实参及非 void 调用。
+
 `@ModifyArg(INVOKE)`、`@ModifyArgs(INVOKE)`、`@ModifyReceiver(INVOKE)`、`@Redirect(INVOKE)`、`@WrapOperation(INVOKE)`、`@WrapWithCondition(INVOKE/INVOKE_ASSIGN)` 与 `@ModifyExpressionValue(INVOKE/INVOKE_ASSIGN)` 的直接字符串实参过滤同样只检查调用参数来源，不匹配 receiver；过滤值按 `ldc=` / `string=` 后的完整文本精确匹配，前后空格不会被修剪；配置多个 `args` 或未知前缀会在转换阶段失败。
 
 **示例：**

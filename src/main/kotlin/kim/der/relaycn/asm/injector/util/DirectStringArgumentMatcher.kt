@@ -5,12 +5,14 @@
 package kim.der.relaycn.asm.injector.util
 
 import kim.der.relaycn.asm.data.AsmInfo
+import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
+import org.objectweb.asm.tree.TryCatchBlockNode
 import org.objectweb.asm.tree.analysis.Analyzer
 import org.objectweb.asm.tree.analysis.AnalyzerException
 import org.objectweb.asm.tree.analysis.Frame
@@ -38,23 +40,26 @@ internal object DirectStringArgumentMatcher {
      *
      * @param args 注解声明的 `At.args`
      * @param annotationName 用于错误消息的注解与注入点名称
-     * @return 需要匹配的直接字符串常量
+     * @return 仅供本次方法扫描使用的过滤器
      * @throws IllegalArgumentException 未声明、重复声明或声明了未知过滤前缀时抛出
      */
-    fun parseRequiredFilter(
+    fun required(
+        asmInfo: AsmInfo,
+        method: MethodNode,
         args: Array<String>,
         annotationName: String,
-    ): String {
+    ): Filter {
         require(args.isNotEmpty()) {
             "$annotationName requires at.args entry ldc=<string> or string=<string>"
         }
         require(args.size == 1) {
             "$annotationName supports only one at.args entry ldc=<string> or string=<string>"
         }
-        return parseSingleFilter(
+        val literal = parseSingleFilter(
             arg = args.single(),
             message = "$annotationName requires at.args entry ldc=<string> or string=<string>",
         )
+        return Filter(asmInfo, method, annotationName, literal)
     }
 
     /**
@@ -65,19 +70,50 @@ internal object DirectStringArgumentMatcher {
      *
      * @param args 注解声明的 `At.args`
      * @param annotationName 用于错误消息的注解与注入点名称
-     * @return 需要匹配的直接字符串常量；未启用过滤时返回 `null`
+     * @return 仅供本次方法扫描使用的过滤器；未启用过滤时返回 `null`
      * @throws IllegalArgumentException 声明了多个参数或未知过滤前缀时抛出
      */
-    fun parseOptionalFilter(
+    fun optional(
+        asmInfo: AsmInfo,
+        method: MethodNode,
         args: Array<String>,
         annotationName: String,
-    ): String? {
+    ): Filter? {
         if (args.isEmpty()) {
             return null
         }
         val message = "$annotationName supports at.args only as a single ldc=<string> or string=<string> direct string filter"
         require(args.size == 1) { message }
-        return parseSingleFilter(args.single(), message)
+        return Filter(asmInfo, method, annotationName, parseSingleFilter(args.single(), message))
+    }
+
+    /** 在首个候选改写前分析一次，后续候选继续使用同一份原始指令下标和帧。 */
+    class Filter(
+        private val asmInfo: AsmInfo,
+        private val method: MethodNode,
+        private val annotationName: String,
+        private val literal: String,
+    ) {
+        private var frames: Array<Frame<SourceValue>?>? = null
+
+        fun matches(index: Int, insn: AbstractInsnNode): Boolean {
+            val desc = when (insn) {
+                is MethodInsnNode -> insn.desc
+                is InvokeDynamicInsnNode -> insn.desc
+                else -> return false
+            }
+            val count = Type.getArgumentCount(desc)
+            if (count == 0) return false
+            val snapshot = frames ?: analyzeFrames(asmInfo, method, annotationName).also { frames = it }
+            val frame = snapshot[index] ?: return false
+            // ASM 按值计数，long/double 各占一项。只检查实参，不包含 receiver 及其下方的栈值。
+            for (slot in frame.stackSize - count until frame.stackSize) {
+                val sources = frame.getStack(slot).insns
+                // 改写作用于整条调用指令，某条路径上的单个匹配不能代表合流后的值。
+                if (sources.isNotEmpty() && sources.all { it is LdcInsnNode && it.cst == literal }) return true
+            }
+            return false
+        }
     }
 
     /**
@@ -92,40 +128,19 @@ internal object DirectStringArgumentMatcher {
      * @return 与指令数组下标对应的分析帧
      * @throws IllegalStateException ASM 分析失败时抛出，消息保留目标方法签名方便定位
      */
-    fun analyzeFrames(
+    private fun analyzeFrames(
         asmInfo: AsmInfo,
         method: MethodNode,
         annotationName: String,
     ): Array<Frame<SourceValue>?> =
         try {
             // 前置 Mixin 可能已增加操作数栈与局部槽，旧 maxs 不能作为当前分析的容量上限。
-            Analyzer(SourceInterpreter()).analyzeAndComputeMaxs(analysisOwner(asmInfo), method)
+            Analyzer(DirectArgumentSourceInterpreter()).analyzeAndComputeMaxs(analysisOwner(asmInfo), method)
         } catch (e: AnalyzerException) {
             throw IllegalStateException(
                 "$annotationName cannot analyze target method ${method.name}${method.desc}",
                 e,
             )
-        }
-
-    /**
-     * 判断调用指令的参数来源中是否包含指定的直接 `LDC String`。
-     *
-     * 普通方法调用、构造器调用与 `invokedynamic` 都按各自描述符里的参数区间检查；实例 receiver 不参与匹配。
-     *
-     * @param frame 调用指令执行前的分析帧
-     * @param insn 候选调用指令
-     * @param stringLiteral 需要匹配的字符串常量
-     * @return 调用参数直接来自指定 `LDC String` 时返回 `true`
-     */
-    fun hasDirectStringArgument(
-        frame: Frame<SourceValue>?,
-        insn: AbstractInsnNode,
-        stringLiteral: String,
-    ): Boolean =
-        when (insn) {
-            is MethodInsnNode -> hasDirectStringArgument(frame, insn.desc, stringLiteral)
-            is InvokeDynamicInsnNode -> hasDirectStringArgument(frame, insn.desc, stringLiteral)
-            else -> false
         }
 
     /**
@@ -160,37 +175,12 @@ internal object DirectStringArgumentMatcher {
             ?: asmInfo.targets.firstOrNull()
             ?: asmInfo.asmClass.type.internalName
 
-    /**
-     * 判断调用描述符中的参数来源是否包含指定的直接 `LDC String`。
-     *
-     * ASM Frame 的 operand stack 按 value entry 计数，`long` / `double` 仍只占一个 [SourceValue]。
-     *
-     * @param frame 调用指令执行前的分析帧
-     * @param desc 调用描述符
-     * @param stringLiteral 需要匹配的字符串常量
-     * @return 调用参数直接来自指定 `LDC String` 时返回 `true`
-     */
-    private fun hasDirectStringArgument(
-        frame: Frame<SourceValue>?,
-        desc: String,
-        stringLiteral: String,
-    ): Boolean {
-        if (frame == null) {
-            return false
-        }
-
-        val argumentValueCount = Type.getArgumentTypes(desc).size
-        val firstArgumentIndex = frame.stackSize - argumentValueCount
-        if (firstArgumentIndex < 0) {
-            return false
-        }
-
-        for (stackIndex in firstArgumentIndex until frame.stackSize) {
-            val source = frame.getStack(stackIndex)
-            if (source.insns.any { it is LdcInsnNode && it.cst == stringLiteral }) {
-                return true
-            }
-        }
-        return false
+    // 默认异常值来源为空，与 LDC 合并后会消失。保留 handler 标签作为非字面量来源。
+    private class DirectArgumentSourceInterpreter : SourceInterpreter(Opcodes.ASM9) {
+        override fun newExceptionValue(
+            tryCatchBlockNode: TryCatchBlockNode,
+            handlerFrame: Frame<SourceValue>,
+            exceptionType: Type,
+        ): SourceValue = SourceValue(exceptionType.size, tryCatchBlockNode.handler)
     }
 }

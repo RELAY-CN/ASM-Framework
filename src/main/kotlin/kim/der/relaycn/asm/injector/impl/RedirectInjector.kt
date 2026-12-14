@@ -170,10 +170,7 @@ class RedirectInjector(
                     "(parsed: owner=$targetOwner, name=$targetName, desc=$targetDesc)",
             )
         }
-        val stringLiteral = DirectStringArgumentMatcher.parseOptionalFilter(args, "@Redirect(INVOKE)")
-        val frames = stringLiteral?.let {
-            DirectStringArgumentMatcher.analyzeFrames(asmInfo, target, "@Redirect(INVOKE)")
-        }
+        val stringFilter = DirectStringArgumentMatcher.optional(asmInfo, target, args, "@Redirect(INVOKE)")
 
         val instructions = target.instructions
         var injectionCount = 0
@@ -189,12 +186,7 @@ class RedirectInjector(
             when {
                 insn is MethodInsnNode &&
                     matchesRedirectMethodCandidate(target, insn, inferTarget, targetOwner, targetName, targetDesc) -> {
-                    if (stringLiteral != null) {
-                        val analyzedFrames = frames ?: error("@Redirect(INVOKE) source frames must be analyzed before filtering")
-                        if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                            continue
-                        }
-                    }
+                    if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
                     val currentOrdinal = matchedOrdinal++
                     if (!matchesOrdinal(currentOrdinal)) {
@@ -216,12 +208,7 @@ class RedirectInjector(
                         targetName,
                         targetDesc,
                     ) -> {
-                    if (stringLiteral != null) {
-                        val analyzedFrames = frames ?: error("@Redirect(INVOKE) source frames must be analyzed before filtering")
-                        if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                            continue
-                        }
-                    }
+                    if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
                     val currentOrdinal = matchedOrdinal++
                     if (!matchesOrdinal(currentOrdinal)) {

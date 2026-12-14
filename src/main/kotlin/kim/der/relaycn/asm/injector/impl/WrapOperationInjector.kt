@@ -198,10 +198,7 @@ class WrapOperationInjector(
         if (!inferTarget && (targetName == null || targetDesc == null)) {
             throw IllegalArgumentException("@WrapOperation INVOKE requires at.target method signature")
         }
-        val stringLiteral = DirectStringArgumentMatcher.parseOptionalFilter(at.args, "@WrapOperation(INVOKE)")
-        val frames = stringLiteral?.let {
-            DirectStringArgumentMatcher.analyzeFrames(asmInfo, target, "@WrapOperation(INVOKE)")
-        }
+        val stringFilter = DirectStringArgumentMatcher.optional(asmInfo, target, at.args, "@WrapOperation(INVOKE)")
 
         var injectionCount = 0
         var matchedOrdinal = 0
@@ -218,12 +215,7 @@ class WrapOperationInjector(
                     if (inferTarget && !isMethodCallHandlerCompatible(target, insn)) {
                         continue
                     }
-                    if (stringLiteral != null) {
-                        val analyzedFrames = frames ?: error("@WrapOperation(INVOKE) source frames must be analyzed before filtering")
-                        if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                            continue
-                        }
-                    }
+                    if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
                     val currentOrdinal = matchedOrdinal++
                     if (!matchesOrdinal(currentOrdinal)) {
@@ -252,12 +244,7 @@ class WrapOperationInjector(
                     if (inferTarget && !isInvokeDynamicHandlerCompatible(target, insn)) {
                         continue
                     }
-                    if (stringLiteral != null) {
-                        val analyzedFrames = frames ?: error("@WrapOperation(INVOKE) source frames must be analyzed before filtering")
-                        if (!DirectStringArgumentMatcher.hasDirectStringArgument(analyzedFrames[index], insn, stringLiteral)) {
-                            continue
-                        }
-                    }
+                    if (stringFilter != null && !stringFilter.matches(index, insn)) continue
 
                     val currentOrdinal = matchedOrdinal++
                     if (!matchesOrdinal(currentOrdinal)) {
