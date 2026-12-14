@@ -7,6 +7,7 @@ package kim.der.relaycn.asm
 import kim.der.relaycn.asm.support.TestMixins
 
 import kim.der.relaycn.asm.api.annotation.*
+import kim.der.relaycn.asm.injector.util.InlineCodeGenerator
 import kim.der.relaycn.asm.injector.util.ParameterMapper
 import kim.der.relaycn.asm.injector.impl.ReturnInjector
 import kim.der.relaycn.asm.injector.util.ParameterBindingException
@@ -40,6 +41,46 @@ class LocalInferenceTest {
         val target = transform(name, UniqueMixin::class.java)
         assertEquals("47", TestReflection.invoke(TestReflection.newInstance(target), "unique(I)Ljava/lang/String;", 7))
         assertEquals(listOf<Any>(47L, 7), Events.values)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [JAVA_TARGET, KOTLIN_TARGET])
+    fun laterCaptureSeesTheTargetsWideLocalAfterInlineTail(name: String) {
+        TestMixins.register(UniqueMixin::class.java)
+        val target = transform(name, InlineTailMixin::class.java)
+        assertEquals("47", TestReflection.invoke(TestReflection.newInstance(target), "unique(I)Ljava/lang/String;", 7))
+        assertEquals(listOf<Any>(8L, 47L, 7), Events.values)
+    }
+
+    @Test
+    fun inlineWideTemporaryRequiresTwoAvailableSlots() {
+        val info = TestMixins.info(InlineTailMixin::class.java, listOf(JAVA_TARGET))
+        val handler = info.asmClass.methods.single { it.name == "record" }
+        val target = MethodNode(Opcodes.ACC_PUBLIC, "unique", "(I)Ljava/lang/String;", null, null)
+        fun generate() = InlineCodeGenerator.inlineMethodCode(target, handler, info, JAVA_TARGET)
+
+        // max_locals 是 u2，最后两个合法的索引为 65533 和 65534。
+        target.maxLocals = 65533
+        val store = generate().instructions.filterIsInstance<VarInsnNode>().single { it.opcode == Opcodes.LSTORE }
+        assertEquals(65533, store.`var`)
+        target.maxLocals++
+        val failure = assertThrows(ParameterBindingException::class.java) { generate() }
+        assertTrue(failure.message.orEmpty().contains("unique(I)Ljava/lang/String;"))
+    }
+
+    @Test
+    fun missingInlineArgumentCannotReadAnUnrelatedTargetLocal() {
+        val info = TestMixins.info(InlineTailMixin::class.java, listOf(JAVA_TARGET))
+        val handler = info.asmClass.methods.single { it.name == "record" }
+        val target = MethodNode(Opcodes.ACC_STATIC, "noArgs", "()V", null, null).apply {
+            visitInsn(Opcodes.ICONST_1)
+            visitVarInsn(Opcodes.ISTORE, 0)
+            visitInsn(Opcodes.RETURN)
+        }
+        val failure = assertThrows(ParameterBindingException::class.java) {
+            InlineCodeGenerator.inlineMethodCode(target, handler, info, JAVA_TARGET)
+        }
+        assertTrue(failure.message.orEmpty().contains("noArgs()V"))
     }
 
     @ParameterizedTest
@@ -245,10 +286,19 @@ class LocalInferenceTest {
 
     object Events { val values = mutableListOf<Any>() }
 
-    @AsmMixin(targets = [JAVA_TARGET, KOTLIN_TARGET])
+    @AsmMixin(targets = [JAVA_TARGET, KOTLIN_TARGET], priority = 0)
     object UniqueMixin {
         @JvmStatic @AsmInject(method = "unique(I)Ljava/lang/String;", target = InjectionPoint.RETURN, require = 1)
         fun observe(@Local number: Long, input: Int) { Events.values.addAll(listOf(number, input)) }
+    }
+
+    @AsmMixin(targets = [JAVA_TARGET, KOTLIN_TARGET], priority = 1)
+    object InlineTailMixin {
+        @JvmStatic @AsmInject(method = "unique(I)Ljava/lang/String;", target = InjectionPoint.TAIL, inline = true)
+        fun record(input: Int) {
+            val temporary = input + 1L
+            Events.values.add(temporary)
+        }
     }
 
     @AsmMixin(targets = [JAVA_TARGET, KOTLIN_TARGET])

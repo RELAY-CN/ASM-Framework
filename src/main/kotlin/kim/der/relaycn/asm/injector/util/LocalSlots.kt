@@ -54,18 +54,18 @@ internal object LocalSlots {
         return nextFree(target.instructions, end)
     }
 
+    /** 变量指令读写的槽位数，包含 IINC 的单槽读写。 */
+    fun width(opcode: Int): Int = when (opcode) {
+        Opcodes.LLOAD, Opcodes.LSTORE, Opcodes.DLOAD, Opcodes.DSTORE -> 2
+        else -> 1
+    }
+
     /** 在已有槽位之后继续计入尚未插入的指令，例如内联 handler 自己的临时变量。 */
     fun nextFree(instructions: InsnList, start: Int): Int {
         var end = start
         for (instruction in instructions) {
             when (instruction) {
-                is VarInsnNode -> {
-                    val width = when (instruction.opcode) {
-                        Opcodes.LLOAD, Opcodes.LSTORE, Opcodes.DLOAD, Opcodes.DSTORE -> 2
-                        else -> 1
-                    }
-                    end = maxOf(end, instruction.`var` + width)
-                }
+                is VarInsnNode -> end = maxOf(end, instruction.`var` + width(instruction.opcode))
                 is IincInsnNode -> end = maxOf(end, instruction.`var` + 1)
             }
         }

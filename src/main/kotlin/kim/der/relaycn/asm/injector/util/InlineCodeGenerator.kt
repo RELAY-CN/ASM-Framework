@@ -187,12 +187,22 @@ object InlineCodeGenerator {
         val isKotlinObject = HandlerInstances.singletonField(asmInfo.asmClass) != null
         val asmClassName = asmInfo.asmClass.type.internalName
 
-        // 计算参数占用的局部变量数
-        val sourceParamSlots = calculateParamSlots(source)
-        val targetParamSlots = calculateParamSlots(target)
-
-        // 构建参数索引映射
+        val sourceParamSlots = sourceParamTypes.sumOf { it.size } + if (sourceIsStatic) 0 else 1
         val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
+        // 参数之后可能还有目标局部变量或前置 Mixin 的入口快照。只有临时变量才需要扫描目标。
+        val temporaryStart by lazy(LazyThreadSafetyMode.NONE) { LocalSlots.nextFree(target) }
+        fun mapped(index: Int, opcode: Int): Int {
+            if (index < sourceParamSlots) {
+                return indexMap[index] ?: throw ParameterBindingException(
+                    "No target parameter for inline slot $index in ${target.name}${target.desc}",
+                )
+            }
+            val slot = temporaryStart + (index - sourceParamSlots)
+            if (slot + LocalSlots.width(opcode) > 65535) {
+                throw ParameterBindingException("No local slot for inline temporary in ${target.name}${target.desc}")
+            }
+            return slot
+        }
 
         // 调整所有局部变量索引
         val insns = il.toArray()
@@ -218,18 +228,7 @@ object InlineCodeGenerator {
                         continue
                     }
 
-                    val newIndex =
-                        if (oldIndex < sourceParamSlots) {
-                            // 参数区域：使用映射表
-                            indexMap[oldIndex] ?: oldIndex
-                        } else {
-                            // 非参数区域：加上参数差异
-                            oldIndex + (targetParamSlots - sourceParamSlots)
-                        }
-
-                    if (newIndex >= 0 && newIndex < 65535) {
-                        insn.`var` = newIndex
-                    }
+                    insn.`var` = mapped(oldIndex, insn.opcode)
                 }
                 is IincInsnNode -> {
                     val oldIndex = insn.`var`
@@ -240,16 +239,7 @@ object InlineCodeGenerator {
                         continue
                     }
 
-                    val newIndex =
-                        if (oldIndex < sourceParamSlots) {
-                            indexMap[oldIndex] ?: oldIndex
-                        } else {
-                            oldIndex + (targetParamSlots - sourceParamSlots)
-                        }
-
-                    if (newIndex >= 0 && newIndex < 65535) {
-                        insn.`var` = newIndex
-                    }
+                    insn.`var` = mapped(oldIndex, insn.opcode)
                 }
             }
         }
@@ -272,21 +262,6 @@ object InlineCodeGenerator {
 
         nodes.forEach { il.add(it) }
         return nodes
-    }
-
-    /**
-     * 计算参数占用的局部变量槽数
-     */
-    private fun calculateParamSlots(method: MethodNode): Int {
-        val isStatic = (method.access and Opcodes.ACC_STATIC) != 0
-        var slots = if (isStatic) 0 else 1
-
-        val paramTypes = Type.getArgumentTypes(method.desc)
-        for (paramType in paramTypes) {
-            slots += paramType.size
-        }
-
-        return slots
     }
 
     /**

@@ -655,6 +655,8 @@ object FailureTrace {
 
 内联 `RETURN` 和 `TAIL` 的 handler 含异常处理表时，框架会先暂存非 `void` 目标的返回值，再在 handler 正常完成或捕获异常后恢复。这个做法参考了 [Byte Buddy 1.18.8 的 Advice](https://github.com/raphw/byte-buddy/blob/byte-buddy-1.18.8/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L12229-L12259)。每个插入点保留各自的 catch 类型注解。
 
+内联 handler 的临时变量使用目标方法的空闲槽，避免覆盖其他 Mixin 通过 `@Local` 读取的值或 `EXCEPTION_EXIT` 保存的入口参数。handler 访问了目标签名中缺少的参数，或临时变量超出 JVM 局部变量槽上限时，转换会失败。
+
 ### @Overwrite
 
 完全覆盖目标方法的实现。

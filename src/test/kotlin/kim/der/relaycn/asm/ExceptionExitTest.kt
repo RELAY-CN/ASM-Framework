@@ -120,6 +120,25 @@ class ExceptionExitTest {
         assertTrue(Events.failures.isEmpty())
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = [7, -3])
+    fun inlineTemporariesCannotOverwriteAnEarlierObserversArgumentSnapshot(value: Int) {
+        TestMixins.register(StringObserverMixin::class.java)
+        val target = transform(InlineCounterMixin::class.java)
+        val method = target.getMethod("stringCall", Int::class.javaPrimitiveType)
+        if (value < 0) {
+            val failure = assertThrows(InvocationTargetException::class.java) { method.invoke(null, value) }.cause
+            assertSame(Events.handlerFailure, failure)
+            assertSame(failure, Events.failures.single())
+            assertArrayEquals(arrayOf<Any?>(value), Events.arguments)
+        } else {
+            method.invoke(null, value)
+            assertTrue(Events.failures.isEmpty())
+            assertNull(Events.arguments)
+        }
+        assertEquals(listOf("literal", (value + 1).toString()), ExceptionExitFixture.State.events)
+    }
+
     @Test
     fun observesEntryArgumentsAndReceiverEvenAfterTheBodyOverwritesThem() {
         val target = transform(InstanceMixin::class.java, overwriteSlots = true)
@@ -284,6 +303,18 @@ class ExceptionExitTest {
         fun observe(@Thrown failure: Throwable, @AllArguments arguments: Array<Any?>) {
             Events.failures.add(failure)
             Events.arguments = arguments
+        }
+    }
+
+    @AsmMixin(TARGET, priority = 0)
+    object InlineCounterMixin {
+        @JvmStatic
+        @AsmInject(method = "stringCall(I)V", target = InjectionPoint.RETURN, inline = true)
+        fun count(value: Int) {
+            var counter = value
+            counter++
+            ExceptionExitFixture.State.events.add(counter.toString())
+            if (value < 0) throw Events.handlerFailure
         }
     }
 
