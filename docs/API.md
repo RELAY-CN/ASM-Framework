@@ -653,12 +653,15 @@ object FailureTrace {
 需要观察某个 HEAD 的失败时，应让异常出口所属 Mixin 在该 HEAD 所属 Mixin 之后应用。
 后续插入的 inline handler 自身 catch 保持高于外围异常出口的优先级，已由该 catch 恢复的异常不通知出口。
 
+内联 `RETURN` 和 `TAIL` 的 handler 含异常处理表时，框架会先暂存非 `void` 目标的返回值，再在 handler 正常完成或捕获异常后恢复。这个做法参考了 [Byte Buddy 1.18.8 的 Advice](https://github.com/raphw/byte-buddy/blob/byte-buddy-1.18.8/byte-buddy-dep/src/main/java/net/bytebuddy/asm/Advice.java#L12229-L12259)。每个插入点保留各自的 catch 类型注解。
+
 ### @Overwrite
 
 完全覆盖目标方法的实现。
 
 `@Overwrite` 会复制 ASM 方法体到目标方法，并保留目标方法自己的签名。目标方法不存在、方法体无法提取，
 或返回值/参数槽位无法适配时，转换会失败，不会静默跳过。
+目标声明的 `MethodParameters`（参数名和修饰符）保持不变。异常处理和局部变量的类型注解随新方法体迁移。
 复制体中的 `@AddField` / `@Shadow` 字段指令会绑定到目标字段，`@Shadow` / `@Copy` 方法调用也会绑定到目标方法。
 别名解析与 `@Copy`、内联 `@AsmInject` 一致；字段初始化与 Kotlin 属性访问边界见 [@AddField](#addfield)。
 
@@ -1237,6 +1240,8 @@ fun create(value: String): Any = throw UnsupportedOperationException()
 ### @Copy
 
 将 Mixin 方法复制到目标类中作为新方法。
+
+源方法带有 `MethodParameters` 时，按新签名保留共有参数的名称和修饰符，新增参数不指定名称。异常处理与局部变量类型注解随方法体复制，局部变量范围使用调整后的槽号。
 
 普通 `@Copy` 会把复制后的方法作为 `public` 方法写入目标类；若源 ASM 方法是 `@JvmStatic` / Java static、
 `synchronized`、`strictfp` 或 `varargs` 方法，框架会保留对应 `static`、`synchronized`、`strictfp` 与 `varargs`

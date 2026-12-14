@@ -6,6 +6,7 @@ package kim.der.relaycn.asm.injector.util
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.IincInsnNode
+import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.VarInsnNode
 
@@ -50,7 +51,13 @@ internal object LocalSlots {
         for (local in target.localVariables.orEmpty()) {
             end = maxOf(end, local.index + Type.getType(local.desc).size)
         }
-        for (instruction in target.instructions) {
+        return nextFree(target.instructions, end)
+    }
+
+    /** 在已有槽位之后继续计入尚未插入的指令，例如内联 handler 自己的临时变量。 */
+    fun nextFree(instructions: InsnList, start: Int): Int {
+        var end = start
+        for (instruction in instructions) {
             when (instruction) {
                 is VarInsnNode -> {
                     val width = when (instruction.opcode) {

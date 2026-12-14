@@ -14,6 +14,7 @@ import kim.der.relaycn.asm.injector.util.HandlerInstances
 import kim.der.relaycn.asm.injector.util.LocalSlots
 import kim.der.relaycn.asm.injector.util.MixinFieldReferences
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
+import kim.der.relaycn.asm.injector.util.installMethodBody
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
@@ -71,8 +72,13 @@ class CopyInjector(
                 targetMethodSignature.exceptions?.toTypedArray(),
             )
 
-        // 复制方法体
-        copyMethodBody(asmMethodNode, newMethod)
+        installMethodBody(asmMethodNode, newMethod)
+        // MethodParameters 按形参数量计数，long/double 也只占一个条目。新增的参数没有来源名称。
+        asmMethodNode.parameters?.let { parameters ->
+            newMethod.parameters = MutableList(Type.getArgumentCount(newMethod.desc)) { index ->
+                parameters.getOrNull(index) ?: ParameterNode(null, 0)
+            }
+        }
 
         // 适配参数和返回值
         adaptMethodSignature(asmMethodNode, newMethod)
@@ -99,112 +105,6 @@ class CopyInjector(
         asmInfo.asmClass.copyMethodNode(asmMethod.name, asmMethod.descriptor)
 
     /**
-     * 复制方法体
-     * 使用临时 MethodNode 作为中间层，确保标签正确映射
-     */
-    private fun copyMethodBody(
-        source: MethodNode,
-        target: MethodNode,
-    ) {
-        // 创建标签映射
-        val labelMap = mutableMapOf<LabelNode, LabelNode>()
-
-        // 先遍历一次，创建所有标签的映射
-        source.instructions.forEach { insn ->
-            if (insn is LabelNode) {
-                labelMap[insn] = LabelNode()
-            }
-        }
-
-        // 复制指令 - 逐个复制并检查 null
-        source.instructions.forEach { insn ->
-            if (insn != null) {
-                val cloned =
-                    try {
-                        insn.clone(labelMap)
-                    } catch (e: Exception) {
-                        // 如果 clone 失败，使用手动克隆
-                        cloneInstructionSafely(insn, labelMap)
-                    }
-
-                if (cloned != null) {
-                    target.instructions.add(cloned)
-                } else {
-                    // 如果仍然为 null，尝试手动创建
-                    val manualCloned = cloneInstructionSafely(insn, labelMap)
-                    if (manualCloned != null) {
-                        target.instructions.add(manualCloned)
-                    }
-                }
-            }
-        }
-
-        // 复制局部变量
-        for (localVar in source.localVariables) {
-            val newStart =
-                labelMap[localVar.start] ?: LabelNode().apply {
-                    labelMap[localVar.start] = this
-                }
-            val newEnd =
-                labelMap[localVar.end] ?: LabelNode().apply {
-                    labelMap[localVar.end] = this
-                }
-            val newLocalVar =
-                LocalVariableNode(
-                    localVar.name,
-                    localVar.desc,
-                    localVar.signature,
-                    newStart,
-                    newEnd,
-                    localVar.index,
-                )
-            // 调整局部变量索引以匹配目标方法的参数布局
-            val isValid = adjustLocalVariableIndex(newLocalVar, source, target)
-            // 只添加有效的局部变量
-            if (isValid) {
-                target.localVariables.add(newLocalVar)
-            }
-        }
-
-        // 复制异常处理块
-        for (tryCatch in source.tryCatchBlocks) {
-            val newStart =
-                labelMap[tryCatch.start] ?: LabelNode().apply {
-                    labelMap[tryCatch.start] = this
-                }
-            val newEnd =
-                labelMap[tryCatch.end] ?: LabelNode().apply {
-                    labelMap[tryCatch.end] = this
-                }
-            val newHandler =
-                labelMap[tryCatch.handler] ?: LabelNode().apply {
-                    labelMap[tryCatch.handler] = this
-                }
-            val newTryCatch =
-                TryCatchBlockNode(
-                    newStart,
-                    newEnd,
-                    newHandler,
-                    tryCatch.type,
-                )
-            target.tryCatchBlocks.add(newTryCatch)
-        }
-
-        // 复制参数
-        if (source.parameters != null) {
-            target.parameters =
-                source.parameters
-                    .map { param ->
-                        ParameterNode(param.name, param.access)
-                    }.toMutableList()
-        }
-
-        // 复制其他属性
-        target.maxStack = source.maxStack
-        // maxLocals 会在复制完成后重新计算，确保包含所有局部变量
-    }
-
-    /**
      * 计算参数占用的局部变量槽数
      */
     private fun calculateParamSlots(method: MethodNode): Int {
@@ -217,65 +117,6 @@ class CopyInjector(
         }
 
         return slots
-    }
-
-    /**
-     * 调整局部变量索引
-     */
-    private fun adjustLocalVariableIndex(
-        localVar: LocalVariableNode,
-        source: MethodNode,
-        target: MethodNode,
-    ): Boolean {
-        val sourceParamTypes = Type.getArgumentTypes(source.desc)
-        val targetParamTypes = Type.getArgumentTypes(target.desc)
-
-        val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
-
-        // 计算源方法和目标方法的参数占用的局部变量数
-        val sourceParamSlots = calculateParamSlots(source)
-        val targetParamSlots = calculateParamSlots(target)
-
-        // 检查原始索引是否有效
-        if (localVar.index < 0 || localVar.index >= 65535) {
-            return false
-        }
-
-        // 如果局部变量在参数区域，需要调整
-        if (localVar.index < sourceParamSlots) {
-            // 如果源方法是实例方法，局部变量 0 是 this，不应该映射到目标方法
-            if (!sourceIsStatic && localVar.index == 0) {
-                // this 参数不应该出现在目标方法的局部变量表中
-                return false
-            }
-
-            // 局部变量在参数区域，使用映射表来确保正确映射
-            val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
-            val newIndex =
-                indexMap[localVar.index] ?: run {
-                    // 目标未声明的尾部参数不写入调试表。
-                    return false
-                }
-
-            // 确保索引在有效范围内（0-65534）
-            if (newIndex >= 0 && newIndex < 65535) {
-                localVar.index = newIndex
-                return true
-            } else {
-                return false
-            }
-        } else {
-            // 局部变量在参数区域外，需要加上参数差异
-            val paramDiff = targetParamSlots - sourceParamSlots
-            val newIndex = localVar.index + paramDiff
-            // 确保索引在有效范围内（0-65534）
-            if (newIndex >= 0 && newIndex < 65535) {
-                localVar.index = newIndex
-                return true
-            } else {
-                return false
-            }
-        }
     }
 
     /**
@@ -534,47 +375,6 @@ class CopyInjector(
             }
         }
     }
-
-    /**
-     * 安全地克隆指令
-     */
-    private fun cloneInstructionSafely(
-        insn: AbstractInsnNode,
-        labelMap: MutableMap<LabelNode, LabelNode>,
-    ): AbstractInsnNode? =
-        when (insn) {
-            is InsnNode -> InsnNode(insn.opcode)
-            is IntInsnNode -> IntInsnNode(insn.opcode, insn.operand)
-            is VarInsnNode -> VarInsnNode(insn.opcode, insn.`var`)
-            is TypeInsnNode -> TypeInsnNode(insn.opcode, insn.desc)
-            is FieldInsnNode -> FieldInsnNode(insn.opcode, insn.owner, insn.name, insn.desc)
-            is MethodInsnNode -> MethodInsnNode(insn.opcode, insn.owner, insn.name, insn.desc, insn.itf)
-            is InvokeDynamicInsnNode -> InvokeDynamicInsnNode(insn.name, insn.desc, insn.bsm, *insn.bsmArgs)
-            is JumpInsnNode -> {
-                val newLabel = labelMap.getOrPut(insn.label) { LabelNode() }
-                JumpInsnNode(insn.opcode, newLabel)
-            }
-            is LabelNode -> labelMap[insn] ?: LabelNode()
-            is LdcInsnNode -> LdcInsnNode(insn.cst)
-            is IincInsnNode -> IincInsnNode(insn.`var`, insn.incr)
-            is TableSwitchInsnNode -> {
-                val newLabels = insn.labels.map { labelMap.getOrPut(it) { LabelNode() } }
-                val newDflt = labelMap.getOrPut(insn.dflt) { LabelNode() }
-                TableSwitchInsnNode(insn.min, insn.max, newDflt, *newLabels.toTypedArray())
-            }
-            is LookupSwitchInsnNode -> {
-                val newLabels = insn.labels.map { labelMap.getOrPut(it) { LabelNode() } }
-                val newDflt = labelMap.getOrPut(insn.dflt) { LabelNode() }
-                LookupSwitchInsnNode(newDflt, insn.keys.toIntArray(), newLabels.toTypedArray())
-            }
-            is MultiANewArrayInsnNode -> MultiANewArrayInsnNode(insn.desc, insn.dims)
-            is FrameNode -> FrameNode(insn.type, 0, null, 0, null)
-            is LineNumberNode -> {
-                val newLabel = labelMap.getOrPut(insn.start) { LabelNode() }
-                LineNumberNode(insn.line, newLabel)
-            }
-            else -> null
-        }
 
     /**
      * 将 AddField/Shadow 字段和 Shadow/Copy 方法引用改写到目标类。

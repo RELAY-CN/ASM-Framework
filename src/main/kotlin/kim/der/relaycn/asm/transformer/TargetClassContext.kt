@@ -10,6 +10,7 @@ import kim.der.relaycn.asm.injector.AsmInjectorFactory
 import kim.der.relaycn.asm.injector.impl.DefaultReturnValueProvider
 import kim.der.relaycn.asm.injector.util.HandlerInstances
 import kim.der.relaycn.asm.injector.util.InlineCodeGenerator
+import kim.der.relaycn.asm.injector.util.LocalSlots
 import kim.der.relaycn.asm.injector.util.MixinMemberNames
 import kim.der.relaycn.asm.injector.util.OperationLinker
 import kim.der.relaycn.asm.injector.util.ParameterBindingException
@@ -1801,6 +1802,19 @@ class TargetClassContext(
                 className,
                 copyMethodNames,
             )
+
+        if (annotation.target != InjectionPoint.HEAD && inlineCode.tryCatchBlocks.isNotEmpty()) {
+            val result = Type.getReturnType(target.desc)
+            if (result != Type.VOID_TYPE) {
+                // JVM 进入 catch 会清空操作数栈。先将待返回值存到两段代码都未占用的槽，
+                // 让正常出口和捕获异常后的出口都能恢复同一值。各返回点可复用该槽。
+                val code = inlineCode.instructions
+                val slot = LocalSlots.nextFree(code, LocalSlots.nextFree(target))
+                check(slot + result.size <= 65535) { "No local slot for inline return in ${target.name}${target.desc}" }
+                code.insert(VarInsnNode(result.getOpcode(Opcodes.ISTORE), slot))
+                code.add(VarInsnNode(result.getOpcode(Opcodes.ILOAD), slot))
+            }
+        }
 
         // 根据注入点位置插入代码
         return when (annotation.target) {

@@ -92,42 +92,8 @@ object InlineCodeGenerator {
             extractAsmMethodNode(asmInfo, asmMethod)
                 ?: throw IllegalStateException("Cannot extract method ${asmMethod.name} from asm class ${asmInfo.asmClass.name}")
 
-        // 创建标签映射
-        val labelMap = mutableMapOf<LabelNode, LabelNode>()
-
-        // 先遍历一次，创建所有标签的映射
-        asmMethodNode.instructions.forEach { insn ->
-            if (insn is LabelNode) {
-                labelMap[insn] = LabelNode()
-            }
-        }
-        asmMethodNode.tryCatchBlocks.forEach { tryCatch ->
-            labelMap.getOrPut(tryCatch.start) { LabelNode() }
-            labelMap.getOrPut(tryCatch.end) { LabelNode() }
-            tryCatch.handler?.let { labelMap.getOrPut(it) { LabelNode() } }
-        }
-
-        // 复制指令
-        val il = InsnList()
-        asmMethodNode.instructions.forEach { insn ->
-            if (insn != null) {
-                val cloned =
-                    try {
-                        insn.clone(labelMap)
-                    } catch (e: Exception) {
-                        cloneInstructionSafely(insn, labelMap)
-                    }
-
-                if (cloned != null) {
-                    il.add(cloned)
-                } else {
-                    val manualCloned = cloneInstructionSafely(insn, labelMap)
-                    if (manualCloned != null) {
-                        il.add(manualCloned)
-                    }
-                }
-            }
-        }
+        // copyMethodNode 已返回独立副本，只有多锚点插入时才需要再次复制。
+        val il = asmMethodNode.instructions
 
         // 调整局部变量索引和参数映射
         adjustLocalVariables(il, asmMethodNode, target, asmInfo)
@@ -135,7 +101,7 @@ object InlineCodeGenerator {
         // 转换目标字段以及 Shadow/Copy 方法引用
         transformMemberReferences(il, asmInfo, targetClassName, copyMethodNames)
         normalizeInlineReturns(il)
-        val blocks = cloneTryCatchBlocks(asmMethodNode.tryCatchBlocks, labelMap)
+        val blocks = asmMethodNode.tryCatchBlocks
         if (HandlerInstances.needsSelfRemap(asmMethodNode, target, asmInfo.asmClass)) {
             // 分析时保留异常入口，临时补齐正常出口，避免把临时返回指令写入目标方法。
             val body = MethodNode(target.access, target.name, target.desc, null, null)
@@ -162,8 +128,15 @@ object InlineCodeGenerator {
                 labelMap.getValue(tryCatch.end),
                 tryCatch.handler?.let { labelMap.getValue(it) },
                 tryCatch.type,
-            )
+            ).also { copy ->
+                // ASM 写回时会按异常表顺序修改 typeRef，多个 RETURN 不能共享注解节点。
+                copy.visibleTypeAnnotations = tryCatch.visibleTypeAnnotations?.map(::copyTypeAnnotation)
+                copy.invisibleTypeAnnotations = tryCatch.invisibleTypeAnnotations?.map(::copyTypeAnnotation)
+            }
         }
+
+    private fun copyTypeAnnotation(source: TypeAnnotationNode): TypeAnnotationNode =
+        TypeAnnotationNode(source.typeRef, source.typePath, source.desc).also { source.accept(it) }
 
     /**
      * inline handler 的 return 只表示 handler 结束，不能变成目标方法 return。
@@ -315,47 +288,6 @@ object InlineCodeGenerator {
 
         return slots
     }
-
-    /**
-     * 安全地克隆指令
-     */
-    private fun cloneInstructionSafely(
-        insn: AbstractInsnNode,
-        labelMap: MutableMap<LabelNode, LabelNode>,
-    ): AbstractInsnNode? =
-        when (insn) {
-            is InsnNode -> InsnNode(insn.opcode)
-            is IntInsnNode -> IntInsnNode(insn.opcode, insn.operand)
-            is VarInsnNode -> VarInsnNode(insn.opcode, insn.`var`)
-            is TypeInsnNode -> TypeInsnNode(insn.opcode, insn.desc)
-            is FieldInsnNode -> FieldInsnNode(insn.opcode, insn.owner, insn.name, insn.desc)
-            is MethodInsnNode -> MethodInsnNode(insn.opcode, insn.owner, insn.name, insn.desc, insn.itf)
-            is InvokeDynamicInsnNode -> InvokeDynamicInsnNode(insn.name, insn.desc, insn.bsm, *insn.bsmArgs)
-            is JumpInsnNode -> {
-                val newLabel = labelMap.getOrPut(insn.label) { LabelNode() }
-                JumpInsnNode(insn.opcode, newLabel)
-            }
-            is LabelNode -> labelMap[insn] ?: LabelNode()
-            is LdcInsnNode -> LdcInsnNode(insn.cst)
-            is IincInsnNode -> IincInsnNode(insn.`var`, insn.incr)
-            is TableSwitchInsnNode -> {
-                val newLabels = insn.labels.map { labelMap.getOrPut(it) { LabelNode() } }
-                val newDflt = labelMap.getOrPut(insn.dflt) { LabelNode() }
-                TableSwitchInsnNode(insn.min, insn.max, newDflt, *newLabels.toTypedArray())
-            }
-            is LookupSwitchInsnNode -> {
-                val newLabels = insn.labels.map { labelMap.getOrPut(it) { LabelNode() } }
-                val newDflt = labelMap.getOrPut(insn.dflt) { LabelNode() }
-                LookupSwitchInsnNode(newDflt, insn.keys.toIntArray(), newLabels.toTypedArray())
-            }
-            is MultiANewArrayInsnNode -> MultiANewArrayInsnNode(insn.desc, insn.dims)
-            is FrameNode -> FrameNode(insn.type, 0, null, 0, null)
-            is LineNumberNode -> {
-                val newLabel = labelMap.getOrPut(insn.start) { LabelNode() }
-                LineNumberNode(insn.line, newLabel)
-            }
-            else -> null
-        }
 
     /**
      * 将 AddField/Shadow 字段和 Shadow/Copy 方法引用改写到目标类。
