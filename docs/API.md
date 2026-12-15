@@ -932,6 +932,8 @@ handler 先接收已经读取出的元素值，不接收数组引用或索引，
 `["name=localName"]` 按 JVM 局部变量槽位或 LocalVariableTable 变量名过滤；名称过滤依赖目标 class 保留调试变量表，缺失时不会命中。handler 先接收原 `xSTORE`
 即将消费的待写入值，后续可继续接收目标方法参数前缀。返回 `true` 时执行原局部变量写入，返回 `false`
 时丢弃待写入值并跳过原 `xSTORE`。`STORE` 模式同样可用 `slice.from` / `slice.to` 把候选局部变量写入限制在一段 `INVOKE`、`FIELD`、`FIELD_ASSIGN` 或 `CONSTANT` 边界之间。
+框架会在转换时检查跳过写入后的控制流。如果某条路径会读取尚未初始化的槽位，转换会报 `cannot skip STORE`。
+例如，给已有参数重新赋值时可以保留旧值。局部变量只有一次赋值且后续需要读取时，应改用 `@ModifyExpressionValue` 替换待写入值。
 
 `NEW` 模式匹配对象构造完成后的表达式结果。`At.target` 可写类型 internal name 或 binary name；省略 `At.target` 时，框架会按 handler 首参和 `Boolean` 返回类型筛选兼容构造点。handler 先接收构造完成后的对象引用，后续可继续接收目标方法参数前缀；返回 `true` 时保留本次构造结果，返回 `false` 时把本次构造表达式替换为 `null`。不兼容构造点不计入 `ordinal` 或命中数。`NEW` 模式同样可用 `slice.from` / `slice.to` 把候选构造点限制在一段 `INVOKE`、`FIELD`、`FIELD_ASSIGN` 或 `CONSTANT` 边界之间。
 
@@ -1016,7 +1018,7 @@ handler 先接收已经读取出的元素值，不接收数组引用或索引，
 
 `@ModifyVariable` 的 `LOAD` / `STORE` 模式可用 `slice.from` / `slice.to` 把候选 `xLOAD` 读取点或 `xSTORE` 写入点限制在一段 `INVOKE`、`FIELD`、`FIELD_ASSIGN` 或 `CONSTANT` 边界之间；边界本身不参与候选匹配，`ordinal` 会在切片内重新计数。`HEAD` 当前不使用 `slice`。
 
-`@ModifyVariable` handler 第一个参数接收原变量值并返回同类型的新值；显式指定 `index` 时，对象/数组变量或追加的目标方法参数可用原值类型的父类、接口、`Any` 或 `Object` 接收，框架会尽量通过目标方法参数、局部变量表与相邻字节码用途保留真实槽位类型再写回，避免把局部变量栈图退化为 `Object`。返回值对引用类型可为原变量类型的可赋值子类型，也可用 `Any` / `Object` 作为泛型引用返回类型，框架会在 handler 调用后转换回原变量类型，基础类型仍需精确匹配。未指定 `index` 时，框架仍按 handler 第一个参数类型筛选入口参数、读取点或写入点，因此需要用实际变量类型参与匹配。`argsOnly = true` 会把候选限制为目标方法声明参数槽位，适合只想改参数但目标方法内部有同类型临时变量的场景；若显式 `index` 指向非参数槽位，候选会被过滤掉并按命中数契约失败。`name` 是额外筛选条件，可与 `index`、`argsOnly`、类型和 `ordinal` 组合使用；它依赖目标 class 的 LocalVariableTable，空白名称会快速失败，不会退化为无变量名过滤；若目标被去除调试信息，应改用槽位、`argsOnly` 或 `ordinal`。`HEAD` 模式下若同类型入口参数唯一，可省略 `ordinal`；存在多个同类型入口参数时仍需用 `ordinal` 明确选择。省略 `method` 时，handler 名称必须与目标方法名一致，并且只能匹配到一个签名、变量筛选条件、实际读写候选与追加目标参数均兼容的同名目标方法；`LOAD` / `STORE` 会用 `index`、`name`、`argsOnly`、`ordinal` 与 `slice` 过滤后的真实 `xLOAD` / `xSTORE` 候选参与重载推断，`name` 可用于区分保留 LocalVariableTable 的重载方法，存在多个兼容重载时需要显式写出目标方法签名。
+`@ModifyVariable` handler 第一个参数接收原变量值并返回同类型的新值；显式指定 `index` 时，对象/数组变量或追加的目标方法参数可用原值类型的父类、接口、`Any` 或 `Object` 接收，框架会结合当前指令的栈帧、有效作用域内的局部变量表与方法签名保留实际槽位类型再写回，避免把局部变量栈图退化为 `Object`。返回值对引用类型可为原变量类型的可赋值子类型，也可用 `Any` / `Object` 作为泛型引用返回类型，框架会在 handler 调用后转换回原变量类型，基础类型仍需精确匹配。未指定 `index` 时，框架仍按 handler 第一个参数类型筛选入口参数、读取点或写入点，因此需要用实际变量类型参与匹配。`argsOnly = true` 会把候选限制为目标方法声明参数槽位，适合只想改参数但目标方法内部有同类型临时变量的场景；若显式 `index` 指向非参数槽位，候选会被过滤掉并按命中数契约失败。`name` 是额外筛选条件，可与 `index`、`argsOnly`、类型和 `ordinal` 组合使用；它依赖目标 class 的 LocalVariableTable，空白名称会快速失败，不会退化为无变量名过滤；若目标被去除调试信息，应改用槽位、`argsOnly` 或 `ordinal`。`HEAD` 模式下若同类型入口参数唯一，可省略 `ordinal`；存在多个同类型入口参数时仍需用 `ordinal` 明确选择。省略 `method` 时，handler 名称必须与目标方法名一致，并且只能匹配到一个签名、变量筛选条件、实际读写候选与追加目标参数均兼容的同名目标方法；`LOAD` / `STORE` 会用 `index`、`name`、`argsOnly`、`ordinal` 与 `slice` 过滤后的真实 `xLOAD` / `xSTORE` 候选参与重载推断，`name` 可用于区分保留 LocalVariableTable 的重载方法，存在多个兼容重载时需要显式写出目标方法签名。
 
 `@ModifyVariable` 会统计实际写入变量修改逻辑的数量。`HEAD` 模式最多命中 1 次；`LOAD` / `STORE`
 模式按匹配读取点或写入点数量计数。显式设置 `require` / `allow` / 非默认 `expect` 时按实际变量修改数量校验契约，

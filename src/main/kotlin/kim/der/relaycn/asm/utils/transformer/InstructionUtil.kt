@@ -18,6 +18,17 @@ import org.objectweb.asm.tree.*
  */
 @Suppress("UNUSED")
 internal object InstructionUtil {
+    /** 将栈顶接收者移到原值之前，避免生成会干扰后续 Mixin 按序号匹配的临时 LOAD / STORE。 */
+    fun moveReceiverBeforeValue(il: InsnList, valueType: Type) {
+        if (valueType.size == 2) {
+            // SWAP 只支持两个单槽值。对 long / double 先复制接收者到值下方，再弹掉栈顶副本。
+            il.add(InsnNode(Opcodes.DUP_X2))
+            il.add(InsnNode(Opcodes.POP))
+        } else {
+            il.add(InsnNode(Opcodes.SWAP))
+        }
+    }
+
     /**
      * 构造加载 [Type] 对应 `Class` 对象的指令。
      *
@@ -272,6 +283,7 @@ internal object InstructionUtil {
         anchor: AbstractInsnNode,
         index: Int,
     ): LocalVariableNode? {
+        if (method.localVariables.isNullOrEmpty()) return null
         val insns = method.instructions
         val anchorIndex = insns.ownedIndexOf(anchor)
         if (anchorIndex < 0) {

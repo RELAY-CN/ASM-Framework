@@ -30,7 +30,6 @@ import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.LabelNode
 import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
-import org.objectweb.asm.tree.LocalVariableNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TableSwitchInsnNode
@@ -726,6 +725,7 @@ class WrapWithConditionInjector(
         }
         val localVariableFilter = parseLocalVariableFilter("LOAD")
         val handlerLoadType = requireHandlerLocalArgumentType("LOAD")
+        val localTypes = LocalValueTypes(target, hierarchy, asmInfo)
         var injectionCount = 0
         var matchedOrdinal = 0
         val insns = target.instructions.toArray()
@@ -744,11 +744,7 @@ class WrapWithConditionInjector(
                 continue
             }
 
-            val resolvedLoadType = resolveIndexedLocalValueType(target, insn, handlerLoadType)
-            if (localVariableFilter.index == null && handlerLoadType.isReferenceType() && resolvedLoadType == null) {
-                continue
-            }
-            val loadType = resolvedLoadType ?: handlerLoadType
+            val loadType = localTypes.resolve(index, insn, handlerLoadType) ?: continue
             if (localVariableFilter.index == null && !isLoadHandlerCompatible(target, loadType)) {
                 continue
             }
@@ -803,6 +799,8 @@ class WrapWithConditionInjector(
         }
         val localVariableFilter = parseLocalVariableFilter("STORE")
         val handlerStoreType = requireHandlerLocalArgumentType("STORE")
+        val localTypes = LocalValueTypes(target, hierarchy, asmInfo)
+        var owner: String? = null
         var injectionCount = 0
         var matchedOrdinal = 0
         val insns = target.instructions.toArray()
@@ -821,11 +819,7 @@ class WrapWithConditionInjector(
                 continue
             }
 
-            val resolvedStoreType = resolveIndexedLocalValueType(target, insn, handlerStoreType)
-            if (localVariableFilter.index == null && handlerStoreType.isReferenceType() && resolvedStoreType == null) {
-                continue
-            }
-            val storeType = resolvedStoreType ?: handlerStoreType
+            val storeType = localTypes.resolve(index, insn, handlerStoreType) ?: continue
             if (localVariableFilter.index == null && !isStoreHandlerCompatible(target, storeType)) {
                 continue
             }
@@ -836,6 +830,7 @@ class WrapWithConditionInjector(
             }
 
             val targetParamCount = validateStoreHandlerSignature(target, storeType)
+            if (owner == null) owner = analysisOwner(target, hierarchy, asmInfo)
             val skipOriginalLabel = LabelNode()
             val il = buildStoreConditionWrapper(target, storeType, targetParamCount, skipOriginalLabel)
             target.instructions.insertBefore(insn, il)
@@ -843,6 +838,8 @@ class WrapWithConditionInjector(
             injectionCount++
         }
 
+        // 跳过首次赋值后仍读取该槽会产生无效字节码。允许后续无条件覆盖等无需旧值的路径。
+        if (owner != null) validateSkippedInstructions(target, owner, "STORE")
         return injectionCount
     }
 
@@ -1315,11 +1312,7 @@ class WrapWithConditionInjector(
 
         // 同一方法的所有抛出点都传递 Throwable 和相同的形参前缀，签名只需校验一次。
         val targetParamCount = throwHandlerParameterCount(target) ?: return 0
-        // 静态方法没有 this 槽，Analyzer 不会使用 owner。实例方法必须知道真实的接收者类型。
-        val owner = hierarchy.currentClassName ?: asmInfo.targetClassName ?: asmInfo.targets.singleOrNull() ?: run {
-            require(target.access and Opcodes.ACC_STATIC != 0) { "Cannot determine owner of ${target.name}${target.desc}" }
-            "java/lang/Object"
-        }
+        val owner = analysisOwner(target, hierarchy, asmInfo)
         for (insn in matches) {
             val skipOriginalLabel = LabelNode()
             val il = buildThrowConditionWrapper(target, targetParamCount, skipOriginalLabel)
@@ -1327,16 +1320,20 @@ class WrapWithConditionInjector(
             target.instructions.insert(insn, skipOriginalLabel)
         }
 
-        // ATHROW 原本没有正常后继。全部改写后只分析一次，检查新增路径的栈高度和引用类型。
+        validateSkippedInstructions(target, owner, "ATHROW")
+        return matches.size
+    }
+
+    /** 全部改写后只分析一次，验证新增路径上的局部变量、栈高度和引用类型。 */
+    private fun validateSkippedInstructions(target: MethodNode, owner: String, opcode: String) {
         try {
-            Analyzer(ThrowVerifier(hierarchy)).analyzeAndComputeMaxs(owner.replace('.', '/'), target)
+            Analyzer(ThrowVerifier(hierarchy)).analyzeAndComputeMaxs(owner, target)
         } catch (failure: AnalyzerException) {
             throw IllegalArgumentException(
-                "@WrapWithCondition cannot skip ATHROW in ${target.name}${target.desc}: ${failure.message}",
+                "@WrapWithCondition cannot skip $opcode in ${target.name}${target.desc}: ${failure.message}",
                 failure,
             )
         }
-        return matches.size
     }
 
     private class ThrowVerifier(hierarchy: ClassHierarchy) : ClassFileVerifier(hierarchy) {
@@ -1776,8 +1773,7 @@ class WrapWithConditionInjector(
     /**
      * 构造局部变量读取条件包裹的后置指令序列。
      *
-     * 序列会暂存 `xLOAD` 刚压入栈顶的读取值，调用 boolean handler；
-     * handler 返回 `false` 时压入读取类型的默认值，返回 `true` 时恢复原读取值。
+     * handler 返回 `false` 时用默认值替换栈顶原值，返回 `true` 时保留原值。
      *
      * @param target 目标方法
      * @param loadType 局部变量读取值类型
@@ -1792,14 +1788,23 @@ class WrapWithConditionInjector(
         loadType: Type,
         targetParamCount: Int,
     ): InsnList {
-        val il = InsnList()
-        val valueIndex = nextLocalIndex(target)
-        val defaultValueLabel = LabelNode()
+        val il = buildValueCondition(target, loadType, targetParamCount)
         val afterConditionLabel = LabelNode()
+        il.add(JumpInsnNode(Opcodes.IFNE, afterConditionLabel))
+        il.add(InsnNode(if (loadType.size == 2) Opcodes.POP2 else Opcodes.POP))
+        loadDefaultReturnValue(loadType, il)
+        il.add(afterConditionLabel)
+        return il
+    }
 
-        storeStackValue(il, loadType, valueIndex)
-        addHandlerOwner(il)
-        loadFromVariable(il, loadType, valueIndex)
+    /** 原值留在栈上，handler 只消费副本。后续 Mixin 不会把临时槽位误认为额外的局部变量。 */
+    private fun buildValueCondition(target: MethodNode, valueType: Type, targetParamCount: Int): InsnList {
+        val il = InsnList()
+        il.add(InsnNode(if (valueType.size == 2) Opcodes.DUP2 else Opcodes.DUP))
+        if (!isHandlerStatic()) {
+            addHandlerOwner(il)
+            InstructionUtil.moveReceiverBeforeValue(il, valueType)
+        }
         loadTargetMethodParameters(il, target, targetParamCount)
         il.add(
             MethodInsnNode(
@@ -1810,21 +1815,13 @@ class WrapWithConditionInjector(
                 false,
             ),
         )
-        il.add(JumpInsnNode(Opcodes.IFEQ, defaultValueLabel))
-        loadFromVariable(il, loadType, valueIndex)
-        il.add(JumpInsnNode(Opcodes.GOTO, afterConditionLabel))
-        il.add(defaultValueLabel)
-        loadDefaultReturnValue(loadType, il)
-        il.add(afterConditionLabel)
-
         return il
     }
 
     /**
      * 构造常量加载条件包裹的后置指令序列。
      *
-     * 序列与局部变量读取包裹保持同一栈形状：先暂存原常量值，再调用 boolean handler；
-     * handler 返回 `false` 时压入常量类型默认值，返回 `true` 时恢复原常量值。
+     * 与局部变量读取包裹保持相同的栈形状，条件不成立时用默认值替换常量。
      *
      * @param target 目标方法
      * @param constantType 常量表达式值类型
@@ -1946,8 +1943,7 @@ class WrapWithConditionInjector(
     /**
      * 构造局部变量写入条件包裹的前置指令序列。
      *
-     * 序列会暂存 `xSTORE` 即将消费的栈顶值，调用 boolean handler；
-     * handler 返回 `false` 时跳过原写入，返回 `true` 时恢复待写入值供原 `xSTORE` 消费。
+     * 条件不成立时丢弃待写入值并跳过写入，成立时由原 `xSTORE` 消费。
      *
      * @param target 目标方法
      * @param storeType 局部变量待写入值类型
@@ -1964,25 +1960,12 @@ class WrapWithConditionInjector(
         targetParamCount: Int,
         skipOriginalLabel: LabelNode,
     ): InsnList {
-        val il = InsnList()
-        val valueIndex = nextLocalIndex(target)
-
-        storeStackValue(il, storeType, valueIndex)
-        addHandlerOwner(il)
-        loadFromVariable(il, storeType, valueIndex)
-        loadTargetMethodParameters(il, target, targetParamCount)
-        il.add(
-            MethodInsnNode(
-                handlerOpcode(),
-                asmInfo.asmClass.type.internalName,
-                asmMethod.name,
-                asmMethod.descriptor,
-                false,
-            ),
-        )
-        il.add(JumpInsnNode(Opcodes.IFEQ, skipOriginalLabel))
-        loadFromVariable(il, storeType, valueIndex)
-
+        val il = buildValueCondition(target, storeType, targetParamCount)
+        val write = LabelNode()
+        il.add(JumpInsnNode(Opcodes.IFNE, write))
+        il.add(InsnNode(if (storeType.size == 2) Opcodes.POP2 else Opcodes.POP))
+        il.add(JumpInsnNode(Opcodes.GOTO, skipOriginalLabel))
+        il.add(write)
         return il
     }
 
@@ -3307,188 +3290,6 @@ class WrapWithConditionInjector(
     }
 
     /**
-     * 解析指定局部变量槽位中引用值的更具体表达式类型。
-     *
-     * 基础类型不需要额外推断，引用类型会依次尝试当前 LocalVariableTable 作用域、目标方法参数与当前指令相邻上下文。
-     * 当前作用域必须绑定到具体 [insn]，避免同一槽位复用时误取历史生命周期的类型。
-     *
-     * @param target 目标方法
-     * @param insn 候选局部变量读写指令
-     * @param fallbackType handler 首参类型
-     * @return 推断出的引用表达式类型；无法可靠推断时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-06-01
-     */
-    private fun resolveIndexedLocalValueType(
-        target: MethodNode,
-        insn: VarInsnNode,
-        fallbackType: Type,
-    ): Type? {
-        if (!fallbackType.isReferenceType()) {
-            return null
-        }
-
-        val currentLocalVariable =
-            localVariableAt(target, localVariableAnchor(insn), insn.`var`)
-                ?.let { runCatching { Type.getType(it.desc) }.getOrNull() }
-                ?.takeIf { it.isReferenceType() }
-        if (currentLocalVariable != null) {
-            return currentLocalVariable
-        }
-
-        val headVariable = collectHeadParameters(target).firstOrNull { it.index == insn.`var` }
-        if (headVariable != null) {
-            return headVariable.type
-        }
-
-        return referencedTypeFromSlotInstruction(target, insn, fallbackType)
-    }
-
-    /**
-     * 收集目标方法参数在方法入口处占用的局部变量槽位。
-     *
-     * 实例方法会跳过 `this` 槽位，宽类型参数按两个槽位推进。
-     *
-     * @param target 目标方法
-     * @return 参数起始槽位与参数类型列表
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun collectHeadParameters(target: MethodNode): List<LocalSlotType> {
-        val isStatic = (target.access and Opcodes.ACC_STATIC) != 0
-        var slot = if (isStatic) 0 else 1
-        return buildList {
-            for (argumentType in Type.getArgumentTypes(target.desc)) {
-                add(LocalSlotType(slot, argumentType))
-                slot += argumentType.size
-            }
-        }
-    }
-
-    /**
-     * 通过当前引用读写指令附近的消费关系推断表达式类型。
-     *
-     * 该推断作为 LocalVariableTable 缺失或不完整时的兜底，只考察当前 `ALOAD` 或 `ASTORE` 的相邻上下文，
-     * 避免同槽位其他生命周期的读写指令干扰当前候选点。
-     *
-     * @param target 目标方法
-     * @param insn 候选局部变量读写指令
-     * @param fallbackType handler 首参类型
-     * @return 能与 handler 首参兼容的引用类型；无法推断时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-06-01
-     */
-    private fun referencedTypeFromSlotInstruction(
-        target: MethodNode,
-        insn: VarInsnNode,
-        fallbackType: Type,
-    ): Type? {
-        if (insn.opcode !in SLOT_REFERENCE_OPS) {
-            return null
-        }
-
-        return inferReferenceTypeAroundSlotInstruction(target, insn)
-            ?.takeIf { isHandlerParameterCompatible(it, fallbackType) }
-    }
-
-    /**
-     * 根据单条引用槽位读写指令的相邻上下文推断引用类型。
-     *
-     * `ASTORE` 优先使用前一条真实指令中的 `CHECKCAST` 或字符串常量特征；
-     * `ALOAD` 则观察后续方法调用、字段访问、类型转换或返回指令对该引用的消费方式。
-     *
-     * @param target 目标方法
-     * @param insn 待分析的 `ALOAD` 或 `ASTORE` 指令
-     * @return 推断出的引用类型；上下文不足时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun inferReferenceTypeAroundSlotInstruction(
-        target: MethodNode,
-        insn: VarInsnNode,
-    ): Type? {
-        if (insn.opcode == Opcodes.ASTORE) {
-            val previous = previousRealInstruction(insn)
-            if (previous is TypeInsnNode && previous.opcode == Opcodes.CHECKCAST) {
-                return Type.getObjectType(previous.desc)
-            }
-            if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getObjectType("java/lang/String")
-            }
-            inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
-            return null
-        }
-
-        val next = nextRealInstruction(insn)
-        return when (next) {
-            is MethodInsnNode -> {
-                val ownerType = Type.getObjectType(next.owner)
-                if (next.opcode == Opcodes.INVOKEVIRTUAL || next.opcode == Opcodes.INVOKEINTERFACE) {
-                    ownerType
-                } else {
-                    null
-                }
-            }
-            is FieldInsnNode -> {
-                val ownerType = Type.getObjectType(next.owner)
-                if (next.opcode == Opcodes.GETFIELD || next.opcode == Opcodes.PUTFIELD) {
-                    ownerType
-                } else {
-                    null
-                }
-            }
-            is TypeInsnNode ->
-                if (next.opcode == Opcodes.CHECKCAST) {
-                    Type.getObjectType(next.desc)
-                } else {
-                    null
-                }
-            else ->
-                if (next?.opcode == Opcodes.ARETURN) {
-                    val returnType = Type.getReturnType(target.desc)
-                    if (returnType.isReferenceType()) returnType else null
-                } else {
-                    null
-                }
-        }
-    }
-
-    /**
-     * 从 `ASTORE` 后续第一次读取该槽位的消费场景推断引用类型。
-     *
-     * 如果在读取前遇到同槽位再次写入，则当前写入值的类型无法继续追踪。
-     *
-     * @param target 目标方法
-     * @param storeInsn 当前引用写入指令
-     * @return 后续读取消费场景推断出的引用类型；无法推断时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private fun inferReferenceTypeFromNextLoadConsumer(
-        target: MethodNode,
-        storeInsn: VarInsnNode,
-    ): Type? {
-        var current = storeInsn.next
-        while (current != null) {
-            if (current is VarInsnNode && current.`var` == storeInsn.`var`) {
-                if (current.opcode == Opcodes.ALOAD) {
-                    return inferReferenceTypeAroundSlotInstruction(target, current)
-                }
-                if (current.opcode in STORE_OPS) {
-                    return null
-                }
-            }
-            current = current.next
-        }
-        return null
-    }
-
-    /**
      * 判断局部变量读取指令产生的值类型是否可交给 handler 首参。
      *
      * JVM 的 `ILOAD` 覆盖 boolean、byte、short、int 与 char，引用读取只接受对象或数组 handler 参数。
@@ -3984,20 +3785,6 @@ class WrapWithConditionInjector(
     }
 
     /**
-     * 局部变量槽位与其类型的配对信息。
-     *
-     * @property index JVM 局部变量槽位
-     * @property type 该槽位承载的值类型
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-05-31
-     */
-    private data class LocalSlotType(
-        val index: Int,
-        val type: Type,
-    )
-
-    /**
      * 数组访问条件包裹模式。
      */
     private enum class ArrayAccessMode {
@@ -4047,11 +3834,6 @@ class WrapWithConditionInjector(
          * 可被 `STORE` 条件包裹的局部变量写入 opcode。
          */
         private val STORE_OPS = setOf(Opcodes.ISTORE, Opcodes.LSTORE, Opcodes.FSTORE, Opcodes.DSTORE, Opcodes.ASTORE)
-
-        /**
-         * 可参与引用类型上下文推断的局部变量读写 opcode。
-         */
-        private val SLOT_REFERENCE_OPS = setOf(Opcodes.ALOAD, Opcodes.ASTORE)
 
         /**
          * JVM `I*` 局部变量指令可承载的窄整型类型。

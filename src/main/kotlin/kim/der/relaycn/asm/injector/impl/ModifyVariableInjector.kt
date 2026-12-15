@@ -5,7 +5,6 @@
 package kim.der.relaycn.asm.injector.impl
 
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil.nextRealInstruction
-import kim.der.relaycn.asm.utils.transformer.InstructionUtil.previousRealInstruction
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil.localVariableAt
 import kim.der.relaycn.asm.api.annotation.InjectionPoint
 import kim.der.relaycn.asm.api.annotation.Slice
@@ -20,8 +19,6 @@ import org.objectweb.asm.tree.AbstractInsnNode
 import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
-import org.objectweb.asm.tree.LdcInsnNode
-import org.objectweb.asm.tree.LocalVariableNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
@@ -41,7 +38,7 @@ import kim.der.relaycn.asm.data.MixinAnnotations
  * handler 第一个参数接收原变量值；显式指定槽位时，对象或数组变量可声明为原值类型的父类、接口、`Any` 或 `Object` 接收，
  * 返回类型对基础类型仍需精确匹配，对象或数组类型可返回可赋值给原变量类型的子类型，也可用 `Any` 或 `Object`
  * 作为泛型引用返回类型。后续可按顺序接收目标方法参数前缀；
- * 调用后会把返回的新值写回同一个槽位。显式槽位的引用变量会尽量通过目标方法参数、局部变量表与相邻字节码用途恢复真实槽位类型，
+ * 调用后会把返回的新值写回同一个槽位。引用变量通过当前指令的栈帧和有效的局部变量表恢复真实槽位类型，
  * 避免 handler 使用 `Any` / `Object` 接收时把局部变量栈图退化为 `Object`。
  *
  * @param injectionPoint 修改位置；当前支持 [InjectionPoint.HEAD]、[InjectionPoint.LOAD] 与 [InjectionPoint.STORE]
@@ -154,6 +151,7 @@ class ModifyVariableInjector(
      */
     private fun injectBeforeLoadCount(target: MethodNode): Int {
         val handlerVariableType = requireHandlerVariableArgumentType()
+        val localTypes = LocalValueTypes(target, hierarchy, asmInfo)
         var injectionCount = 0
         var matchedOrdinal = 0
 
@@ -179,9 +177,10 @@ class ModifyVariableInjector(
                 continue
             }
 
-            val variableType =
-                resolveIndexedVariableType(target, insn.`var`, handlerVariableType)
-                    ?: handlerVariableType
+            val variableType = localTypes.resolve(index, insn, handlerVariableType) ?: continue
+            if (variableIndex < 0 && !isHandlerParameterCompatible(variableType, handlerVariableType)) {
+                continue
+            }
             val currentOrdinal = matchedOrdinal++
             if (variableIndex < 0 && ordinal >= 0 && currentOrdinal != ordinal) {
                 continue
@@ -207,6 +206,7 @@ class ModifyVariableInjector(
      */
     private fun injectAfterStoreCount(target: MethodNode): Int {
         val handlerVariableType = requireHandlerVariableArgumentType()
+        val localTypes = LocalValueTypes(target, hierarchy, asmInfo)
         var injectionCount = 0
         var matchedOrdinal = 0
 
@@ -232,16 +232,21 @@ class ModifyVariableInjector(
                 continue
             }
 
-            val variableType =
-                resolveIndexedVariableType(target, insn.`var`, handlerVariableType)
-                    ?: handlerVariableType
+            val variableType = localTypes.resolve(index, insn, handlerVariableType) ?: continue
+            if (variableIndex < 0 && !isHandlerParameterCompatible(variableType, handlerVariableType)) {
+                continue
+            }
             val currentOrdinal = matchedOrdinal++
             if (variableIndex < 0 && ordinal >= 0 && currentOrdinal != ordinal) {
                 continue
             }
 
             val targetParamCount = validateHandlerSignature(target, variableType)
-            val il = buildModificationCall(target, variableType, insn.`var`, targetParamCount)
+            // 泛型 handler 仍要执行。没有读取者的旧值无需强转为生产值的具体类型。
+            val writeType = if (insn.opcode == Opcodes.ASTORE && variableType != asmMethod.returnType &&
+                !localTypes.isRead(insn)
+            ) asmMethod.returnType else variableType
+            val il = buildModificationCall(target, writeType, insn.`var`, targetParamCount)
             target.instructions.insert(insn, il)
             injectionCount++
         }
@@ -330,156 +335,6 @@ class ModifyVariableInjector(
             )
         }
         return handlerParams[0]
-    }
-
-    /**
-     * 为显式槽位的引用类型变量恢复更精确的槽位类型。
-     *
-     * handler 可用 `Any` 或 `Object` 接收引用变量，但写回局部变量时仍应尽量保持真实槽位类型。
-     * 本方法依次尝试目标方法参数、LocalVariableTable 与槽位周边字节码用途来恢复类型。
-     * 只有显式指定槽位且 handler 首参为引用类型时才需要恢复。
-     *
-     * @param target 目标方法
-     * @param index JVM 局部变量槽位
-     * @param fallbackType handler 首参类型
-     * @return 恢复出的引用类型；无需恢复或无法恢复时返回 `null`
-     */
-    private fun resolveIndexedVariableType(
-        target: MethodNode,
-        index: Int,
-        fallbackType: Type,
-    ): Type? {
-        if (variableIndex < 0 || !fallbackType.isReferenceType()) {
-            return null
-        }
-
-        val headVariable = collectHeadParameters(target).firstOrNull { it.index == index }
-        if (headVariable != null) {
-            return headVariable.type
-        }
-
-        val localVariable = target.localVariables
-            .filter { it.index == index }
-            .mapNotNull { runCatching { Type.getType(it.desc) }.getOrNull() }
-            .firstOrNull { it.isReferenceType() && isHandlerParameterCompatible(it, fallbackType) }
-        if (localVariable != null) {
-            return localVariable
-        }
-
-        return referencedTypeFromSlotInstructions(target, index, fallbackType)
-    }
-
-    /**
-     * 通过同槽位的引用读写指令推断真实引用类型。
-     *
-     * 该推断用于没有入口参数或 LocalVariableTable 可用时的兜底类型恢复。
-     * 只检查 ALOAD/ASTORE，并保留能被 handler 首参兼容接收的类型。
-     *
-     * @param target 目标方法
-     * @param index JVM 局部变量槽位
-     * @param fallbackType handler 首参类型
-     * @return 推断出的引用类型；无可靠证据时返回 `null`
-     */
-    private fun referencedTypeFromSlotInstructions(
-        target: MethodNode,
-        index: Int,
-        fallbackType: Type,
-    ): Type? =
-        target.instructions.toArray()
-            .asSequence()
-            .filterIsInstance<VarInsnNode>()
-            .filter { it.`var` == index && it.opcode in SLOT_REFERENCE_OPS }
-            .mapNotNull { inferReferenceTypeAroundSlotInstruction(target, it) }
-            .firstOrNull { isHandlerParameterCompatible(it, fallbackType) }
-
-    /**
-     * 从引用槽位指令周边的字节码用途推断真实引用类型。
-     *
-     * 对 ASTORE，会优先读取写入前的 `CHECKCAST` 或字符串常量证据；若没有直接证据，
-     * 则继续观察下一次同槽位 ALOAD 的消费位置。对 ALOAD，会根据后续实例调用、实例字段访问、
-     * `CHECKCAST` 或引用返回指令推断该槽位在当前上下文中应保持的类型。
-     *
-     * @param target 目标方法
-     * @param insn 待分析的 ALOAD 或 ASTORE 指令
-     * @return 推断出的引用类型；证据不足时返回 `null`
-     */
-    private fun inferReferenceTypeAroundSlotInstruction(
-        target: MethodNode,
-        insn: VarInsnNode,
-    ): Type? {
-        if (insn.opcode == Opcodes.ASTORE) {
-            val previous = previousRealInstruction(insn)
-            if (previous is TypeInsnNode && previous.opcode == Opcodes.CHECKCAST) {
-                return Type.getObjectType(previous.desc)
-            }
-            if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getObjectType("java/lang/String")
-            }
-            inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
-            return null
-        }
-
-        val next = nextRealInstruction(insn)
-        return when (next) {
-            is MethodInsnNode -> {
-                val ownerType = Type.getObjectType(next.owner)
-                if (next.opcode == Opcodes.INVOKEVIRTUAL || next.opcode == Opcodes.INVOKEINTERFACE) {
-                    ownerType
-                } else {
-                    null
-                }
-            }
-            is FieldInsnNode -> {
-                val ownerType = Type.getObjectType(next.owner)
-                if (next.opcode == Opcodes.GETFIELD || next.opcode == Opcodes.PUTFIELD) {
-                    ownerType
-                } else {
-                    null
-                }
-            }
-            is TypeInsnNode ->
-                if (next.opcode == Opcodes.CHECKCAST) {
-                    Type.getObjectType(next.desc)
-                } else {
-                    null
-                }
-            else ->
-                if (next?.opcode == Opcodes.ARETURN) {
-                    val returnType = Type.getReturnType(target.desc)
-                    if (returnType.isReferenceType()) returnType else null
-                } else {
-                    null
-                }
-        }
-    }
-
-    /**
-     * 从 ASTORE 后同槽位的下一次读取用途推断引用类型。
-     *
-     * 当 STORE 前没有足够类型证据时，本方法向后扫描到下一次同槽位 ALOAD，并复用读取点消费方推断逻辑。
-     * 若在下一次读取前遇到同槽位再次写入，则认为原写入值已经被覆盖，停止推断。
-     *
-     * @param target 目标方法
-     * @param storeInsn 引用写入指令
-     * @return 下一次读取用途推断出的引用类型；找不到可靠读取点时返回 `null`
-     */
-    private fun inferReferenceTypeFromNextLoadConsumer(
-        target: MethodNode,
-        storeInsn: VarInsnNode,
-    ): Type? {
-        var current = storeInsn.next
-        while (current != null) {
-            if (current is VarInsnNode && current.`var` == storeInsn.`var`) {
-                if (current.opcode == Opcodes.ALOAD) {
-                    return inferReferenceTypeAroundSlotInstruction(target, current)
-                }
-                if (current.opcode in STORE_OPS) {
-                    return null
-                }
-            }
-            current = current.next
-        }
-        return null
     }
 
     /**
@@ -981,7 +836,6 @@ class ModifyVariableInjector(
     private companion object {
         private val LOAD_OPS = setOf(Opcodes.ILOAD, Opcodes.LLOAD, Opcodes.FLOAD, Opcodes.DLOAD, Opcodes.ALOAD)
         private val STORE_OPS = setOf(Opcodes.ISTORE, Opcodes.LSTORE, Opcodes.FSTORE, Opcodes.DSTORE, Opcodes.ASTORE)
-        private val SLOT_REFERENCE_OPS = setOf(Opcodes.ALOAD, Opcodes.ASTORE)
         private val INT_VARIABLE_TYPE_SORTS = setOf(Type.BOOLEAN, Type.BYTE, Type.SHORT, Type.INT, Type.CHAR)
     }
 }

@@ -27,8 +27,6 @@ import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.LabelNode
-import org.objectweb.asm.tree.LdcInsnNode
-import org.objectweb.asm.tree.LocalVariableNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
@@ -652,6 +650,7 @@ class ModifyExpressionValueInjector(
         }
         val localVariableFilter = parseLocalVariableFilter("LOAD")
         val handlerExpressionType = requireHandlerExpressionArgumentType()
+        val localTypes = LocalValueTypes(target, hierarchy, asmInfo)
         var injectionCount = 0
         var matchedOrdinal = 0
         val insns = target.instructions.toArray()
@@ -670,11 +669,7 @@ class ModifyExpressionValueInjector(
                 continue
             }
 
-            val resolvedExpressionType = resolveIndexedLocalExpressionType(target, insn.`var`, handlerExpressionType)
-            if (localVariableFilter.index == null && handlerExpressionType.isReferenceType() && resolvedExpressionType == null) {
-                continue
-            }
-            val expressionType = resolvedExpressionType ?: handlerExpressionType
+            val expressionType = localTypes.resolve(index, insn, handlerExpressionType) ?: continue
             if (localVariableFilter.index == null && !isHandlerCompatible(expressionType, allowThrowableSubtypeReturn = false)) {
                 continue
             }
@@ -709,6 +704,7 @@ class ModifyExpressionValueInjector(
         }
         val localVariableFilter = parseLocalVariableFilter("STORE")
         val handlerExpressionType = requireHandlerExpressionArgumentType()
+        val localTypes = LocalValueTypes(target, hierarchy, asmInfo)
         var injectionCount = 0
         var matchedOrdinal = 0
         val insns = target.instructions.toArray()
@@ -727,11 +723,7 @@ class ModifyExpressionValueInjector(
                 continue
             }
 
-            val resolvedExpressionType = resolveIndexedLocalExpressionType(target, insn.`var`, handlerExpressionType)
-            if (localVariableFilter.index == null && handlerExpressionType.isReferenceType() && resolvedExpressionType == null) {
-                continue
-            }
-            val expressionType = resolvedExpressionType ?: handlerExpressionType
+            val expressionType = localTypes.resolve(index, insn, handlerExpressionType) ?: continue
             if (localVariableFilter.index == null && !isHandlerCompatible(expressionType, allowThrowableSubtypeReturn = false)) {
                 continue
             }
@@ -916,171 +908,6 @@ class ModifyExpressionValueInjector(
             )
         }
         return handlerParams[0]
-    }
-
-    /**
-     * 解析指定局部变量槽位中引用值的更具体表达式类型。
-     *
-     * 基础类型不需要额外推断，引用类型会依次尝试目标方法参数、LocalVariableTable 与相邻指令上下文。
-     * 只有推断类型能被 handler 首参接收时才会返回，避免把不相关槽位误计为候选表达式。
-     *
-     * @param target 目标方法
-     * @param index JVM 局部变量槽位
-     * @param fallbackType handler 首参类型
-     * @return 推断出的引用表达式类型；无法可靠推断时返回 `null`
-     */
-    private fun resolveIndexedLocalExpressionType(
-        target: MethodNode,
-        index: Int,
-        fallbackType: Type,
-    ): Type? {
-        if (!fallbackType.isReferenceType()) {
-            return null
-        }
-
-        val headVariable = collectHeadParameters(target).firstOrNull { it.index == index }
-        if (headVariable != null) {
-            return headVariable.type
-        }
-
-        val localVariable = target.localVariables
-            .filter { it.index == index }
-            .mapNotNull { runCatching { Type.getType(it.desc) }.getOrNull() }
-            .firstOrNull { it.isReferenceType() && isHandlerParameterCompatible(it, fallbackType) }
-        if (localVariable != null) {
-            return localVariable
-        }
-
-        return referencedTypeFromSlotInstructions(target, index, fallbackType)
-    }
-
-    /**
-     * 收集目标方法参数在方法入口处占用的局部变量槽位。
-     *
-     * 实例方法会跳过 `this` 槽位，宽类型参数按两个槽位推进。
-     *
-     * @param target 目标方法
-     * @return 参数起始槽位与参数类型列表
-     */
-    private fun collectHeadParameters(target: MethodNode): List<LocalSlotType> {
-        val isStatic = (target.access and Opcodes.ACC_STATIC) != 0
-        var slot = if (isStatic) 0 else 1
-        return buildList {
-            for (argumentType in Type.getArgumentTypes(target.desc)) {
-                add(LocalSlotType(slot, argumentType))
-                slot += argumentType.size
-            }
-        }
-    }
-
-    /**
-     * 通过同一槽位附近的引用读写指令推断表达式类型。
-     *
-     * 该推断作为 LocalVariableTable 缺失或不完整时的兜底，只考察 `ALOAD` 与 `ASTORE` 相关上下文。
-     *
-     * @param target 目标方法
-     * @param index JVM 局部变量槽位
-     * @param fallbackType handler 首参类型
-     * @return 能与 handler 首参兼容的引用类型；无法推断时返回 `null`
-     */
-    private fun referencedTypeFromSlotInstructions(
-        target: MethodNode,
-        index: Int,
-        fallbackType: Type,
-    ): Type? =
-        target.instructions.toArray()
-            .asSequence()
-            .filterIsInstance<VarInsnNode>()
-            .filter { it.`var` == index && it.opcode in SLOT_REFERENCE_OPS }
-            .mapNotNull { inferReferenceTypeAroundSlotInstruction(target, it) }
-            .firstOrNull { isHandlerParameterCompatible(it, fallbackType) }
-
-    /**
-     * 根据单条引用槽位读写指令的相邻上下文推断引用类型。
-     *
-     * `ASTORE` 优先使用前一条真实指令中的 `CHECKCAST` 或字符串常量特征；
-     * `ALOAD` 则观察后续方法调用、字段访问、类型转换或返回指令对该引用的消费方式。
-     *
-     * @param target 目标方法
-     * @param insn 待分析的 `ALOAD` 或 `ASTORE` 指令
-     * @return 推断出的引用类型；上下文不足时返回 `null`
-     */
-    private fun inferReferenceTypeAroundSlotInstruction(
-        target: MethodNode,
-        insn: VarInsnNode,
-    ): Type? {
-        if (insn.opcode == Opcodes.ASTORE) {
-            val previous = previousRealInstruction(insn)
-            if (previous is TypeInsnNode && previous.opcode == Opcodes.CHECKCAST) {
-                return Type.getObjectType(previous.desc)
-            }
-            if (previous is LdcInsnNode && previous.cst is String) {
-                return Type.getObjectType("java/lang/String")
-            }
-            inferReferenceTypeFromNextLoadConsumer(target, insn)?.let { return it }
-            return null
-        }
-
-        val next = nextRealInstruction(insn)
-        return when (next) {
-            is MethodInsnNode -> {
-                val ownerType = Type.getObjectType(next.owner)
-                if (next.opcode == Opcodes.INVOKEVIRTUAL || next.opcode == Opcodes.INVOKEINTERFACE) {
-                    ownerType
-                } else {
-                    null
-                }
-            }
-            is FieldInsnNode -> {
-                val ownerType = Type.getObjectType(next.owner)
-                if (next.opcode == Opcodes.GETFIELD || next.opcode == Opcodes.PUTFIELD) {
-                    ownerType
-                } else {
-                    null
-                }
-            }
-            is TypeInsnNode ->
-                if (next.opcode == Opcodes.CHECKCAST) {
-                    Type.getObjectType(next.desc)
-                } else {
-                    null
-                }
-            else ->
-                if (next?.opcode == Opcodes.ARETURN) {
-                    val returnType = Type.getReturnType(target.desc)
-                    if (returnType.isReferenceType()) returnType else null
-                } else {
-                    null
-                }
-        }
-    }
-
-    /**
-     * 从 `ASTORE` 后续第一次读取该槽位的消费场景推断引用类型。
-     *
-     * 如果在读取前遇到同槽位再次写入，则当前写入值的类型无法继续追踪。
-     *
-     * @param target 目标方法
-     * @param storeInsn 当前引用写入指令
-     * @return 后续读取消费场景推断出的引用类型；无法推断时返回 `null`
-     */
-    private fun inferReferenceTypeFromNextLoadConsumer(
-        target: MethodNode,
-        storeInsn: VarInsnNode,
-    ): Type? {
-        var current = storeInsn.next
-        while (current != null) {
-            if (current is VarInsnNode && current.`var` == storeInsn.`var`) {
-                if (current.opcode == Opcodes.ALOAD) {
-                    return inferReferenceTypeAroundSlotInstruction(target, current)
-                }
-                if (current.opcode in STORE_OPS) {
-                    return null
-                }
-            }
-            current = current.next
-        }
-        return null
     }
 
     /**
@@ -1425,8 +1252,7 @@ class ModifyExpressionValueInjector(
     /**
      * 构造通用表达式值改写指令序列。
      *
-     * 序列会先把栈顶原表达式值暂存到新局部变量槽位，再准备 handler owner、原表达式值与目标方法参数，
-     * 调用 handler 后按需要把引用返回值转换回原表达式类型。
+     * 直接消费栈顶原值，避免引入会被后续 Mixin 识别为候选的临时读写。
      *
      * @param target 目标方法
      * @param expressionType 原表达式值类型
@@ -1439,11 +1265,10 @@ class ModifyExpressionValueInjector(
         targetParamCount: Int,
     ): InsnList {
         val il = InsnList()
-        val valueIndex = nextLocalIndex(target)
-
-        storeStackValue(il, expressionType, valueIndex)
-        addHandlerOwner(il)
-        loadFromVariable(il, expressionType, valueIndex)
+        if (!isHandlerStatic()) {
+            addHandlerOwner(il)
+            InstructionUtil.moveReceiverBeforeValue(il, expressionType)
+        }
         loadTargetMethodParameters(il, target, targetParamCount)
         il.add(
             MethodInsnNode(
@@ -1679,29 +1504,6 @@ class ModifyExpressionValueInjector(
         varIndex: Int,
     ) {
         InstructionUtil.loadParam(paramType, varIndex).let { il.add(it) }
-    }
-
-    /**
-     * 将栈顶表达式值按类型存入局部变量槽位。
-     *
-     * 基础类型使用对应 `xSTORE`，引用和数组类型使用 `ASTORE`。
-     *
-     * @param il 待追加的指令列表
-     * @param paramType 栈顶值类型
-     * @param varIndex 局部变量槽位
-     */
-    private fun storeStackValue(
-        il: InsnList,
-        paramType: Type,
-        varIndex: Int,
-    ) {
-        when (paramType.sort) {
-            Type.BOOLEAN, Type.BYTE, Type.SHORT, Type.INT, Type.CHAR -> il.add(VarInsnNode(Opcodes.ISTORE, varIndex))
-            Type.LONG -> il.add(VarInsnNode(Opcodes.LSTORE, varIndex))
-            Type.FLOAT -> il.add(VarInsnNode(Opcodes.FSTORE, varIndex))
-            Type.DOUBLE -> il.add(VarInsnNode(Opcodes.DSTORE, varIndex))
-            else -> il.add(VarInsnNode(Opcodes.ASTORE, varIndex))
-        }
     }
 
     /**
@@ -1999,36 +1801,6 @@ class ModifyExpressionValueInjector(
     }
 
     /**
-     * 计算可用于暂存表达式值的下一个局部变量槽位。
-     *
-     * 方法会综合目标方法参数、LocalVariableTable 与现有 Var 指令的最大占用槽位，
-     * 避免新建临时槽位覆盖已有局部变量或宽类型的第二个槽位。
-     *
-     * @param target 目标方法
-     * @return 第一个可安全使用的局部变量槽位
-     */
-    private fun nextLocalIndex(target: MethodNode): Int {
-        var maxIndex = if ((target.access and Opcodes.ACC_STATIC) != 0) 0 else 1
-        for (paramType in Type.getArgumentTypes(target.desc)) {
-            maxIndex += paramType.size
-        }
-        for (localVar in target.localVariables) {
-            maxIndex = maxOf(maxIndex, localVar.index + Type.getType(localVar.desc).size)
-        }
-        for (insn in target.instructions.toArray()) {
-            if (insn is VarInsnNode) {
-                val size =
-                    when (insn.opcode) {
-                        Opcodes.LLOAD, Opcodes.LSTORE, Opcodes.DLOAD, Opcodes.DSTORE -> 2
-                        else -> 1
-                    }
-                maxIndex = maxOf(maxIndex, insn.`var` + size)
-            }
-        }
-        return maxIndex
-    }
-
-    /**
      * 字段表达式匹配使用的字段目标描述。
      *
      * @property owner 字段 owner；为 `null` 时不限制 owner
@@ -2039,17 +1811,6 @@ class ModifyExpressionValueInjector(
         val owner: String?,
         val name: String?,
         val desc: String?,
-    )
-
-    /**
-     * 局部变量槽位与其类型的配对信息。
-     *
-     * @property index JVM 局部变量槽位
-     * @property type 该槽位承载的值类型
-     */
-    private data class LocalSlotType(
-        val index: Int,
-        val type: Type,
     )
 
     /**
@@ -2074,7 +1835,6 @@ class ModifyExpressionValueInjector(
         private val FIELD_WRITE_OPS = setOf(Opcodes.PUTFIELD, Opcodes.PUTSTATIC)
         private val LOAD_OPS = setOf(Opcodes.ILOAD, Opcodes.LLOAD, Opcodes.FLOAD, Opcodes.DLOAD, Opcodes.ALOAD)
         private val STORE_OPS = setOf(Opcodes.ISTORE, Opcodes.LSTORE, Opcodes.FSTORE, Opcodes.DSTORE, Opcodes.ASTORE)
-        private val SLOT_REFERENCE_OPS = setOf(Opcodes.ALOAD, Opcodes.ASTORE)
         private val INT_VARIABLE_TYPE_SORTS = setOf(Type.BOOLEAN, Type.BYTE, Type.SHORT, Type.INT, Type.CHAR)
         private val ARRAY_READ_OPS =
             setOf(
