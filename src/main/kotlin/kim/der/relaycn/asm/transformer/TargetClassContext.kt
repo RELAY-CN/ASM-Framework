@@ -1766,7 +1766,7 @@ class TargetClassContext(
         copyMethodNames: Map<String, String>,
         targetMethod: MethodNode,
     ): Boolean =
-        runAutoTargetInferenceCandidateCheck {
+        runAutoTargetInferenceCandidateCheck(onlyBindingErrors = annotation.inline) {
             val clone = cloneTargetMethod(targetMethod)
             val count = if (annotation.inline) {
                 injectInlineCode(clone, method, annotation, copyMethodNames)
@@ -1801,6 +1801,8 @@ class TargetClassContext(
                 asmInfo,
                 className,
                 copyMethodNames,
+                hierarchy,
+                checkExit = annotation.target != InjectionPoint.HEAD,
             )
 
         if (annotation.target != InjectionPoint.HEAD && inlineCode.tryCatchBlocks.isNotEmpty()) {
@@ -1828,37 +1830,23 @@ class TargetClassContext(
                 }
                 1
             }
-            InjectionPoint.TAIL -> {
-                // 沿用内联 TAIL 的首个 RETURN 语义。
-                // 注意：TAIL 注入在第一轮处理，只处理原始的 RETURN 指令
-                val insns = target.instructions.toArray()
-                var injectionCount = 0
-                for (insn in insns) {
-                    if (insn is InsnNode && insn.opcode in RETURN_OPS) {
-                        insertInlineCodeBefore(target, insn, inlineCode)
-                        injectionCount = 1
-                        break
-                    }
+            InjectionPoint.TAIL, InjectionPoint.RETURN -> {
+                // 内联 TAIL 沿用首个 RETURN 语义。先选定出口，避免扫描插入的指令。
+                val ordinal = if (annotation.target == InjectionPoint.TAIL) 0 else annotation.ordinal
+                val exits = ArrayList<InsnNode>(1)
+                var index = 0
+                for (insn in target.instructions) {
+                    if (insn !is InsnNode || insn.opcode !in RETURN_OPS) continue
+                    if (ordinal >= 0 && index++ != ordinal) continue
+                    exits.add(insn)
+                    if (ordinal >= 0) break
                 }
-                injectionCount
-            }
-            InjectionPoint.RETURN -> {
-                // 在每个 RETURN 之前插入
-                // 注意：RETURN 注入在第一轮处理，只处理原始的 RETURN 指令
-                // HEAD 注入创建的 RETURN 指令不会被处理（因为 HEAD 注入在 RETURN 注入之后执行）
-                val insns = target.instructions.toArray()
-                var injectionCount = 0
-                var matchedOrdinal = 0
-                for (insn in insns) {
-                    if (insn is InsnNode && insn.opcode in RETURN_OPS) {
-                        val currentOrdinal = matchedOrdinal++
-                        if (annotation.ordinal >= 0 && annotation.ordinal != currentOrdinal) continue
-                        // 为每个 RETURN 创建新的指令列表副本
-                        insertInlineCodeBefore(target, insn, inlineCode.deepCopy())
-                        injectionCount++
-                    }
+                // 插入会消耗 InsnList，最后一个出口可直接接管生成器返回的独立副本。
+                for ((i, exit) in exits.withIndex()) {
+                    val code = if (i == exits.lastIndex) inlineCode else inlineCode.deepCopy()
+                    insertInlineCodeBefore(target, exit, code)
                 }
-                injectionCount
+                exits.size
             }
             else -> error("${annotation.target} does not support inline handlers: ${asmMethod.name}")
         }
@@ -2385,13 +2373,16 @@ class TargetClassContext(
     /**
      * 自动推断跳过签名或绑定槽不兼容的候选；绑定声明和 Slice 边界等配置错误必须原样冒泡。
      */
-    private inline fun runAutoTargetInferenceCandidateCheck(block: () -> Boolean): Boolean =
+    private inline fun runAutoTargetInferenceCandidateCheck(
+        onlyBindingErrors: Boolean = false,
+        block: () -> Boolean,
+    ): Boolean =
         try {
             block()
         } catch (_: ParameterBindingException) {
             false
         } catch (error: IllegalArgumentException) {
-            if (error.message?.contains("slice boundary") == true) {
+            if (onlyBindingErrors || error.message?.contains("slice boundary") == true) {
                 throw error
             }
             false

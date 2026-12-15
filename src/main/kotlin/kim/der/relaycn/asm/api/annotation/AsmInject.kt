@@ -179,6 +179,10 @@ annotation class AsmInject(
      * RETURN 按字节码返回指令顺序应用 [ordinal]（从 0 开始），不按运行时执行次数计数；
      * 越界视为零命中；显式指定 [method] 时交给 [require]、[allow] 与 [Group] 校验，
      * 省略 [method] 时自动推断会排除零命中候选。
+     * handler 实际访问的形参按序号与目标形参共享槽位。基本类型必须相同，引用只读时可用父类或接口接收。
+     * 写回形参（包括自增）要求两端声明类型相同，目标代码会看到修改后的值。
+     * RETURN 和 TAIL 读取当前值，若选中出口的槽位已被复用为不兼容类型，转换会失败。
+     * 静态目标没有实例，只有具备公开静态同类型 `INSTANCE` 的单例 handler 才能在其中读取自身 `this`。
      * handler 内部的普通 try/catch 会同步复制；异常处理范围只覆盖内联 handler 自身指令。
      * [AddField] / [Shadow] 字段的直接读写指令及 [Shadow] / [Copy] 方法调用会绑定到目标成员。
      * 普通 class 的实例 handler 内联到实例目标时，直接字段访问使用目标 this；关闭内联时

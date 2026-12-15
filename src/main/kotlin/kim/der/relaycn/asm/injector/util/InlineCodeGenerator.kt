@@ -7,6 +7,7 @@ package kim.der.relaycn.asm.injector.util
 import kim.der.relaycn.asm.api.annotation.Copy
 import kim.der.relaycn.asm.api.annotation.Shadow
 import kim.der.relaycn.asm.data.AsmInfo
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
@@ -73,6 +74,9 @@ object InlineCodeGenerator {
     /**
      * 提取并内联 ASM 方法的字节码
      *
+     * 直接调用时用 [asmInfo] 的 classfile 来源解析参数类型。跨加载器转换应使用
+     * [kim.der.relaycn.asm.transformer.AsmProcessor]，由目标类提供依赖和实际插入位置。
+     *
      * @param target 目标方法节点
      * @param asmMethod ASM 方法
      * @param asmInfo ASM 信息
@@ -86,6 +90,20 @@ object InlineCodeGenerator {
         asmInfo: AsmInfo,
         targetClassName: String,
         copyMethodNames: Map<String, String> = emptyMap(),
+    ): InlineCode = inlineMethodCode(
+        target, asmMethod, asmInfo, targetClassName, copyMethodNames,
+        ClassHierarchy(asmInfo.asmClass.source, asmInfo.targetClassNode), checkExit = false,
+    )
+
+    /** 试注入和真实注入均使用转换入口提供的目标类型视图。 */
+    internal fun inlineMethodCode(
+        target: MethodNode,
+        asmMethod: MixinMethod,
+        asmInfo: AsmInfo,
+        targetClassName: String,
+        copyMethodNames: Map<String, String>,
+        hierarchy: ClassHierarchy,
+        checkExit: Boolean,
     ): InlineCode {
         // 获取 ASM 方法的字节码
         val asmMethodNode =
@@ -96,7 +114,7 @@ object InlineCodeGenerator {
         val il = asmMethodNode.instructions
 
         // 调整局部变量索引和参数映射
-        adjustLocalVariables(il, asmMethodNode, target, asmInfo)
+        adjustLocalVariables(asmMethodNode, target, asmInfo, hierarchy, checkExit)
 
         // 转换目标字段以及 Shadow/Copy 方法引用
         transformMemberReferences(il, asmInfo, targetClassName, copyMethodNames)
@@ -170,77 +188,90 @@ object InlineCodeGenerator {
     ): MethodNode? =
         asmInfo.asmClass.copyMethodNode(asmMethod.name, asmMethod.descriptor)
 
-    /**
-     * 调整局部变量索引以匹配目标方法
-     */
+    private class Parameter(val index: Int, val slot: Int, val sourceType: Type, val targetType: Type) {
+        private var readable = sourceType == targetType
+
+        fun accepts(opcode: Int, hierarchy: ClassHierarchy): Boolean {
+            if (opcode == sourceType.getOpcode(Opcodes.ILOAD)) {
+                if (!readable) readable = hierarchy.isAssignableFrom(sourceType, targetType)
+                return readable
+            }
+            // STORE 和 IINC 写回目标形参，即使同一槽的只读访问通过，也必须重新检查。
+            if (sourceType != targetType) return false
+            return if (opcode == Opcodes.IINC) sourceType.getOpcode(Opcodes.ILOAD) == Opcodes.ILOAD
+                else opcode == sourceType.getOpcode(Opcodes.ISTORE)
+        }
+    }
+
+    /** 仅绑定实际访问的参数。读可以放宽到父类型，写回共享槽时必须保持目标的声明类型。 */
     private fun adjustLocalVariables(
-        il: InsnList,
         source: MethodNode,
         target: MethodNode,
         asmInfo: AsmInfo,
+        hierarchy: ClassHierarchy,
+        checkExit: Boolean,
     ) {
+        val il = source.instructions
         val sourceParamTypes = Type.getArgumentTypes(source.desc)
         val targetParamTypes = Type.getArgumentTypes(target.desc)
 
         val sourceIsStatic = (source.access and Opcodes.ACC_STATIC) != 0
         val targetIsStatic = (target.access and Opcodes.ACC_STATIC) != 0
-        val isKotlinObject = HandlerInstances.singletonField(asmInfo.asmClass) != null
-        val asmClassName = asmInfo.asmClass.type.internalName
-
         val sourceParamSlots = sourceParamTypes.sumOf { it.size } + if (sourceIsStatic) 0 else 1
-        val indexMap = LocalSlots.parameterMap(source, target, sourceParamTypes, targetParamTypes)
+        val parameters = arrayOfNulls<Parameter>(sourceParamSlots)
+        LocalSlots.forEachArgument(source, target, sourceParamTypes, targetParamTypes) { index, from, to ->
+            parameters[from] = Parameter(index, to, sourceParamTypes[index], targetParamTypes[index])
+        }
         // 参数之后可能还有目标局部变量或前置 Mixin 的入口快照。只有临时变量才需要扫描目标。
         val temporaryStart by lazy(LazyThreadSafetyMode.NONE) { LocalSlots.nextFree(target) }
-        fun mapped(index: Int, opcode: Int): Int {
+        for (insn in il) {
+            val index = when (insn) {
+                is VarInsnNode -> insn.`var`
+                is IincInsnNode -> insn.`var`
+                else -> continue
+            }
+            if (!sourceIsStatic && index == 0) {
+                if (!targetIsStatic && insn.opcode == Opcodes.ALOAD) continue
+                val singleton = HandlerInstances.singletonField(asmInfo.asmClass)
+                if (singleton == null || insn.opcode != Opcodes.ALOAD) {
+                    throw ParameterBindingException(
+                        "Cannot bind inline this of ${source.name}${source.desc} to ${target.name}${target.desc}",
+                    )
+                }
+                il[insn] = FieldInsnNode(Opcodes.GETSTATIC, asmInfo.asmClass.internalName, singleton.name, singleton.descriptor)
+                continue
+            }
+
+            val slot: Int
             if (index < sourceParamSlots) {
-                return indexMap[index] ?: throw ParameterBindingException(
+                val parameter = parameters[index] ?: throw ParameterBindingException(
                     "No target parameter for inline slot $index in ${target.name}${target.desc}",
                 )
+                if (!parameter.accepts(insn.opcode, hierarchy)) {
+                    throw ParameterBindingException(
+                        "Cannot bind inline parameter #${parameter.index} (${parameter.sourceType}) of ${source.name}${source.desc} " +
+                            "to ${target.name}${target.desc} (${parameter.targetType}), opcode=${insn.opcode}",
+                    )
+                }
+                slot = parameter.slot
+                // HEAD 直接读取入口参数。出口处的目标代码可能已将参数槽复用。
+                if (checkExit && insn.opcode in Opcodes.ILOAD..Opcodes.ALOAD) {
+                    il[insn] = ParameterBindingValidator.Load(parameter.targetType, slot)
+                    continue
+                }
+                if (checkExit && insn is IincInsnNode) {
+                    il[insn] = ParameterBindingValidator.Increment(slot, insn.incr)
+                    continue
+                }
+            } else {
+                slot = temporaryStart + (index - sourceParamSlots)
+                if (slot + LocalSlots.width(insn.opcode) > 65535) {
+                    throw ParameterBindingException("No local slot for inline temporary in ${target.name}${target.desc}")
+                }
             }
-            val slot = temporaryStart + (index - sourceParamSlots)
-            if (slot + LocalSlots.width(opcode) > 65535) {
-                throw ParameterBindingException("No local slot for inline temporary in ${target.name}${target.desc}")
-            }
-            return slot
-        }
-
-        // 调整所有局部变量索引
-        val insns = il.toArray()
-        for (insn in insns) {
             when (insn) {
-                is VarInsnNode -> {
-                    val oldIndex = insn.`var`
-                    val isThisParam = !sourceIsStatic && targetIsStatic && oldIndex == 0
-
-                    if (isThisParam) {
-                        if (isKotlinObject && insn.opcode == Opcodes.ALOAD) {
-                            il[insn] =
-                                FieldInsnNode(
-                                    Opcodes.GETSTATIC,
-                                    asmClassName,
-                                    "INSTANCE",
-                                    "L$asmClassName;",
-                                )
-                        } else {
-                            // 如果源方法是实例方法而目标方法是静态方法，且访问的是 this，需要移除
-                            il.remove(insn)
-                        }
-                        continue
-                    }
-
-                    insn.`var` = mapped(oldIndex, insn.opcode)
-                }
-                is IincInsnNode -> {
-                    val oldIndex = insn.`var`
-                    val isThisParam = !sourceIsStatic && targetIsStatic && oldIndex == 0
-
-                    if (isThisParam) {
-                        il.remove(insn)
-                        continue
-                    }
-
-                    insn.`var` = mapped(oldIndex, insn.opcode)
-                }
+                is VarInsnNode -> insn.`var` = slot
+                is IincInsnNode -> insn.`var` = slot
             }
         }
     }

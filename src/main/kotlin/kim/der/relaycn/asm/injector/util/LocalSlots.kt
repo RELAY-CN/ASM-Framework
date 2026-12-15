@@ -25,15 +25,26 @@ internal object LocalSlots {
         targetTypes: Array<Type>,
     ): Map<Int, Int> {
         val slots = mutableMapOf<Int, Int>()
+        if (source.access and Opcodes.ACC_STATIC == 0 && target.access and Opcodes.ACC_STATIC == 0) slots[0] = 0
+        forEachArgument(source, target, sourceTypes, targetTypes) { _, from, to -> slots[from] = to }
+        return slots
+    }
+
+    /** 参数序号只递增一次，两侧的 JVM 槽位按各自的描述符递增。 */
+    inline fun forEachArgument(
+        source: MethodNode,
+        target: MethodNode,
+        sourceTypes: Array<Type>,
+        targetTypes: Array<Type>,
+        action: (index: Int, from: Int, to: Int) -> Unit,
+    ) {
         var from = if (source.access and Opcodes.ACC_STATIC == 0) 1 else 0
         var to = if (target.access and Opcodes.ACC_STATIC == 0) 1 else 0
-        if (from == 1 && to == 1) slots[0] = 0
         for (i in 0 until minOf(sourceTypes.size, targetTypes.size)) {
-            slots[from] = to
+            action(i, from, to)
             from += sourceTypes[i].size
             to += targetTypes[i].size
         }
-        return slots
     }
 
     /**

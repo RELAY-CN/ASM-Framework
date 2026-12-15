@@ -9,7 +9,9 @@ import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
 import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.IincInsnNode
 import org.objectweb.asm.tree.InsnNode
+import org.objectweb.asm.tree.LabelNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.VarInsnNode
 import org.objectweb.asm.tree.analysis.Analyzer
@@ -20,7 +22,7 @@ import org.objectweb.asm.tree.analysis.SourceInterpreter
 import org.objectweb.asm.tree.analysis.SourceValue
 
 /**
- * 在实际插入位置验证显式绑定，防止合法原方法复用形参槽后生成无效 load。
+ * 在实际插入位置验证显式绑定和内联参数读取，防止目标方法复用形参槽后生成无效指令。
  *
  * 标记直接附在生成的 load 节点上，因而 BEFORE/AFTER 和临时槽无需另维护一套锚点。
  * 分析只在存在新绑定时运行；普通参数重新赋值只要类型兼容仍可读取当前值。
@@ -30,6 +32,13 @@ import org.objectweb.asm.tree.analysis.SourceValue
  * @date 2026-12-03
  */
 internal object ParameterBindingValidator {
+    /** 一个内联 handler 可以复制到多个出口，每份副本都必须保留独立的读取标记。 */
+    private interface Read {
+        val slot: Int
+        val expectedType: Type
+        val receiver: Boolean
+    }
+
     /**
      * 绑定来源随指令一起保存，不改变最终 classfile 中的 load 编码。
      *
@@ -39,10 +48,24 @@ internal object ParameterBindingValidator {
      * @author Codex
      * @date 2026-12-03
      */
-    class Load(type: Type, slot: Int, val receiver: Boolean = false) :
-        VarInsnNode(type.getOpcode(Opcodes.ILOAD), slot) {
+    class Load(type: Type, slot: Int, override val receiver: Boolean = false) :
+        VarInsnNode(type.getOpcode(Opcodes.ILOAD), slot), Read {
+        override val slot get() = `var`
         /** 槽位必须仍能按此类型读取，不接受已失效的 TOP。 */
-        val expectedType: Type = type
+        override val expectedType: Type = type
+
+        override fun clone(labels: MutableMap<LabelNode, LabelNode>): AbstractInsnNode =
+            Load(expectedType, slot, receiver).cloneAnnotations(this)
+    }
+
+    /** IINC 在同一条指令中完成读取和写回，不能只检查显式的 ILOAD。 */
+    class Increment(slot: Int, amount: Int) : IincInsnNode(slot, amount), Read {
+        override val slot get() = `var`
+        override val expectedType: Type get() = Type.INT_TYPE
+        override val receiver: Boolean get() = false
+
+        override fun clone(labels: MutableMap<LabelNode, LabelNode>): AbstractInsnNode =
+            Increment(slot, incr).cloneAnnotations(this)
     }
 
     /**
@@ -58,36 +81,36 @@ internal object ParameterBindingValidator {
      * @date 2026-12-03
      */
     fun validate(method: MethodNode, owner: ClassNode, hierarchy: ClassHierarchy) {
-        val loads = method.instructions.filterIsInstance<Load>()
-        if (loads.isEmpty()) {
-            return
-        }
+        if (method.instructions.none { it is Read }) return
         val verifier = BindingVerifier(hierarchy)
         val frames = try {
             Analyzer(verifier).analyzeAndComputeMaxs(owner.name, method)
         } catch (failure: AnalyzerException) {
+            // Analyzer 也会包装读取 classfile 时的运行时异常，不能把依赖错误当成重载不匹配。
+            val cause = failure.cause
+            if (cause is RuntimeException) throw cause
             throw ParameterBindingException(
-                "Invalid explicit parameter slot in ${owner.name}.${method.name}${method.desc}: ${failure.message}",
+                "Invalid parameter slot in ${owner.name}.${method.name}${method.desc}: ${failure.message}",
                 failure,
             )
         }
         val receiverOrigin = InsnNode(Opcodes.NOP)
-        val sources = if (loads.any { it.receiver }) {
+        val sources = if (method.instructions.any { it is Read && it.receiver }) {
             Analyzer(ReceiverInterpreter(receiverOrigin)).analyzeAndComputeMaxs(owner.name, method)
         } else {
             null
         }
-        for (load in loads) {
-            val index = method.instructions.indexOf(load)
+        for ((index, load) in method.instructions.withIndex()) {
+            if (load !is Read) continue
             // 不可达指令不执行绑定；COMPUTE_FRAMES 会按 ASM 规则重写不可达块。
             val frame = frames[index] ?: continue
-            if (!verifier.accepts(frame.getLocal(load.`var`), load.expectedType)) {
+            if (!verifier.accepts(frame.getLocal(load.slot), load.expectedType)) {
                 throw ParameterBindingException(
-                    "Invalid explicit parameter slot ${load.`var`} in ${method.name}${method.desc}: " +
-                        "expected ${load.expectedType}, found ${frame.getLocal(load.`var`)}",
+                    "Invalid parameter slot ${load.slot} in ${method.name}${method.desc}: " +
+                        "expected ${load.expectedType}, found ${frame.getLocal(load.slot)}",
                 )
             }
-            if (load.receiver && !isOriginalReceiver(sources?.get(index), load.`var`, receiverOrigin)) {
+            if (load.receiver && !isOriginalReceiver(sources?.get(index), load.slot, receiverOrigin)) {
                 throw ParameterBindingException(
                     "@This/@FieldValue parameter slot no longer holds the original receiver in ${method.name}${method.desc}",
                 )
