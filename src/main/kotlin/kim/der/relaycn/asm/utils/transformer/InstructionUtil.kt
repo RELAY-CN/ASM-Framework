@@ -29,6 +29,14 @@ internal object InstructionUtil {
         }
     }
 
+    /** 恢复原引用类型。对 null 等仅知为 Object 的值，CHECKCAST Object 会丢失 handler 返回的具体类型。 */
+    fun addValueCastIfNeeded(il: InsnList, expected: Type, returned: Type) {
+        if (expected == returned || (expected.sort != Type.OBJECT && expected.sort != Type.ARRAY)) return
+        if (expected.internalName != "java/lang/Object") {
+            il.add(TypeInsnNode(Opcodes.CHECKCAST, expected.internalName))
+        }
+    }
+
     /**
      * 构造加载 [Type] 对应 `Class` 对象的指令。
      *

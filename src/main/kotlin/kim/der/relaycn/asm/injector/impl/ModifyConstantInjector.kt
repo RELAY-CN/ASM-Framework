@@ -6,16 +6,13 @@ package kim.der.relaycn.asm.injector.impl
 
 import kim.der.relaycn.asm.api.annotation.Slice
 import kim.der.relaycn.asm.data.AsmInfo
-import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
+import kim.der.relaycn.asm.data.MixinMethod
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
-import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
-import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
+import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
-import kim.der.relaycn.asm.data.MixinMethod
-import kim.der.relaycn.asm.data.MixinAnnotations
 
 /**
  * ModifyConstant 注入器。
@@ -29,7 +26,7 @@ import kim.der.relaycn.asm.data.MixinAnnotations
  * 引用类型参数可声明为原值类型的父类、接口、`Any` 或 `Object`，基础类型仍需精确匹配；
  * 引用类型返回值可返回原常量类型的子类型，也可用 `Any` 或 `Object` 作为泛型引用返回类型。
  * 匹配 `ACONST_NULL` 时，允许任意引用类型参数接收原始 `null`，并会按 handler 首参类型确定替换后的引用栈类型。
- * 常量文本匹配后仍会按 handler 返回类型筛选实际候选；例如 `"1"` 可能同时命中 `int` 与 `long` 文本，
+ * 常量文本匹配后仍会按 handler 首参与返回类型筛选实际候选。例如 `"1"` 可能同时命中 `int` 与 `long` 文本，
  * 但 `Int` handler 只会修改 `int` 常量。
  * [injectCount] 会返回实际替换的常量数量，供上层执行 `@ModifyConstant` 的命中数契约校验。
  *
@@ -71,132 +68,40 @@ class ModifyConstantInjector(
      * @author Dr (dr@der.kim)
      * @date 2025-11-24
      */
-    override fun injectCount(target: MethodNode): Int {
-        val instructions = target.instructions
-        var injectionCount = 0
-        val insns = instructions.toArray()
-        val (sliceStartIndex, sliceEndIndex) =
-            SliceBoundaryResolver.resolveRange(
-                insns,
-                slice,
-                "@ModifyConstant",
-                SliceBoundaryResolver.MODIFY_CONSTANT_BOUNDARIES,
-            )
-        var matchedOrdinal = 0
+    override fun injectCount(target: MethodNode): Int =
+        selectConstants(target) { type, count -> buildConstantModifier(target, type, count) }
 
-        // 查找所有常量指令
-        for ((index, insn) in insns.withIndex()) {
-            if (index < sliceStartIndex || index >= sliceEndIndex) {
-                continue
-            }
-            if (!BytecodeUtil.isConstant(insn)) {
-                continue
-            }
+    /** 重载推断和正式注入共用筛选规则，探测时保留原方法及其指令。 */
+    internal fun matches(target: MethodNode): Boolean = selectConstants(target, null) > 0
 
-            // 如果指定了常量值，检查是否匹配
-            if (constantValue != null) {
-                if (!BytecodeUtil.matchesConstantText(insn, constantValue)) {
-                    continue
-                }
-            }
+    private fun selectConstants(target: MethodNode, build: ((Type, Int) -> InsnList)?): Int =
+        target.injectConstants(
+            constantValue, ordinal, slice, "@ModifyConstant",
+            nullType = asmMethod.parameterTypes.firstOrNull()?.takeIf { it.isReferenceType() },
+            // 推断时排除签名不兼容的重载。正式注入时不能让可选的 @Group 成员掩盖参数错误。
+            reportMismatch = build != null,
+            validate = { type, original ->
+                // null 可由任意引用返回值替换，调用后再按首参恢复栈类型。
+                if (isHandlerReturnCompatible(original, asmMethod.returnType)) validateHandlerParameters(target, type) else null
+            },
+            build = build,
+        )
 
-            // 获取常量类型
-            val constantType = resolveConstantType(insn, constantValue) ?: continue
-
-            // 检查 ASM 方法的返回类型是否匹配
-            val asmReturnType = Type.getReturnType(asmMethod.descriptor)
-            if (!isHandlerReturnCompatible(constantType, asmReturnType)) {
-                continue
-            }
-
-            val currentOrdinal = matchedOrdinal++
-            if (!matchesOrdinal(currentOrdinal)) {
-                continue
-            }
-
-            // 注入常量修改
-            val replacementType = resolveReplacementType(insn, constantType, asmReturnType)
-            if (injectConstantModifier(instructions, insn, target, constantType, replacementType)) {
-                injectionCount++
-            }
-        }
-
-        return injectionCount
-    }
-
-    /**
-     * 判断当前匹配常量序号是否满足用户声明的 ordinal 过滤。
-     *
-     * @param currentOrdinal 已通过类型与值过滤的常量序号
-     * @return 未声明 ordinal 或序号一致时返回 `true`
-     */
-    private fun matchesOrdinal(currentOrdinal: Int): Boolean = ordinal < 0 || currentOrdinal == ordinal
-
-    /**
-     * 用 handler 调用替换原始常量加载指令。
-     *
-     * 方法会在原常量指令前插入等价的 handler 调用序列，再移除原始常量指令。
-     * 替换后的栈顶值类型由 [replacementType] 决定，用于保持后续消费方看到的常量类型稳定。
-     *
-     * @param instructions 目标方法指令列表
-     * @param constNode 原始常量加载指令
-     * @param target 目标方法
-     * @param constantType 原始常量类型
-     * @param replacementType handler 返回值最终暴露给后续字节码的替换类型
-     * @return 成功插入替换调用时返回 `true`
-     */
-    private fun injectConstantModifier(
-        instructions: InsnList,
-        constNode: AbstractInsnNode,
+    /** 保留原常量加载指令，直接消费栈顶值，避免复制 LDC 或把宽值暂存到局部变量。 */
+    private fun buildConstantModifier(
         target: MethodNode,
         constantType: Type,
-        replacementType: Type,
-    ): Boolean {
+        targetParamCount: Int,
+    ): InsnList {
         val il = InsnList()
-
-        // 调用 ASM 方法修改常量
-        generateConstantModifierCall(il, constNode, target, constantType, replacementType)
-
-        // 替换原始常量指令
-        instructions.insertBefore(constNode, il)
-        instructions.remove(constNode)
-
-        return true
-    }
-
-    /**
-     * 生成调用 `@ModifyConstant` handler 的指令序列。
-     *
-     * 生成顺序为：加载非静态 handler 接收者、重新加载原常量、按需加载目标方法参数前缀、
-     * 调用 handler，并在引用替换类型更窄时补充 `CHECKCAST`。
-     *
-     * @param il 正在构建的指令列表
-     * @param constNode 原始常量加载指令
-     * @param target 目标方法
-     * @param constantType 原始常量类型
-     * @param replacementType 替换后需要保留在栈上的类型
-     * @throws IllegalArgumentException handler 参数签名不兼容时抛出
-     */
-    private fun generateConstantModifierCall(
-        il: InsnList,
-        constNode: AbstractInsnNode,
-        target: MethodNode,
-        constantType: Type,
-        replacementType: Type,
-    ) {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
-        validateHandlerParameters(target, constantType, asmParamTypes, isNullConstant(constNode))
-
         val instanceType = asmInfo.asmClass.type
         val useStaticCall = (asmMethod.modifiers and Opcodes.ACC_STATIC != 0)
 
         if (!useStaticCall) {
             loadAsmHandlerReceiver(il, instanceType)
+            InstructionUtil.moveReceiverBeforeValue(il, constantType)
         }
-
-        // 原始常量就是 @ModifyConstant handler 的第一个参数。
-        loadConstant(il, constNode, constantType)
-        loadTargetMethodParameters(il, target, asmParamTypes.size - 1)
+        loadTargetMethodParameters(il, target, targetParamCount)
 
         il.add(
             MethodInsnNode(
@@ -207,7 +112,8 @@ class ModifyConstantInjector(
                 false,
             ),
         )
-        addConstantCastIfNeeded(il, replacementType)
+        InstructionUtil.addValueCastIfNeeded(il, constantType, asmMethod.returnType)
+        return il
     }
 
     /**
@@ -218,36 +124,23 @@ class ModifyConstantInjector(
      *
      * @param target 目标方法
      * @param constantType 原始常量类型
-     * @param asmParamTypes handler 参数类型列表
-     * @param nullConstant 当前常量是否为 `ACONST_NULL`
+     * @return handler 追加接收的目标参数数量
      * @throws IllegalArgumentException handler 首参、目标参数前缀数量或类型不兼容时抛出
      */
     private fun validateHandlerParameters(
         target: MethodNode,
         constantType: Type,
-        asmParamTypes: Array<Type>,
-        nullConstant: Boolean,
-    ) {
-        if (asmParamTypes.isEmpty()) {
+    ): Int {
+        val asmParamTypes = asmMethod.parameterTypes
+        if (asmParamTypes.isEmpty() || !isHandlerParameterCompatible(constantType, asmParamTypes[0])) {
             throw IllegalArgumentException(
-                "ASM method ${asmMethod.name} first parameter must accept constant type $constantType, actual ${asmParamTypes.toList()}",
+                "ASM method ${asmMethod.name} first parameter must accept constant type $constantType, actual $asmParamTypes",
             )
         }
 
-        val acceptsConstant =
-            if (nullConstant) {
-                asmParamTypes[0].isReferenceType()
-            } else {
-                isHandlerParameterCompatible(constantType, asmParamTypes[0])
-            }
-        if (!acceptsConstant) {
-            throw IllegalArgumentException(
-                "ASM method ${asmMethod.name} first parameter must accept constant type $constantType, actual ${asmParamTypes.toList()}",
-            )
-        }
-
-        val targetParamTypes = Type.getArgumentTypes(target.desc)
         val requestedTargetParamCount = asmParamTypes.size - 1
+        if (requestedTargetParamCount == 0) return 0
+        val targetParamTypes = Type.getArgumentTypes(target.desc)
         if (requestedTargetParamCount > targetParamTypes.size) {
             throw IllegalArgumentException(
                 "ASM method ${asmMethod.name} requests $requestedTargetParamCount target parameter(s), " +
@@ -265,26 +158,7 @@ class ModifyConstantInjector(
                 )
             }
         }
-    }
-
-    /**
-     * 解析常量加载指令对应的 handler 匹配类型。
-     *
-     * JVM 使用 `ICONST_0` 与 `ICONST_1` 同时承载布尔与整数常量。用户按 `true` / `false`
-     * 文本匹配时，这里把对应指令视为 boolean 常量；其他情况交给 [BytecodeUtil.getConstantType]。
-     *
-     * @param insn 常量加载指令
-     * @param requestedValue 用户声明的常量文本；为 `null` 时仅按字节码类型解析
-     * @return handler 匹配时使用的常量类型；无法识别时返回 `null`
-     */
-    private fun resolveConstantType(
-        insn: AbstractInsnNode,
-        requestedValue: String?,
-    ): Type? {
-        if (requestedValue != null && isBooleanLiteral(requestedValue) && isBooleanConstantInsn(insn, requestedValue == "true")) {
-            return Type.BOOLEAN_TYPE
-        }
-        return BytecodeUtil.getConstantType(insn)
+        return requestedTargetParamCount
     }
 
     /**
@@ -315,7 +189,7 @@ class ModifyConstantInjector(
         ) {
             return true
         }
-        return hierarchy.isAssignableFrom(constantType, asmMethod.returnType)
+        return hierarchy.isAssignableFrom(constantType, handlerReturnType)
     }
 
     /**
@@ -324,89 +198,6 @@ class ModifyConstantInjector(
      * @return 当前类型为对象或数组时返回 `true`
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
-
-    /**
-     * 解析 handler 返回值在后续字节码中应表现出的替换类型。
-     *
-     * `ACONST_NULL` 没有自身引用类型，优先使用 handler 首参类型作为后续栈类型；
-     * 原常量类型为泛化 `Object` 时使用 handler 返回类型，否则保持原常量类型。
-     *
-     * @param insn 原始常量加载指令
-     * @param constantType 原始常量类型
-     * @param handlerReturnType handler 返回类型
-     * @return 替换调用结束后应保留在栈上的类型
-     */
-    private fun resolveReplacementType(
-        insn: AbstractInsnNode,
-        constantType: Type,
-        handlerReturnType: Type,
-    ): Type {
-        if (isNullConstant(insn)) {
-            val firstParamType = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
-            if (firstParamType?.isReferenceType() == true) {
-                return firstParamType
-            }
-        }
-        if (constantType.sort == Type.OBJECT && constantType.internalName == "java/lang/Object") {
-            return handlerReturnType
-        }
-        return constantType
-    }
-
-    /**
-     * 在 handler 返回引用泛型类型时补充替换值转换。
-     *
-     * 当替换类型与 handler 返回类型不同且替换类型为引用类型时，插入 `CHECKCAST`，
-     * 让后续字节码和栈图计算继续看到原常量语义上的引用类型。
-     *
-     * @param il 正在构建的指令列表
-     * @param replacementType 替换后应暴露给后续字节码的类型
-     */
-    private fun addConstantCastIfNeeded(
-        il: InsnList,
-        replacementType: Type,
-    ) {
-        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
-        if (replacementType != handlerReturnType && replacementType.isReferenceType()) {
-            il.add(TypeInsnNode(Opcodes.CHECKCAST, replacementType.internalName))
-        }
-    }
-
-
-    /**
-     * 判断用户声明的常量文本是否为布尔字面量。
-     *
-     * @param value 常量过滤文本
-     * @return 文本为 `true` 或 `false` 时返回 `true`
-     */
-    private fun isBooleanLiteral(value: String): Boolean = value == "true" || value == "false"
-
-    /**
-     * 判断常量指令是否为 `null` 常量。
-     *
-     * @param insn 常量加载指令
-     * @return 指令为 [Opcodes.ACONST_NULL] 时返回 `true`
-     */
-    private fun isNullConstant(insn: AbstractInsnNode): Boolean = insn.opcode == Opcodes.ACONST_NULL
-
-    /**
-     * 判断整数短常量指令是否表示指定布尔值。
-     *
-     * JVM 使用 `ICONST_0` 与 `ICONST_1` 承载 boolean 常量，只有用户按布尔文本过滤时才按此语义解释。
-     *
-     * @param insn 待检查的常量指令
-     * @param value 期望布尔值
-     * @return 指令与期望布尔值一致时返回 `true`
-     */
-    private fun isBooleanConstantInsn(
-        insn: AbstractInsnNode,
-        value: Boolean,
-    ): Boolean =
-        when (insn.opcode) {
-            Opcodes.ICONST_0 -> !value
-            Opcodes.ICONST_1 -> value
-            else -> false
-        }
 
     /**
      * 按 handler 签名需要加载目标方法参数前缀。
@@ -510,40 +301,4 @@ class ModifyConstantInjector(
         }
         return hierarchy.isAssignableFrom(actual, expected)
     }
-
-    /**
-     * 重新加载匹配到的常量值。
-     *
-     * `LDC` 与 `BIPUSH` / `SIPUSH` 会重新创建等价指令，其他短常量指令直接克隆原指令。
-     *
-     * @param il 指令列表
-     * @param insn 原始常量加载指令
-     * @param type 常量入栈类型；当前实现保留该参数用于调用方语义说明
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2025-11-24
-     */
-    private fun loadConstant(
-        il: InsnList,
-        insn: AbstractInsnNode,
-        type: Type,
-    ) {
-        when (insn) {
-            is LdcInsnNode -> {
-                il.add(LdcInsnNode(insn.cst))
-            }
-            is IntInsnNode -> {
-                when (insn.opcode) {
-                    Opcodes.BIPUSH, Opcodes.SIPUSH -> {
-                        il.add(IntInsnNode(insn.opcode, insn.operand))
-                    }
-                }
-            }
-            else -> {
-                // 使用原始指令
-                il.add(insn.clone(null))
-            }
-        }
-    }
-
 }

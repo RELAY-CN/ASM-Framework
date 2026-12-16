@@ -24,8 +24,8 @@ package kim.der.relaycn.asm.api.annotation
  * 方法类型字面量（handler 使用 `java.lang.invoke.MethodType`）
  * 与方法句柄字面量（handler 使用 `java.lang.invoke.MethodHandle`），以及动态常量、
  * `ACONST_NULL`、`ICONST_*`、`LCONST_*`、`FCONST_*`、`DCONST_*`、`BIPUSH` 与 `SIPUSH`
- * 形式的常量加载；显式 [constant] 为 `"true"` 或 `"false"` 时，会将 `ICONST_1` 或 `ICONST_0`
- * 按 boolean 常量处理；匹配 `ACONST_NULL` 时，handler 的第一个参数可声明为任意引用类型接收原始 `null`。
+ * 形式的常量加载。显式 [constant] 为 `"true"` 或 `"false"` 时，`ICONST_1` 或 `ICONST_0`
+ * 按 boolean 匹配，同文的 `LDC String` 仍按字符串匹配。handler 签名决定哪些候选参与计数。
  *
  * ASM 方法要求：
  *
@@ -34,8 +34,8 @@ package kim.der.relaycn.asm.api.annotation
  * - [slice] 可把候选常量限制在 [Slice.from] / [Slice.to] 的 [InjectionPoint.INVOKE]、[InjectionPoint.FIELD]、
  *   [InjectionPoint.FIELD_ASSIGN] 或 [InjectionPoint.CONSTANT] 边界之间；边界指令本身不参与匹配，且 [ordinal] 会在切片内重新计数
  * - 默认 [At] 表示未声明边界；一旦在 [slice] 中声明上述任一边界，[At.target] 必须非空，且字段边界必须包含字段名，避免宽匹配把切片锚到错误字段
- * - [method] 为空时会按 handler 名称、常量过滤、常量类型、返回类型和追加目标参数兼容规则匹配唯一同名目标方法；多个兼容重载需要显式指定 [method]
- * - 常量文本匹配后仍会按 handler 返回类型筛选候选；同一文本对应多个 JVM 类型时，不兼容类型不会计入 [ordinal] 或命中数
+ * - [method] 为空时，对每个同名重载分别应用 [slice]、常量过滤、签名校验和 [ordinal]，多个重载命中时需要显式指定 [method]
+ * - handler 首参、返回类型和追加的目标参数都要兼容，只有兼容的常量才计入 [ordinal] 或命中数
  * - [require] / [allow] 可约束实际替换的常量数量，目标字节码漂移时会在转换阶段失败
  * - [expect] 用于调试期望命中数，不一致时只输出警告，不阻断转换
  *

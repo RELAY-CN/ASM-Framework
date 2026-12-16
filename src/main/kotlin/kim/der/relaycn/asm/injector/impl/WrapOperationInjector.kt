@@ -18,7 +18,6 @@ import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.OperationLinker
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
-import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Handle
 import org.objectweb.asm.Opcodes
@@ -28,7 +27,6 @@ import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
-import org.objectweb.asm.tree.IntInsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.LabelNode
@@ -842,51 +840,19 @@ class WrapOperationInjector(
     /**
      * 包裹常量加载操作。
      *
-     * 未声明 `at.target` 时按 handler 常量参数与返回类型筛选兼容常量；声明后按常量文本、`null`、类内部名或方法描述符匹配。
-     * 匹配后会把原常量指令替换为 handler 调用，handler 可通过 [Operation.call] 取得原常量值。
+     * 在兼容 handler 签名的常量中，可用 `at.target` 过滤常量文本、`null`、类内部名或方法描述符。
+     * 匹配后在原常量指令后插入 handler 调用，handler 可通过 [Operation.call] 取得同一次加载的值。
      *
      * @param target 目标方法
      * @return 实际包裹的常量加载数量
      * @throws IllegalArgumentException handler 签名不兼容时抛出
      */
-    private fun injectConstant(target: MethodNode): Int {
-        val inferTarget = at.target.isEmpty()
-        var injectionCount = 0
-        var matchedOrdinal = 0
-        val insns = target.instructions.toArray()
-        val (sliceStartIndex, sliceEndIndex) = resolveSliceRange(insns)
-        for ((index, insn) in insns.withIndex()) {
-            if (index < sliceStartIndex || index >= sliceEndIndex) {
-                continue
-            }
-            if (!BytecodeUtil.isConstant(insn)) {
-                continue
-            }
-            if (!inferTarget && !matchesConstant(insn, at.target)) {
-                continue
-            }
-
-            val constantType = BytecodeUtil.getConstantType(insn) ?: continue
-            val handlerConstantType = resolveHandlerConstantType(insn, constantType)
-            if (inferTarget && !isConstantHandlerCompatible(target, handlerConstantType)) {
-                continue
-            }
-
-            val currentOrdinal = matchedOrdinal++
-            if (!matchesOrdinal(currentOrdinal)) {
-                continue
-            }
-
-            val targetParamCount = validateConstantHandlerSignature(target, handlerConstantType)
-            val replacementType = resolveConstantReplacementType(insn, constantType)
-            val il = buildConstantWrapper(target, insn, handlerConstantType, replacementType, targetParamCount)
-            target.instructions.insertBefore(insn, il)
-            target.instructions.remove(insn)
-            injectionCount++
-        }
-
-        return injectionCount
-    }
+    private fun injectConstant(target: MethodNode): Int =
+        target.injectConstants(
+            at.target.ifEmpty { null }, ordinal, slice, "@WrapOperation",
+            nullType = asmMethod.parameterTypes.firstOrNull()?.takeIf { it.isReferenceType() },
+            validate = { type, _ -> validateConstantHandlerSignature(target, type) },
+        ) { type, count -> buildConstantWrapper(target, type, count) }
 
     /**
      * 包裹 `tableswitch` 或 `lookupswitch` 消费前的 selector 值。
@@ -928,20 +894,6 @@ class WrapOperationInjector(
 
         return injectionCount
     }
-
-    /**
-     * 判断 handler 是否兼容候选常量加载。
-     *
-     * 该方法用于目标推断模式，失败候选不会计入 ordinal 或命中数。
-     *
-     * @param target 目标方法
-     * @param constantType handler 接收的常量值类型
-     * @return handler 签名可包裹该常量时返回 `true`
-     */
-    private fun isConstantHandlerCompatible(
-        target: MethodNode,
-        constantType: Type,
-    ): Boolean = runCatching { validateConstantHandlerSignature(target, constantType) }.isSuccess
 
     /**
      * 包裹 `ATHROW` 指令即将抛出的异常对象。
@@ -1008,24 +960,6 @@ class WrapOperationInjector(
             return previous.owner
         }
         return null
-    }
-
-    private fun matchesConstant(
-        insn: AbstractInsnNode,
-        expected: String,
-    ): Boolean {
-        val value = BytecodeUtil.getConstant(insn)
-        if (value == null) {
-            return expected == "null"
-        }
-        if (value is Type) {
-            return if (value.sort == Type.METHOD) {
-                value.descriptor == expected
-            } else {
-                value.internalName == expected.replace('.', '/')
-            }
-        }
-        return value.toString() == expected
     }
 
     /**
@@ -1625,34 +1559,24 @@ class WrapOperationInjector(
     }
 
     /**
-     * 构造常量加载包裹的替代指令序列。
-     *
-     * 序列会创建常量 [Operation]，重新加载原常量值并调用 handler，
-     * 最后按原常量替换位置需要补充引用类型转换。
+     * 保留原常量指令，让后续 Mixin 仍能按原来的序号和命中数修改常量。
      *
      * @param target 目标方法
-     * @param constantInsn 被包裹的常量指令
      * @param handlerConstantType handler 接收的常量类型
-     * @param replacementType 原常量位置期望的替换值类型
      * @param targetParamCount handler 追加接收的目标方法参数数量
-     * @return 可替换原常量指令的指令列表
+     * @return 插入到常量指令后的包裹指令列表
      */
     private fun buildConstantWrapper(
         target: MethodNode,
-        constantInsn: AbstractInsnNode,
         handlerConstantType: Type,
-        replacementType: Type,
         targetParamCount: Int,
     ): InsnList {
         val il = InsnList()
-        val operationIndex = nextLocalIndex(target)
-
-        createConstantOperation(il, constantInsn, handlerConstantType)
-        il.add(VarInsnNode(Opcodes.ASTORE, operationIndex))
-
-        addHandlerOwner(il)
-        loadConstant(il, constantInsn)
-        il.add(VarInsnNode(Opcodes.ALOAD, operationIndex))
+        if (!isHandlerStatic()) {
+            addHandlerOwner(il)
+            InstructionUtil.moveReceiverBeforeValue(il, handlerConstantType)
+        }
+        createConstantOperation(il, handlerConstantType)
         loadTargetMethodParameters(il, target, targetParamCount)
         il.add(
             MethodInsnNode(
@@ -1663,7 +1587,7 @@ class WrapOperationInjector(
                 false,
             ),
         )
-        addConstantCastIfNeeded(il, replacementType)
+        InstructionUtil.addValueCastIfNeeded(il, handlerConstantType, asmMethod.returnType)
 
         return il
     }
@@ -2191,19 +2115,19 @@ class WrapOperationInjector(
      * 句柄保存装箱后的常量值与常量类型，供 handler 通过 [Operation.call] 取得原常量。
      *
      * @param il 待追加的指令列表
-     * @param constantInsn 原常量指令
      * @param constantType 常量值类型
      */
     private fun createConstantOperation(
         il: InsnList,
-        constantInsn: AbstractInsnNode,
         constantType: Type,
     ) {
         val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
-        il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
-        il.add(InsnNode(Opcodes.DUP))
-        loadConstant(il, constantInsn)
+        // 保留 handler 的原值。装箱后的副本只占一槽，可统一移到两个未初始化的 Operation 引用上方。
+        il.add(InsnNode(if (constantType.size == 2) Opcodes.DUP2 else Opcodes.DUP))
         boxStackValue(il, constantType)
+        il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
+        il.add(InsnNode(Opcodes.DUP_X1))
+        il.add(InsnNode(Opcodes.SWAP))
         il.add(InstructionUtil.loadType(constantType))
         il.add(
             MethodInsnNode(
@@ -3390,88 +3314,6 @@ class WrapOperationInjector(
      * @return 对象或数组类型返回 `true`
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
-
-    /**
-     * 解析 handler 接收常量值时使用的类型。
-     *
-     * `ACONST_NULL` 没有固有引用类型，若 handler 首参是引用类型，则使用 handler 首参类型作为常量类型。
-     *
-     * @param insn 常量指令
-     * @param constantType 字节码工具推断出的常量类型
-     * @return handler 应接收的常量类型
-     */
-    private fun resolveHandlerConstantType(
-        insn: AbstractInsnNode,
-        constantType: Type,
-    ): Type {
-        if (insn.opcode == Opcodes.ACONST_NULL) {
-            val firstParamType = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
-            if (firstParamType?.isReferenceType() == true) {
-                return firstParamType
-            }
-        }
-        return constantType
-    }
-
-    /**
-     * 解析 handler 返回常量替换值后需要放回的目标类型。
-     *
-     * `ACONST_NULL` 与泛型 `Object` 常量会参考 handler 首参或返回类型，避免后续引用 cast 丢失目标类型信息。
-     *
-     * @param insn 常量指令
-     * @param constantType 字节码工具推断出的常量类型
-     * @return 原常量位置期望的替换值类型
-     */
-    private fun resolveConstantReplacementType(
-        insn: AbstractInsnNode,
-        constantType: Type,
-    ): Type {
-        if (insn.opcode == Opcodes.ACONST_NULL) {
-            val firstParamType = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
-            if (firstParamType?.isReferenceType() == true) {
-                return firstParamType
-            }
-        }
-        if (constantType.sort == Type.OBJECT && constantType.internalName == "java/lang/Object") {
-            return Type.getReturnType(asmMethod.descriptor)
-        }
-        return constantType
-    }
-
-    /**
-     * 在常量包裹 handler 返回引用泛型时补充目标类型 `CHECKCAST`。
-     *
-     * @param il 待追加的指令列表
-     * @param replacementType 原常量位置期望的替换值类型
-     */
-    private fun addConstantCastIfNeeded(
-        il: InsnList,
-        replacementType: Type,
-    ) {
-        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
-        if (replacementType != handlerReturnType && replacementType.isReferenceType()) {
-            il.add(TypeInsnNode(Opcodes.CHECKCAST, replacementType.internalName))
-        }
-    }
-
-    /**
-     * 复制原常量指令并重新压入同一常量值。
-     *
-     * `LDC` 与 `BIPUSH` / `SIPUSH` 会显式重建，其他常量指令通过 ASM clone 复制。
-     *
-     * @param il 待追加的指令列表
-     * @param insn 原常量指令
-     */
-    private fun loadConstant(
-        il: InsnList,
-        insn: AbstractInsnNode,
-    ) {
-        when (insn) {
-            is LdcInsnNode -> il.add(LdcInsnNode(insn.cst))
-            is IntInsnNode -> il.add(IntInsnNode(insn.opcode, insn.operand))
-            else -> il.add(insn.clone(null))
-        }
-    }
 
     /**
      * 将栈顶基础类型值装箱为引用值。

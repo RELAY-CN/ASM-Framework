@@ -17,7 +17,6 @@ import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.ClassFileVerifier
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
-import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -863,8 +862,8 @@ class WrapWithConditionInjector(
     /**
      * 在匹配的常量加载后插入条件 handler。
      *
-     * 显式声明 [At.target] 时按 [BytecodeUtil.matchesConstantText] 过滤常量；省略目标时按 handler 首参与 boolean
-     * 返回类型筛选兼容常量。handler 返回 `false` 时把本次常量表达式替换为同类型默认值。
+     * 可用 [At.target] 过滤常量文本，只有签名兼容的常量参与计数。
+     * handler 返回 `false` 时把本次常量表达式替换为同类型默认值。
      *
      * @param target 目标方法
      * @return 实际插入条件包裹逻辑的常量加载数量
@@ -874,58 +873,14 @@ class WrapWithConditionInjector(
      * @date 2026-06-01
      */
     private fun injectConstant(target: MethodNode): Int {
-        val inferTarget = at.target.isEmpty()
-        val requestedConstant = at.target.takeIf { it.isNotEmpty() }
-        var injectionCount = 0
-        var matchedOrdinal = 0
-        val insns = target.instructions.toArray()
-        val (sliceStartIndex, sliceEndIndex) = resolveSliceRange(insns)
-        for ((index, insn) in insns.withIndex()) {
-            if (index < sliceStartIndex || index >= sliceEndIndex) {
-                continue
-            }
-            if (!BytecodeUtil.isConstant(insn)) {
-                continue
-            }
-            if (requestedConstant != null && !BytecodeUtil.matchesConstantText(insn, requestedConstant)) {
-                continue
-            }
-
-            val constantType = resolveConstantConditionType(insn, requestedConstant) ?: continue
-            if (inferTarget && !isConstantHandlerCompatible(target, constantType)) {
-                continue
-            }
-
-            val currentOrdinal = matchedOrdinal++
-            if (!matchesOrdinal(currentOrdinal)) {
-                continue
-            }
-
-            val targetParamCount = validateConstantHandlerSignature(target, constantType)
-            val il = buildConstantConditionWrapper(target, constantType, targetParamCount)
-            target.instructions.insert(insn, il)
-            injectionCount++
-        }
-
-        return injectionCount
+        val firstParameter = asmMethod.parameterTypes.firstOrNull()
+        return target.injectConstants(
+            at.target.ifEmpty { null }, ordinal, slice, "@WrapWithCondition",
+            nullType = firstParameter?.takeIf { it.isReferenceType() },
+            inferBoolean = firstParameter == Type.BOOLEAN_TYPE,
+            validate = { type, _ -> validateConstantHandlerSignature(target, type) },
+        ) { type, count -> buildConstantConditionWrapper(target, type, count) }
     }
-
-    /**
-     * 判断 handler 是否兼容候选常量加载。
-     *
-     * 该方法用于目标推断模式，签名不兼容候选不会计入 ordinal 或命中数。
-     *
-     * @param target 目标方法
-     * @param constantType 候选常量值类型
-     * @return handler 可条件包裹该常量加载时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-06-01
-     */
-    private fun isConstantHandlerCompatible(
-        target: MethodNode,
-        constantType: Type,
-    ): Boolean = runCatching { validateConstantHandlerSignature(target, constantType) }.isSuccess
 
     /**
      * 在匹配的对象构造完成后插入条件 handler。
@@ -1172,43 +1127,6 @@ class WrapWithConditionInjector(
         }
 
         return injectionCount
-    }
-
-    /**
-     * 解析常量加载条件包裹使用的表达式类型。
-     *
-     * `ICONST_0` / `ICONST_1` 在用户按 `true` / `false` 过滤，或 handler 首参声明为 boolean 时按 boolean 处理；
-     * `ACONST_NULL` 没有固有精确引用类型，优先使用 handler 首参声明的引用类型作为默认值与校验类型。
-     *
-     * @param insn 常量加载指令
-     * @param requestedConstant 用户声明的常量文本；为 `null` 时按字节码类型和 handler 首参推断
-     * @return handler 接收与 false 分支默认值使用的常量类型；无法解析时返回 `null`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-06-01
-     */
-    private fun resolveConstantConditionType(
-        insn: AbstractInsnNode,
-        requestedConstant: String?,
-    ): Type? {
-        val handlerFirstParam = Type.getArgumentTypes(asmMethod.descriptor).firstOrNull()
-        if (isBooleanConstantOpcode(insn)) {
-            if (requestedConstant != null &&
-                isBooleanLiteral(requestedConstant) &&
-                isBooleanConstantInsn(insn, requestedConstant == "true")
-            ) {
-                return Type.BOOLEAN_TYPE
-            }
-            if (requestedConstant == null && handlerFirstParam == Type.BOOLEAN_TYPE) {
-                return Type.BOOLEAN_TYPE
-            }
-        }
-        if (insn.opcode == Opcodes.ACONST_NULL) {
-            if (handlerFirstParam?.isReferenceType() == true) {
-                return handlerFirstParam
-            }
-        }
-        return BytecodeUtil.getConstantType(insn)
     }
 
     /**
@@ -3336,51 +3254,6 @@ class WrapWithConditionInjector(
             Opcodes.FSTORE -> handlerType == Type.FLOAT_TYPE
             Opcodes.DSTORE -> handlerType == Type.DOUBLE_TYPE
             Opcodes.ASTORE -> handlerType.sort == Type.OBJECT || handlerType.sort == Type.ARRAY
-            else -> false
-        }
-
-    /**
-     * 判断用户声明的常量文本是否为布尔字面量。
-     *
-     * @param value 常量过滤文本
-     * @return 文本为 `true` 或 `false` 时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-06-01
-     */
-    private fun isBooleanLiteral(value: String): Boolean = value == "true" || value == "false"
-
-    /**
-     * 判断常量指令是否为 JVM 承载 boolean 字面量时使用的短整型常量。
-     *
-     * @param insn 待检查的常量指令
-     * @return 指令为 `ICONST_0` 或 `ICONST_1` 时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-06-01
-     */
-    private fun isBooleanConstantOpcode(insn: AbstractInsnNode): Boolean =
-        insn.opcode == Opcodes.ICONST_0 || insn.opcode == Opcodes.ICONST_1
-
-    /**
-     * 判断整数短常量指令是否表示指定布尔值。
-     *
-     * JVM 使用 `ICONST_0` 与 `ICONST_1` 承载 boolean 常量，只有用户按布尔文本过滤时才按此语义解释。
-     *
-     * @param insn 待检查的常量指令
-     * @param value 期望布尔值
-     * @return 指令与期望布尔值一致时返回 `true`
-     *
-     * @author Dr (dr@der.kim)
-     * @date 2026-06-01
-     */
-    private fun isBooleanConstantInsn(
-        insn: AbstractInsnNode,
-        value: Boolean,
-    ): Boolean =
-        when (insn.opcode) {
-            Opcodes.ICONST_0 -> !value
-            Opcodes.ICONST_1 -> value
             else -> false
         }
 

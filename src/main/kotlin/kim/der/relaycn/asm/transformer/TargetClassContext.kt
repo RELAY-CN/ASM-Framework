@@ -8,6 +8,8 @@ import kim.der.relaycn.asm.api.annotation.*
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.injector.AsmInjectorFactory
 import kim.der.relaycn.asm.injector.impl.DefaultReturnValueProvider
+import kim.der.relaycn.asm.injector.impl.ModifyConstantInjector
+import kim.der.relaycn.asm.injector.impl.RedirectSignatureException
 import kim.der.relaycn.asm.injector.util.HandlerInstances
 import kim.der.relaycn.asm.injector.util.InlineCodeGenerator
 import kim.der.relaycn.asm.injector.util.LocalSlots
@@ -16,12 +18,10 @@ import kim.der.relaycn.asm.injector.util.OperationLinker
 import kim.der.relaycn.asm.injector.util.ParameterBindingException
 import kim.der.relaycn.asm.injector.util.ParameterBindingValidator
 import kim.der.relaycn.asm.injector.util.ParameterMapper
-import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
-import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
+import kim.der.relaycn.asm.injector.util.SliceBoundaryException
 import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.ClassReader
-import org.objectweb.asm.ConstantDynamic
 import org.objectweb.asm.Handle
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -897,15 +897,15 @@ class TargetClassContext(
         method: MixinMethod,
         annotation: ModifyConstant,
     ): Boolean {
-        val (targetMethod, methodSignature) = resolveModifyConstantTargetMethod(method, annotation)
         val injector =
-            AsmInjectorFactory.createModifyConstantInjector(
+            ModifyConstantInjector(
                 method,
                 asmInfo, hierarchy,
                 if (annotation.constant.isEmpty()) null else annotation.constant,
                 annotation.ordinal,
                 annotation.slice,
             )
+        val (targetMethod, methodSignature) = resolveModifyConstantTargetMethod(method, annotation, injector)
         val injectionCount = injector.injectCount(targetMethod)
         recordMethodChange(targetMethod, injectionCount)
         if (annotation.require > 0 || annotation.allow >= 0 || annotation.expect != 1) {
@@ -928,6 +928,7 @@ class TargetClassContext(
     private fun resolveModifyConstantTargetMethod(
         method: MixinMethod,
         annotation: ModifyConstant,
+        injector: ModifyConstantInjector,
     ): Pair<MethodNode, String> {
         if (annotation.method.isNotEmpty()) {
             val methodSignature = annotation.method
@@ -936,8 +937,7 @@ class TargetClassContext(
 
         val compatibleTargets =
             classNode.methods.filter { candidate ->
-                candidate.name == method.name &&
-                    hasCompatibleModifyConstantCandidate(method, annotation, candidate)
+                candidate.name == method.name && injector.matches(candidate)
             }
 
         if (compatibleTargets.isEmpty()) {
@@ -954,188 +954,6 @@ class TargetClassContext(
         val targetMethod = compatibleTargets.single()
         return targetMethod to "${targetMethod.name}${targetMethod.desc}"
     }
-
-    private fun hasCompatibleModifyConstantCandidate(
-        handlerMethod: MixinMethod,
-        annotation: ModifyConstant,
-        targetMethod: MethodNode,
-    ): Boolean {
-        // Slice 边界属于用户配置错误时必须保留原始异常，不能降级成“目标方法不兼容”。
-        val candidateTypes = collectModifyConstantCandidateTypes(targetMethod, annotation)
-        return candidateTypes.any { candidate ->
-            validateModifyConstantHandlerSignature(handlerMethod, targetMethod, candidate.type, candidate.nullConstant)
-        }
-    }
-
-    private fun collectModifyConstantCandidateTypes(
-        targetMethod: MethodNode,
-        annotation: ModifyConstant,
-    ): List<ModifyConstantCandidate> {
-        val requestedValue = annotation.constant.ifEmpty { null }
-        val insns = targetMethod.instructions.toArray()
-        val (sliceStartIndex, sliceEndIndex) =
-            SliceBoundaryResolver.resolveRange(
-                insns,
-                annotation.slice,
-                "@ModifyConstant",
-                SliceBoundaryResolver.MODIFY_CONSTANT_BOUNDARIES,
-            )
-        val candidates = mutableListOf<ModifyConstantCandidate>()
-
-        for ((index, insn) in insns.withIndex()) {
-            if (index < sliceStartIndex || index >= sliceEndIndex) {
-                continue
-            }
-            if (!BytecodeUtil.isConstant(insn)) {
-                continue
-            }
-            if (requestedValue != null && !matchesModifyConstantValue(insn, BytecodeUtil.getConstant(insn), requestedValue)) {
-                continue
-            }
-            val constantType = resolveModifyConstantType(insn, requestedValue) ?: continue
-            candidates.add(ModifyConstantCandidate(constantType, BytecodeUtil.getConstant(insn) == null))
-        }
-
-        return candidates
-    }
-
-    private fun matchesModifyConstantValue(
-        insn: AbstractInsnNode,
-        constant: Any?,
-        value: String,
-    ): Boolean {
-        if (constant == null) {
-            return value == "null"
-        }
-        if (value == "true" || value == "false") {
-            return isModifyConstantBooleanInsn(insn, value == "true")
-        }
-
-        return when (constant) {
-            is Int -> constant.toString() == value
-            is Long -> constant.toString() == value
-            is Float -> constant.toString() == value
-            is Double -> constant.toString() == value
-            is String -> constant == value
-            is Type -> {
-                if (constant.sort == Type.METHOD) {
-                    constant.descriptor == value
-                } else {
-                    constant.internalName == value.replace('.', '/')
-                }
-            }
-            is Handle -> "${constant.owner}.${constant.name}${constant.desc}" == value
-            is ConstantDynamic -> constant.name == value || "${constant.name}:${constant.descriptor}" == value
-            else -> false
-        }
-    }
-
-    private fun isModifyConstantBooleanInsn(
-        insn: AbstractInsnNode,
-        expected: Boolean,
-    ): Boolean =
-        (expected && insn.opcode == Opcodes.ICONST_1) ||
-            (!expected && insn.opcode == Opcodes.ICONST_0)
-
-    private fun resolveModifyConstantType(
-        insn: AbstractInsnNode,
-        requestedValue: String?,
-    ): Type? {
-        if (requestedValue != null &&
-            (requestedValue == "true" || requestedValue == "false") &&
-            isModifyConstantBooleanInsn(insn, requestedValue == "true")
-        ) {
-            return Type.BOOLEAN_TYPE
-        }
-        return BytecodeUtil.getConstantType(insn)
-    }
-
-    private fun validateModifyConstantHandlerSignature(
-        handlerMethod: MixinMethod,
-        targetMethod: MethodNode,
-        constantType: Type,
-        nullConstant: Boolean,
-    ): Boolean {
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
-        if (handlerParamTypes.isEmpty()) {
-            return false
-        }
-
-        val acceptsConstant =
-            if (nullConstant) {
-                handlerParamTypes[0].isReferenceType()
-            } else {
-                isModifyConstantParameterCompatible(constantType, handlerParamTypes[0])
-            }
-        if (!acceptsConstant) {
-            return false
-        }
-
-        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
-        if (!isModifyConstantReturnCompatible(constantType, handlerReturnType)) {
-            return false
-        }
-
-        val targetParamTypes = Type.getArgumentTypes(targetMethod.desc)
-        val requestedTargetParamCount = handlerParamTypes.size - 1
-        if (requestedTargetParamCount > targetParamTypes.size) {
-            return false
-        }
-
-        for (index in 0 until requestedTargetParamCount) {
-            val expected = targetParamTypes[index]
-            val actual = handlerParamTypes[index + 1]
-            if (!isModifyConstantParameterCompatible(expected, actual)) {
-                return false
-            }
-        }
-
-        return true
-    }
-
-    private fun isModifyConstantParameterCompatible(
-        expected: Type,
-        actual: Type,
-    ): Boolean {
-        if (expected == actual) {
-            return true
-        }
-        if (!expected.isReferenceType() || !actual.isReferenceType()) {
-            return false
-        }
-        if (actual.sort == Type.OBJECT &&
-            (actual.internalName == "java/lang/Object" || actual.internalName == "kotlin/Any")
-        ) {
-            return true
-        }
-        return hierarchy.isAssignableFrom(actual, expected)
-    }
-
-    private fun isModifyConstantReturnCompatible(
-        constantType: Type,
-        handlerReturnType: Type,
-    ): Boolean {
-        if (constantType == handlerReturnType) {
-            return true
-        }
-        if (handlerReturnType == Type.VOID_TYPE) {
-            return false
-        }
-        if (!constantType.isReferenceType() || !handlerReturnType.isReferenceType()) {
-            return false
-        }
-        if (handlerReturnType.sort == Type.OBJECT &&
-            (handlerReturnType.internalName == "java/lang/Object" || handlerReturnType.internalName == "kotlin/Any")
-        ) {
-            return true
-        }
-        return hierarchy.isAssignableFrom(constantType, handlerReturnType)
-    }
-
-    private data class ModifyConstantCandidate(
-        val type: Type,
-        val nullConstant: Boolean,
-    )
 
     /**
      * 应用 @Accessor 访问器
@@ -2184,7 +2002,7 @@ class TargetClassContext(
         val compatibleTargets =
             classNode.methods.filter { candidate ->
                 candidate.name == method.name &&
-                    isModifyArgsTargetCompatible(method, annotation, candidate)
+                    hasCompatibleModifyArgsCandidate(method, annotation, candidate)
             }
 
         if (compatibleTargets.isEmpty()) {
@@ -2202,61 +2020,6 @@ class TargetClassContext(
         return targetMethod to "${targetMethod.name}${targetMethod.desc}"
     }
 
-    private fun isModifyArgsTargetCompatible(
-        handlerMethod: MixinMethod,
-        annotation: ModifyArgs,
-        targetMethod: MethodNode,
-    ): Boolean =
-        runAutoTargetInferenceCandidateCheck {
-            require(annotation.at.value == InjectionPoint.INVOKE) {
-                "@ModifyArgs currently supports only INVOKE injection point"
-            }
-            validateModifyArgsHandlerSignature(handlerMethod, targetMethod)
-            require(hasCompatibleModifyArgsCandidate(handlerMethod, annotation, targetMethod)) {
-                "@ModifyArgs target ${targetMethod.name}${targetMethod.desc} has no matching call site"
-            }
-            true
-        }
-
-    private fun validateModifyArgsHandlerSignature(
-        handlerMethod: MixinMethod,
-        targetMethod: MethodNode,
-    ) {
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
-        val argsType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Args")
-        if (handlerParamTypes.isEmpty() || handlerParamTypes[0] != argsType) {
-            throw IllegalArgumentException(
-                "@ModifyArgs handler ${handlerMethod.name} first parameter must be Args, " +
-                    "actual ${handlerParamTypes.toList()}",
-            )
-        }
-
-        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
-        if (handlerReturnType != Type.VOID_TYPE) {
-            throw IllegalArgumentException("@ModifyArgs handler ${handlerMethod.name} must return void, actual $handlerReturnType")
-        }
-
-        val targetParamTypes = Type.getArgumentTypes(targetMethod.desc)
-        val requestedTargetParamCount = handlerParamTypes.size - 1
-        if (requestedTargetParamCount > targetParamTypes.size) {
-            throw IllegalArgumentException(
-                "@ModifyArgs handler ${handlerMethod.name} requests $requestedTargetParamCount target parameter(s), " +
-                    "but target method ${targetMethod.name}${targetMethod.desc} has only ${targetParamTypes.size}",
-            )
-        }
-
-        for (index in 0 until requestedTargetParamCount) {
-            val expected = targetParamTypes[index]
-            val actual = handlerParamTypes[index + 1]
-            if (!isModifyArgsParameterCompatible(expected, actual)) {
-                throw IllegalArgumentException(
-                    "@ModifyArgs handler ${handlerMethod.name} target parameter #$index mismatch: " +
-                        "expected $expected, actual $actual",
-                )
-            }
-        }
-    }
-
     private fun hasCompatibleModifyArgsCandidate(
         handlerMethod: MixinMethod,
         annotation: ModifyArgs,
@@ -2272,24 +2035,6 @@ class TargetClassContext(
             )
             injector.injectCount(cloneTargetMethod(targetMethod)) > 0
         }
-
-    private fun isModifyArgsParameterCompatible(
-        expected: Type,
-        actual: Type,
-    ): Boolean {
-        if (expected == actual) {
-            return true
-        }
-        if (!expected.isReferenceType() || !actual.isReferenceType()) {
-            return false
-        }
-        if (actual.sort == Type.OBJECT &&
-            (actual.internalName == "java/lang/Object" || actual.internalName == "kotlin/Any")
-        ) {
-            return true
-        }
-        return hierarchy.isAssignableFrom(actual, expected)
-    }
 
     /**
      * 应用 @ModifyReceiver 修改调用 receiver。
@@ -2381,93 +2126,14 @@ class TargetClassContext(
             block()
         } catch (_: ParameterBindingException) {
             false
+        } catch (_: RedirectSignatureException) {
+            false
         } catch (error: IllegalArgumentException) {
-            if (onlyBindingErrors || error.message?.contains("slice boundary") == true) {
+            if (onlyBindingErrors || error is SliceBoundaryException) {
                 throw error
             }
             false
         }
-
-    private fun validateModifyReceiverHandlerSignature(
-        handlerMethod: MixinMethod,
-        targetMethod: MethodNode,
-        receiverType: Type,
-    ) {
-        val handlerParamTypes = Type.getArgumentTypes(handlerMethod.descriptor)
-        if (handlerParamTypes.isEmpty() || !isModifyReceiverParameterCompatible(receiverType, handlerParamTypes[0])) {
-            throw IllegalArgumentException(
-                "@ModifyReceiver handler ${handlerMethod.name} first parameter must be $receiverType, " +
-                    "actual ${handlerParamTypes.toList()}",
-            )
-        }
-
-        val handlerReturnType = Type.getReturnType(handlerMethod.descriptor)
-        if (!isModifyReceiverReturnCompatible(receiverType, handlerReturnType)) {
-            throw IllegalArgumentException(
-                "@ModifyReceiver handler ${handlerMethod.name} return type $handlerReturnType " +
-                    "must be compatible with receiver type $receiverType",
-            )
-        }
-
-        val targetParamTypes = Type.getArgumentTypes(targetMethod.desc)
-        val requestedTargetParamCount = handlerParamTypes.size - 1
-        if (requestedTargetParamCount > targetParamTypes.size) {
-            throw IllegalArgumentException(
-                "@ModifyReceiver handler ${handlerMethod.name} requests $requestedTargetParamCount target parameter(s), " +
-                    "but target method ${targetMethod.name}${targetMethod.desc} has only ${targetParamTypes.size}",
-            )
-        }
-
-        for (index in 0 until requestedTargetParamCount) {
-            val expected = targetParamTypes[index]
-            val actual = handlerParamTypes[index + 1]
-            if (!isModifyReceiverParameterCompatible(expected, actual)) {
-                throw IllegalArgumentException(
-                    "@ModifyReceiver handler ${handlerMethod.name} target parameter #$index mismatch: " +
-                        "expected $expected, actual $actual",
-                )
-            }
-        }
-    }
-
-    private fun isModifyReceiverParameterCompatible(
-        expected: Type,
-        actual: Type,
-    ): Boolean {
-        if (expected == actual) {
-            return true
-        }
-        if (!expected.isReferenceType() || !actual.isReferenceType()) {
-            return false
-        }
-        if (actual.sort == Type.OBJECT &&
-            (actual.internalName == "java/lang/Object" || actual.internalName == "kotlin/Any")
-        ) {
-            return true
-        }
-        return hierarchy.isAssignableFrom(actual, expected)
-    }
-
-    private fun isModifyReceiverReturnCompatible(
-        receiverType: Type,
-        handlerReturnType: Type,
-    ): Boolean {
-        if (handlerReturnType == Type.VOID_TYPE) {
-            return false
-        }
-        if (receiverType == handlerReturnType) {
-            return true
-        }
-        if (!receiverType.isReferenceType() || !handlerReturnType.isReferenceType()) {
-            return false
-        }
-        if (handlerReturnType.sort == Type.OBJECT &&
-            (handlerReturnType.internalName == "java/lang/Object" || handlerReturnType.internalName == "kotlin/Any")
-        ) {
-            return true
-        }
-        return hierarchy.isAssignableFrom(receiverType, handlerReturnType)
-    }
 
     /**
      * 应用 @WrapOperation 包裹原始操作。

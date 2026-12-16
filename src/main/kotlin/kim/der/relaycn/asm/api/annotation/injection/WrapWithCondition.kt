@@ -75,7 +75,7 @@ package kim.der.relaycn.asm.api.annotation
  * handler 先接收原始 selector；返回 `true` 时保留原 selector，返回 `false` 时把本次 selector 替换为 `0`。
  * [InjectionPoint.CONSTANT] 模式匹配常量加载指令。转换会保留原常量加载，并在其后插入 LOAD 风格条件包裹；
  * handler 首参接收原常量值，返回 `true` 时保留原值，返回 `false` 时压入同类型默认值。
- * 指定 [At.target] 时按常量文本过滤；省略 [At.target] 时按 handler 首参与 `Boolean` 返回类型筛选兼容常量，
+ * 可用 [At.target] 过滤常量文本。框架会按 handler 首参、目标参数前缀和 `Boolean` 返回类型筛选兼容常量，
  * 不兼容候选不计入 [ordinal] 或命中数。
  * [InjectionPoint.THROW] 模式匹配 `ATHROW` 前即将抛出的 [Throwable]，handler 先接收该异常对象，
  * 返回 `true` 时恢复原异常并继续原 `ATHROW`，返回 `false` 时跳过原抛出；指定 [At.target] 时只匹配直接构造后抛出的同类型异常。

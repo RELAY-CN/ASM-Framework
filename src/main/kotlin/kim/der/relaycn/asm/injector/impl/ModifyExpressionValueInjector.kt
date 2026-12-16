@@ -16,7 +16,6 @@ import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
-import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -957,48 +956,18 @@ class ModifyExpressionValueInjector(
     /**
      * 改写常量加载表达式产生的常量值。
      *
-     * 未声明 `at.target` 时按 handler 首参与返回类型筛选兼容常量；声明后按常量文本、`null`、类内部名或方法描述符匹配。
+     * 在兼容 handler 签名的常量中，可用 `at.target` 过滤常量文本、`null`、类内部名或方法描述符。
      * 注入逻辑插入在常量指令之后，替换已压入栈顶的常量值。
      *
      * @param target 目标方法
      * @return 实际改写的常量表达式数量
      * @throws IllegalArgumentException handler 签名不兼容时抛出
      */
-    private fun injectConstant(target: MethodNode): Int {
-        val inferTarget = at.target.isEmpty()
-        var injectionCount = 0
-        var matchedOrdinal = 0
-        val insns = target.instructions.toArray()
-        val (sliceStartIndex, sliceEndIndex) = resolveSliceRange(insns)
-        for ((index, insn) in insns.withIndex()) {
-            if (index < sliceStartIndex || index >= sliceEndIndex) {
-                continue
-            }
-            if (!BytecodeUtil.isConstant(insn)) {
-                continue
-            }
-            if (!inferTarget && !matchesConstant(insn, at.target)) {
-                continue
-            }
-
-            val constantType = BytecodeUtil.getConstantType(insn) ?: continue
-            if (inferTarget && !isHandlerCompatible(constantType, allowThrowableSubtypeReturn = false)) {
-                continue
-            }
-
-            val currentOrdinal = matchedOrdinal++
-            if (!matchesOrdinal(currentOrdinal)) {
-                continue
-            }
-
-            val targetParamCount = validateHandlerSignature(target, constantType)
-            val il = buildExpressionValueModification(target, constantType, targetParamCount)
-            target.instructions.insert(insn, il)
-            injectionCount++
-        }
-
-        return injectionCount
-    }
+    private fun injectConstant(target: MethodNode): Int =
+        target.injectConstants(
+            at.target.ifEmpty { null }, ordinal, slice, "@ModifyExpressionValue",
+            validate = { type, _ -> validateHandlerSignature(target, type) },
+        ) { type, count -> buildExpressionValueModification(target, type, count) }
 
     /**
      * 改写 `INSTANCEOF` 表达式产生的 boolean 结果。
@@ -1223,33 +1192,6 @@ class ModifyExpressionValueInjector(
     }
 
     /**
-     * 判断常量指令是否匹配注解中声明的常量目标。
-     *
-     * `null` 常量使用文本 `null` 匹配；`Type` 常量按方法描述符或类内部名匹配；其他常量按 `toString()` 结果匹配。
-     *
-     * @param insn 待检查的常量指令
-     * @param expected 注解中声明的常量目标文本
-     * @return 常量值匹配目标文本时返回 `true`
-     */
-    private fun matchesConstant(
-        insn: AbstractInsnNode,
-        expected: String,
-    ): Boolean {
-        val value = BytecodeUtil.getConstant(insn)
-        if (value == null) {
-            return expected == "null"
-        }
-        if (value is Type) {
-            return if (value.sort == Type.METHOD) {
-                value.descriptor == expected
-            } else {
-                value.internalName == expected.replace('.', '/')
-            }
-        }
-        return value.toString() == expected
-    }
-
-    /**
      * 构造通用表达式值改写指令序列。
      *
      * 直接消费栈顶原值，避免引入会被后续 Mixin 识别为候选的临时读写。
@@ -1279,7 +1221,7 @@ class ModifyExpressionValueInjector(
                 false,
             ),
         )
-        addExpressionCastIfNeeded(il, expressionType)
+        InstructionUtil.addValueCastIfNeeded(il, expressionType, asmMethod.returnType)
 
         return il
     }
@@ -1413,24 +1355,6 @@ class ModifyExpressionValueInjector(
      * @return 对象或数组类型返回 `true`
      */
     private fun Type.isReferenceType(): Boolean = sort == Type.OBJECT || sort == Type.ARRAY
-
-    /**
-     * 在 handler 返回引用泛型时补充回原表达式类型的 `CHECKCAST`。
-     *
-     * 基础类型不需要也不能插入引用转换；引用类型只有在 handler 返回类型不同于表达式类型时才补 cast。
-     *
-     * @param il 待追加的指令列表
-     * @param expressionType 原表达式值类型
-     */
-    private fun addExpressionCastIfNeeded(
-        il: InsnList,
-        expressionType: Type,
-    ) {
-        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
-        if (expressionType != handlerReturnType && expressionType.isReferenceType()) {
-            il.add(TypeInsnNode(Opcodes.CHECKCAST, expressionType.internalName))
-        }
-    }
 
     /**
      * 查找与 `NEW` 指令配对的构造器调用。

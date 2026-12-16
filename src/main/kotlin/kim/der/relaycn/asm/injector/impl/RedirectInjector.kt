@@ -15,7 +15,6 @@ import kim.der.relaycn.asm.utils.transformer.ClassHierarchy
 import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
-import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -34,6 +33,9 @@ import org.objectweb.asm.tree.TypeInsnNode
 import org.objectweb.asm.tree.VarInsnNode
 import kim.der.relaycn.asm.data.MixinMethod
 import kim.der.relaycn.asm.data.MixinAnnotations
+
+/** 仅签名与候选不兼容时跳过当前重载，显式选定的方法仍报告原始签名错误。 */
+internal class RedirectSignatureException(message: String) : IllegalStateException(message)
 
 /**
  * Redirect 注入器。
@@ -299,13 +301,22 @@ class RedirectInjector(
         target: MethodNode,
         insn: MethodInsnNode,
     ): Boolean =
-        runCatching {
+        matchesSignature {
             if (insn.name == "<init>") {
                 validateConstructorHandlerSignature(target, insn)
             } else {
                 validateHandlerSignature(target, insn)
             }
-        }.isSuccess
+        }
+
+    // 推断时只排除签名不匹配的候选，handler 形态错误等仍需直接报出。
+    private inline fun matchesSignature(validate: () -> Unit): Boolean =
+        try {
+            validate()
+            true
+        } catch (_: RedirectSignatureException) {
+            false
+        }
 
     /**
      * 判断 handler 是否兼容候选 `invokedynamic` 调用。
@@ -320,9 +331,7 @@ class RedirectInjector(
         target: MethodNode,
         insn: InvokeDynamicInsnNode,
     ): Boolean =
-        runCatching {
-            validateInvokeDynamicHandlerSignature(target, insn)
-        }.isSuccess
+        matchesSignature { validateInvokeDynamicHandlerSignature(target, insn) }
 
     /**
      * 解析当前切片在指令数组中的起止范围。
@@ -806,49 +815,17 @@ class RedirectInjector(
     /**
      * 重定向常量加载结果。
      *
-     * 显式声明目标时按常量文本匹配；未声明目标时按 handler 首参和返回值筛选兼容常量。
+     * 显式声明目标时先按常量文本过滤，再按 handler 签名筛选兼容常量。
      *
      * @param target 目标方法
      * @return 实际重定向的常量加载数量
-     * @throws IllegalArgumentException handler 签名不兼容时抛出
+     * @throws IllegalStateException handler 签名不兼容时抛出
      */
-    private fun injectConstantCount(target: MethodNode): Int {
-        val inferTarget = redirectTarget.isEmpty()
-        val instructions = target.instructions
-        var injectionCount = 0
-        var matchedOrdinal = 0
-        val insns = instructions.toArray()
-        val (sliceStartIndex, sliceEndIndex) = resolveSliceRange(insns)
-
-        for ((index, insn) in insns.withIndex()) {
-            if (index < sliceStartIndex || index >= sliceEndIndex) {
-                continue
-            }
-            if (!BytecodeUtil.isConstant(insn)) {
-                continue
-            }
-            if (!inferTarget && !BytecodeUtil.matchesConstantText(insn, redirectTarget)) {
-                continue
-            }
-
-            val constantType = BytecodeUtil.getConstantType(insn) ?: continue
-            if (inferTarget && !isConstantHandlerCompatible(target, constantType)) {
-                continue
-            }
-
-            val currentOrdinal = matchedOrdinal++
-            if (!matchesOrdinal(currentOrdinal)) {
-                continue
-            }
-
-            val targetParamCount = validateLocalHandlerSignature(target, constantType, "CONSTANT")
-            val il = buildLocalValueRedirect(target, constantType, targetParamCount)
-            instructions.insert(insn, il)
-            injectionCount++
-        }
-
-        return injectionCount
-    }
+    private fun injectConstantCount(target: MethodNode): Int =
+        target.injectConstants(
+            redirectTarget.ifEmpty { null }, ordinal, slice, "@Redirect",
+            validate = { type, _ -> validateLocalHandlerSignature(target, type, "CONSTANT") },
+        ) { type, count -> buildLocalValueRedirect(target, type, count) }
 
     /**
      * 重定向条件跳转结果。
@@ -990,7 +967,7 @@ class RedirectInjector(
      * @return handler 签名可重定向异常对象时返回 `true`
      */
     private fun isThrowHandlerCompatible(target: MethodNode): Boolean =
-        runCatching { validateThrowHandlerSignature(target) }.isSuccess
+        matchesSignature { validateThrowHandlerSignature(target) }
 
     /**
      * 重定向字段读取结果。
@@ -2116,7 +2093,7 @@ class RedirectInjector(
         } else {
             addVirtualHandlerCall(il)
         }
-        addLocalValueCastIfNeeded(il, valueType)
+        InstructionUtil.addValueCastIfNeeded(il, valueType, asmMethod.returnType)
 
         return il
     }
@@ -2176,7 +2153,7 @@ class RedirectInjector(
         val expectedParams = buildExpectedHandlerParams(originalInsn)
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
@@ -2184,7 +2161,7 @@ class RedirectInjector(
         expectedParams.forEachIndexed { index, expected ->
             val actual = actualParams[index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect handler ${asmMethod.name} parameter #$index mismatch: expected stack type $expected, actual $actual",
                 )
             }
@@ -2195,7 +2172,7 @@ class RedirectInjector(
         val originalReturnType = Type.getReturnType(originalInsn.desc)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(originalReturnType, handlerReturnType)) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect handler ${asmMethod.name} return type mismatch: original $originalReturnType, handler $handlerReturnType",
             )
         }
@@ -2226,7 +2203,7 @@ class RedirectInjector(
         val expectedParams = Type.getArgumentTypes(originalInsn.desc)
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect constructor handler ${asmMethod.name} parameter count mismatch: " +
                     "expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
@@ -2235,7 +2212,7 @@ class RedirectInjector(
         expectedParams.forEachIndexed { index, expected ->
             val actual = actualParams[index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect constructor handler ${asmMethod.name} parameter #$index mismatch: " +
                         "expected stack type $expected, actual $actual",
                 )
@@ -2246,7 +2223,7 @@ class RedirectInjector(
         val constructedType = Type.getObjectType(originalInsn.owner)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isConstructorReturnCompatible(constructedType, handlerReturnType)) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect constructor handler ${asmMethod.name} return type mismatch: " +
                     "original $constructedType, handler $handlerReturnType",
             )
@@ -2278,7 +2255,7 @@ class RedirectInjector(
         val expectedParams = Type.getArgumentTypes(originalInsn.desc)
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect invokedynamic handler ${asmMethod.name} parameter count mismatch: " +
                     "expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
@@ -2287,7 +2264,7 @@ class RedirectInjector(
         expectedParams.forEachIndexed { index, expected ->
             val actual = actualParams[index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect invokedynamic handler ${asmMethod.name} parameter #$index mismatch: " +
                         "expected stack type $expected, actual $actual",
                 )
@@ -2299,7 +2276,7 @@ class RedirectInjector(
         val originalReturnType = Type.getReturnType(originalInsn.desc)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(originalReturnType, handlerReturnType)) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect invokedynamic handler ${asmMethod.name} return type mismatch: " +
                     "original $originalReturnType, handler $handlerReturnType",
             )
@@ -2326,7 +2303,7 @@ class RedirectInjector(
         val targetParamTypes = Type.getArgumentTypes(target.desc)
         val requestedTargetParamCount = actualParams.size - stackParamCount
         if (requestedTargetParamCount > targetParamTypes.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect handler ${asmMethod.name} requests $requestedTargetParamCount target parameter(s), " +
                     "but target method ${target.name}${target.desc} has only ${targetParamTypes.size}",
             )
@@ -2336,7 +2313,7 @@ class RedirectInjector(
             val expected = targetParamTypes[index]
             val actual = actualParams[stackParamCount + index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect handler ${asmMethod.name} target parameter #$index mismatch: expected $expected, actual $actual",
                 )
             }
@@ -2368,7 +2345,7 @@ class RedirectInjector(
         val expectedParams = buildExpectedFieldHandlerParams(originalInsn)
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
@@ -2376,7 +2353,7 @@ class RedirectInjector(
         expectedParams.forEachIndexed { index, expected ->
             val actual = actualParams[index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect handler ${asmMethod.name} parameter #$index mismatch: expected stack type $expected, actual $actual",
                 )
             }
@@ -2386,7 +2363,7 @@ class RedirectInjector(
         val fieldType = Type.getType(originalInsn.desc)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(fieldType, handlerReturnType)) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect handler ${asmMethod.name} return type mismatch: original $fieldType, handler $handlerReturnType",
             )
         }
@@ -2417,7 +2394,7 @@ class RedirectInjector(
         val expectedParams = buildExpectedFieldAssignHandlerParams(originalInsn)
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
@@ -2425,7 +2402,7 @@ class RedirectInjector(
         expectedParams.forEachIndexed { index, expected ->
             val actual = actualParams[index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect handler ${asmMethod.name} parameter #$index mismatch: expected stack type $expected, actual $actual",
                 )
             }
@@ -2434,7 +2411,7 @@ class RedirectInjector(
 
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.VOID_TYPE) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect field assign handler ${asmMethod.name} must return void, actual $handlerReturnType",
             )
         }
@@ -2465,13 +2442,13 @@ class RedirectInjector(
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val expectedParams = arrayOf(Type.getObjectType("java/lang/Object"))
         if (actualParams.isEmpty()) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect CAST handler ${asmMethod.name} parameter count mismatch: " +
                     "expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
         if (!isHandlerParameterCompatible(expectedParams[0], actualParams[0])) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect CAST handler ${asmMethod.name} parameter #0 mismatch: " +
                     "expected stack type ${expectedParams[0]}, actual ${actualParams[0]}",
             )
@@ -2480,7 +2457,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(castType, handlerReturnType)) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect CAST handler ${asmMethod.name} return type mismatch: original $castType, handler $handlerReturnType",
             )
         }
@@ -2506,13 +2483,13 @@ class RedirectInjector(
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val expectedParams = arrayOf(Type.getObjectType("java/lang/Object"))
         if (actualParams.isEmpty()) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect INSTANCEOF handler ${asmMethod.name} parameter count mismatch: " +
                     "expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
         if (!isHandlerParameterCompatible(expectedParams[0], actualParams[0])) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect INSTANCEOF handler ${asmMethod.name} parameter #0 mismatch: " +
                     "expected stack type ${expectedParams[0]}, actual ${actualParams[0]}",
             )
@@ -2521,7 +2498,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.BOOLEAN_TYPE) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect INSTANCEOF handler ${asmMethod.name} must return boolean, actual $handlerReturnType",
             )
         }
@@ -2547,13 +2524,13 @@ class RedirectInjector(
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val expectedParams = arrayOf(Type.BOOLEAN_TYPE)
         if (actualParams.isEmpty()) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect JUMP handler ${asmMethod.name} parameter count mismatch: " +
                     "expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
         if (!isHandlerParameterCompatible(expectedParams[0], actualParams[0])) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect JUMP handler ${asmMethod.name} parameter #0 mismatch: " +
                     "expected stack type ${expectedParams[0]}, actual ${actualParams[0]}",
             )
@@ -2562,7 +2539,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.BOOLEAN_TYPE) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect JUMP handler ${asmMethod.name} must return boolean, actual $handlerReturnType",
             )
         }
@@ -2588,13 +2565,13 @@ class RedirectInjector(
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val expectedParams = arrayOf(Type.INT_TYPE)
         if (actualParams.isEmpty()) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect SWITCH handler ${asmMethod.name} parameter count mismatch: " +
                     "expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
         if (!isHandlerParameterCompatible(expectedParams[0], actualParams[0])) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect SWITCH handler ${asmMethod.name} parameter #0 mismatch: " +
                     "expected stack type ${expectedParams[0]}, actual ${actualParams[0]}",
             )
@@ -2603,7 +2580,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.INT_TYPE) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect SWITCH handler ${asmMethod.name} must return int, actual $handlerReturnType",
             )
         }
@@ -2629,13 +2606,13 @@ class RedirectInjector(
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         val throwableType = Type.getObjectType("java/lang/Throwable")
         if (actualParams.isEmpty()) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect THROW handler ${asmMethod.name} parameter count mismatch: " +
                     "expected original throwable, actual ${actualParams.toList()}",
             )
         }
         if (!isHandlerParameterCompatible(throwableType, actualParams[0])) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect THROW handler ${asmMethod.name} parameter #0 mismatch: " +
                     "expected stack type $throwableType, actual ${actualParams[0]}",
             )
@@ -2644,7 +2621,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, 1)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(throwableType, handlerReturnType)) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect THROW handler ${asmMethod.name} return type mismatch: " +
                     "original $throwableType, handler $handlerReturnType",
             )
@@ -2676,13 +2653,13 @@ class RedirectInjector(
 
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.isEmpty()) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect $pointName handler ${asmMethod.name} parameter count mismatch: " +
                     "expected original local value, actual ${actualParams.toList()}",
             )
         }
         if (!isHandlerParameterCompatible(valueType, actualParams[0])) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect $pointName handler ${asmMethod.name} parameter #0 mismatch: " +
                     "expected stack type $valueType, actual ${actualParams[0]}",
             )
@@ -2691,7 +2668,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, 1)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (!isReturnCompatible(valueType, handlerReturnType)) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect $pointName handler ${asmMethod.name} return type mismatch: " +
                     "original $valueType, handler $handlerReturnType",
             )
@@ -2719,13 +2696,13 @@ class RedirectInjector(
         val expectedParams = arrayOf(Type.getObjectType("java/lang/Object"))
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect ARRAY_LENGTH handler ${asmMethod.name} parameter count mismatch: " +
                     "expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
         if (!isHandlerParameterCompatible(expectedParams[0], actualParams[0])) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect ARRAY_LENGTH handler ${asmMethod.name} parameter #0 mismatch: " +
                     "expected stack type ${expectedParams[0]}, actual ${actualParams[0]}",
             )
@@ -2734,7 +2711,7 @@ class RedirectInjector(
         val targetParamCount = validateTargetMethodParameters(target, actualParams, expectedParams.size)
         val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
         if (handlerReturnType != Type.INT_TYPE) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect ARRAY_LENGTH handler ${asmMethod.name} must return int, actual $handlerReturnType",
             )
         }
@@ -2767,7 +2744,7 @@ class RedirectInjector(
         val expectedParams = buildExpectedArrayAccessHandlerParams(fieldInsn, mode)
         val actualParams = Type.getArgumentTypes(asmMethod.descriptor)
         if (actualParams.size < expectedParams.size) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect handler ${asmMethod.name} parameter count mismatch: expected at least ${expectedParams.toList()}, actual ${actualParams.toList()}",
             )
         }
@@ -2775,7 +2752,7 @@ class RedirectInjector(
         expectedParams.forEachIndexed { index, expected ->
             val actual = actualParams[index]
             if (!isHandlerParameterCompatible(expected, actual)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect handler ${asmMethod.name} parameter #$index mismatch: expected stack type $expected, actual $actual",
                 )
             }
@@ -2786,18 +2763,18 @@ class RedirectInjector(
         if (mode == ArrayAccessMode.GET) {
             val elementType = Type.getType(fieldInsn.desc).elementType
             if (!isReturnCompatible(elementType, handlerReturnType)) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect array read handler ${asmMethod.name} return type mismatch: original $elementType, handler $handlerReturnType",
                 )
             }
         } else if (mode == ArrayAccessMode.LENGTH) {
             if (handlerReturnType != Type.INT_TYPE) {
-                throw IllegalStateException(
+                throw RedirectSignatureException(
                     "Redirect array length handler ${asmMethod.name} must return int, actual $handlerReturnType",
                 )
             }
         } else if (handlerReturnType != Type.VOID_TYPE) {
-            throw IllegalStateException(
+            throw RedirectSignatureException(
                 "Redirect array write handler ${asmMethod.name} must return void, actual $handlerReturnType",
             )
         }
@@ -3081,23 +3058,6 @@ class RedirectInjector(
     }
 
     /**
-     * 判断常量重定向 handler 是否可处理指定常量类型。
-     *
-     * 通过复用完整局部值签名校验并吞掉异常，供候选常量筛选阶段使用。
-     *
-     * @param target 当前目标方法
-     * @param valueType 候选常量值类型
-     * @return handler 签名兼容该常量类型时返回 `true`
-     */
-    private fun isConstantHandlerCompatible(
-        target: MethodNode,
-        valueType: Type,
-    ): Boolean =
-        runCatching {
-            validateLocalHandlerSignature(target, valueType, "CONSTANT")
-        }.isSuccess
-
-    /**
      * 推断直接抛出的异常构造类型。
      *
      * 仅在 `ATHROW` 前一个真实指令是构造器调用时返回 owner，用于非推断模式下匹配 `THROW` 目标类型。
@@ -3258,24 +3218,6 @@ class RedirectInjector(
             return true
         }
         return hierarchy.isAssignableFrom(original, handler)
-    }
-
-    /**
-     * 必要时把局部值重定向 handler 的返回值转回原引用类型。
-     *
-     * 仅引用类型需要补充 `CHECKCAST`，基本类型已经在签名校验阶段要求精确匹配。
-     *
-     * @param il 正在构造的替换指令列表
-     * @param valueType 原局部变量值或常量值类型
-     */
-    private fun addLocalValueCastIfNeeded(
-        il: InsnList,
-        valueType: Type,
-    ) {
-        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
-        if (valueType != handlerReturnType && valueType.isReferenceType()) {
-            il.add(TypeInsnNode(Opcodes.CHECKCAST, valueType.internalName))
-        }
     }
 
     /**

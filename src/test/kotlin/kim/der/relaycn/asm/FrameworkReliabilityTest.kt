@@ -11207,6 +11207,23 @@ class FrameworkReliabilityTest {
     }
 
     @Test
+    fun legacyHandleConstantTextStillWrapsTheOriginalHandle() {
+        TestMixins.register(LegacyHandleWrapMixin::class.java)
+        val bytes = AsmProcessor().transform("MethodHandleConstantTarget", methodHandleConstantTargetBytes(), TestMixins.source(javaClass))
+        val target = loadClass("MethodHandleConstantTarget", bytes)
+        val handle = target.getMethod("value").invoke(target.getDeclaredConstructor().newInstance()) as java.lang.invoke.MethodHandle
+        assertEquals("1a", handle.invokeWithArguments(26))
+    }
+
+    @Test
+    fun legacyDynamicConstantTextStillModifiesTheResolvedValue() {
+        TestMixins.register(LegacyDynamicExpressionMixin::class.java)
+        val bytes = AsmProcessor().transform("DynamicConstantTarget", dynamicConstantTargetBytes(), TestMixins.source(javaClass))
+        val target = loadClass("DynamicConstantTarget", bytes)
+        assertEquals("wrapped:original", target.getMethod("value").invoke(target.getDeclaredConstructor().newInstance()))
+    }
+
+    @Test
     fun modifyConstantMatchesBipushIntConstant() {
         TestMixins.register(BipushModifyConstantMixin::class.java)
 
@@ -24714,6 +24731,29 @@ class FrameworkReliabilityTest {
         @ModifyConstant(method = "value()Ljava/lang/String;", constant = "dynamicText:Ljava/lang/String;")
         @JvmStatic
         fun modify(original: String): String = "changed:$original"
+    }
+
+    // 保留早期注解使用的 ASM toString() 文本，包括句柄类型标记和动态常量的 bootstrap 参数。
+    @AsmMixin("MethodHandleConstantTarget")
+    object LegacyHandleWrapMixin {
+        @WrapOperation(at = At(InjectionPoint.CONSTANT, target = "java/lang/String.valueOf(I)Ljava/lang/String; (6)"), require = 1)
+        fun value(handle: java.lang.invoke.MethodHandle, original: Operation<java.lang.invoke.MethodHandle>): java.lang.invoke.MethodHandle {
+            check(handle === original.call())
+            return MethodHandleModifyConstantMixin.modify(handle)
+        }
+    }
+
+    @AsmMixin("DynamicConstantTarget")
+    object LegacyDynamicExpressionMixin {
+        @ModifyExpressionValue(
+            at = At(
+                InjectionPoint.CONSTANT,
+                target = "dynamicText : Ljava/lang/String; DynamicConstantTarget.bootstrap(" +
+                    "Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object; (6) original",
+            ),
+            require = 1,
+        )
+        fun value(original: String): String = "wrapped:$original"
     }
 
     @AsmMixin("BipushConstantTarget")

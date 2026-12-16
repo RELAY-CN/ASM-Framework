@@ -48,8 +48,8 @@ package kim.der.relaycn.asm.api.annotation
  * [At.target] 为空时会匹配切片内全部条件跳转，`GOTO` 与 `JSR` 不支持重定向。
  * switch selector 重定向通过 [At.value] 指定 [InjectionPoint.SWITCH]；该模式不使用 [At.target]，会匹配
  * `tableswitch` 与 `lookupswitch` 消费前的 `Int` selector。
- * 常量加载重定向通过 [At.value] 指定 [InjectionPoint.CONSTANT]，并通过 [At.target] 指定常量文本；
- * [At.target] 为空时会按 handler 首参与返回类型筛选兼容常量，不兼容候选不计入 [ordinal] 或命中数。
+ * 常量加载重定向通过 [At.value] 指定 [InjectionPoint.CONSTANT]，可用 [At.target] 过滤常量文本。
+ * 只有与 handler 签名兼容的候选才计入 [ordinal] 和命中数。
  * 抛异常重定向通过 [At.value] 指定 [InjectionPoint.THROW]，handler 接收即将抛出的 [Throwable] 并返回替换后的 [Throwable]；
  * 指定 [At.target] 时只匹配直接构造后抛出的同类型异常。返回值会交给原 `ATHROW` 继续抛出，如需跳过抛出应使用 [WrapWithCondition]。
  *

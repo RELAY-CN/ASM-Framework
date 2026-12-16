@@ -227,10 +227,26 @@ object BytecodeUtil {
                     constant.internalName == value.replace('.', '/')
                 }
             }
-            is Handle -> "${constant.owner}.${constant.name}${constant.desc}" == value
-            is ConstantDynamic -> constant.name == value || "${constant.name}:${constant.descriptor}" == value
+            // 兼容早期 WrapOperation 和 ModifyExpressionValue 接受的 ASM 文本。
+            is Handle -> "${constant.owner}.${constant.name}${constant.desc}" == value || constant.toString() == value
+            is ConstantDynamic -> constant.name == value || "${constant.name}:${constant.descriptor}" == value || constant.toString() == value
             else -> false
         }
+    }
+
+    /** 按常量指令的实际类型解释筛选文本。只有 ICONST_0/1 可以按布尔值解释，字符串保持原类型。 */
+    internal fun matchedConstantType(
+        insn: AbstractInsnNode,
+        requested: String?,
+        inferBoolean: Boolean = false,
+    ): Type? {
+        if (!isConstant(insn)) return null
+        if (requested != null && !matchesConstantText(insn, requested)) return null
+        if (insn.opcode == Opcodes.ICONST_0 || insn.opcode == Opcodes.ICONST_1) {
+            val boolean = if (requested == null) inferBoolean else isBooleanLiteral(requested)
+            if (boolean) return Type.BOOLEAN_TYPE
+        }
+        return getConstantType(insn)
     }
 
     private fun isBooleanLiteral(value: String): Boolean = value == "true" || value == "false"

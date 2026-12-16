@@ -51,7 +51,7 @@ package kim.der.relaycn.asm.api.annotation
  * handler 返回值交给原 `xSTORE` 继续写入槽位。
  * 条件跳转通过 [InjectionPoint.JUMP] 与跳转操作码名或数字指定；省略 [At.target] 时会匹配切片内全部条件跳转，`GOTO` 与 `JSR` 不支持包裹。
  * switch selector 通过 [InjectionPoint.SWITCH] 指定；不支持 [At.target]，会匹配 `tableswitch` 与 `lookupswitch` 消费前的 `Int` selector。
- * 常量读取通过 [InjectionPoint.CONSTANT] 与常量文本指定；省略 [At.target] 时会按 handler 常量参数与返回类型筛选兼容常量。
+ * 常量读取通过 [InjectionPoint.CONSTANT] 指定，可用 [At.target] 过滤文本。只有与 handler 签名兼容的常量才计入 [ordinal] 和命中数。
  * 抛异常通过 [InjectionPoint.THROW] 匹配 `ATHROW` 前的异常对象；指定 [At.target] 时只匹配直接构造后抛出的同类型异常。
  *
  * ASM 方法要求：
@@ -73,7 +73,7 @@ package kim.der.relaycn.asm.api.annotation
  * - 局部变量写入 handler 参数先接收 `xSTORE` 消费前的待写入栈顶值；`Operation.call(value)` 会返回传入的待写入值
  * - 条件跳转 handler 参数先接收原始分支结果；`Operation.call(original)` 会返回原始分支结果
  * - switch handler 参数先接收原始 `Int` selector；`Operation.call(selector)` 会返回原始 selector
- * - 常量 handler 参数先接收原始常量值；`Operation.call()` 会返回原始常量值
+ * - 常量 handler 首参与 `Operation.call()` 共用同一次加载的值，后续 Mixin 只会看到一条原常量加载指令
  * - 抛异常 handler 参数先接收即将抛出的 [Throwable]；`Operation.call(throwable)` 会返回原异常对象
  * - 下一参数必须是 [Operation]，用于执行原始调用、`invokedynamic` 调用、构造器调用、字段读取、字段写入、数组元素读写、数组长度读取、类型转换、类型判断、局部变量读取、局部变量待写入值透传、条件跳转、switch selector、常量读取或原抛异常操作
  * - handler 参数接收引用或数组栈值、目标方法参数时，可声明为原值类型的父类、接口、`Any` 或 `Object`

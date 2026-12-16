@@ -15,6 +15,9 @@ import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 
+/** 边界声明对所有重载都无效，推断时不能当成单个候选的签名不匹配。 */
+internal class SliceBoundaryException(message: String) : IllegalArgumentException(message)
+
 /**
  * `Slice` 边界解析器。
  *
@@ -40,11 +43,6 @@ internal object SliceBoundaryResolver {
             InjectionPoint.FIELD_ASSIGN,
             InjectionPoint.CONSTANT,
         )
-
-    /**
-     * `@ModifyConstant` 与通用注解保持一致的切片边界类型。
-     */
-    val MODIFY_CONSTANT_BOUNDARIES: Set<InjectionPoint> = GENERAL_BOUNDARIES
 
     /**
      * 解析切片在指令数组中的半开范围。
@@ -98,8 +96,10 @@ internal object SliceBoundaryResolver {
         context: String,
         supportedBoundaries: Set<InjectionPoint>,
     ): Int? {
-        require(at.value in supportedBoundaries) {
-            "Only ${supportedBoundaries.joinToString()} slice boundaries are supported for $context: ${at.value}"
+        if (at.value !in supportedBoundaries) {
+            throw SliceBoundaryException(
+                "Only ${supportedBoundaries.joinToString()} slice boundaries are supported for $context: ${at.value}",
+            )
         }
         validateBoundaryTarget(at, context)
 
@@ -118,8 +118,8 @@ internal object SliceBoundaryResolver {
         context: String,
     ) {
         // Slice 边界必须是明确锚点；空 target 的 match-all 语义容易把切片扩大到全方法而误改同值候选。
-        require(at.target.isNotEmpty()) {
-            "Invalid $context slice boundary ${at.value} target: target must not be empty"
+        if (at.target.isEmpty()) {
+            throw SliceBoundaryException("Invalid $context slice boundary ${at.value} target: target must not be empty")
         }
     }
 
@@ -143,7 +143,7 @@ internal object SliceBoundaryResolver {
     ): (AbstractInsnNode) -> Boolean {
         val target = parseInvokeTarget(at.target)
         if (target.name == null || target.desc == null) {
-            throw IllegalArgumentException(
+            throw SliceBoundaryException(
                 "Invalid $context slice boundary method signature: ${at.target} " +
                     "(parsed: owner=${target.owner}, name=${target.name}, desc=${target.desc})",
             )
@@ -252,8 +252,8 @@ internal object SliceBoundaryResolver {
                 FieldTarget(null, ownerAndName.ifEmpty { null }, desc)
             }
 
-        require(target.name != null && target.name.isNotEmpty()) {
-            "Invalid $context slice boundary ${at.value} target: field name must not be empty"
+        if (target.name.isNullOrEmpty()) {
+            throw SliceBoundaryException("Invalid $context slice boundary ${at.value} target: field name must not be empty")
         }
         return target
     }
