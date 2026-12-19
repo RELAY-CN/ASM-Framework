@@ -20,6 +20,7 @@ import kim.der.relaycn.asm.injector.util.AsmMethodCallGenerator
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.BytecodeUtil
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
@@ -27,7 +28,6 @@ import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
-import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LocalVariableNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
@@ -42,7 +42,7 @@ import kim.der.relaycn.asm.data.MixinAnnotations
  * 指令点注入器。
  *
  * 用于处理字符串实参调用点、字段访问、字段赋值、局部变量读写、对象创建、类型转换、类型判断、跳转、switch、常量、裸数组长度与抛异常等单条字节码指令附近的普通 `@AsmInject`。
- * 当前实现只负责在匹配指令前后插入 ASM 方法调用，不替换原始指令，也不向 handler 传递栈顶操作数。
+ * 除常量替换外，匹配指令前后只插入 ASM 方法调用，不向 handler 传递栈顶操作数。
  * 普通 [InjectionPoint.INVOKE_STRING] / [InjectionPoint.FIELD] / [InjectionPoint.FIELD_ASSIGN] / [InjectionPoint.LOAD] / [InjectionPoint.STORE] /
  * [InjectionPoint.NEW] / [InjectionPoint.CAST] / [InjectionPoint.INSTANCEOF] / [InjectionPoint.JUMP] /
  * [InjectionPoint.SWITCH] / [InjectionPoint.CONSTANT] / [InjectionPoint.ARRAY_LENGTH] / [InjectionPoint.THROW] 可使用 `Slice`
@@ -654,7 +654,8 @@ class InstructionPointInjector(
      * @param constantInsn 被替换的常量加载指令
      * @param constantTarget 注解声明的常量匹配文本
      * @return 产生替代常量值的指令列表
-     * @throws IllegalStateException 常量类型无法解析、handler 返回 `void` 或返回值不兼容时抛出
+     * @throws IllegalStateException 常量类型无法解析时抛出
+     * @throws IllegalArgumentException handler 返回 `void` 或返回值不兼容时抛出
      */
     private fun buildConstantReplacementHandlerCall(
         target: MethodNode,
@@ -662,15 +663,19 @@ class InstructionPointInjector(
         constantTarget: String,
     ): InsnList {
         val constantType =
-            resolveConstantReplacementType(constantInsn, constantTarget)
+            BytecodeUtil.selectedConstantType(constantInsn, constantTarget)
                 ?: throw IllegalStateException("@AsmInject CONSTANT Shift.REPLACE matched unsupported constant instruction")
-        val handlerReturnType = Type.getReturnType(asmMethod.descriptor)
+        val handlerReturnType = asmMethod.returnType
         require(handlerReturnType != Type.VOID_TYPE) {
             "@AsmInject CONSTANT Shift.REPLACE handler ${asmMethod.name} must return replacement value for $constantType"
         }
         require(isConstantReplacementReturnCompatible(constantType, handlerReturnType)) {
             "@AsmInject CONSTANT Shift.REPLACE handler ${asmMethod.name} return type mismatch: " +
                 "original $constantType, handler $handlerReturnType"
+        }
+        val resultType = requireNotNull(target.constantResultType(constantInsn, constantType, handlerReturnType, hierarchy)) {
+            "@AsmInject CONSTANT Shift.REPLACE handler ${asmMethod.name} return type $handlerReturnType " +
+                "cannot replace null returned by ${target.name}${target.desc}"
         }
 
         val il = InsnList()
@@ -693,28 +698,8 @@ class InstructionPointInjector(
             callbackVarIndex = callbackVarIndex,
             localCaptureAnchor = constantInsn,
         )
-        addConstantReplacementCastIfNeeded(il, constantInsn, constantType, handlerReturnType)
+        InstructionUtil.addValueCastIfNeeded(il, resultType, handlerReturnType)
         return il
-    }
-
-    /**
-     * 解析常量替换位置的原常量类型。
-     *
-     * 布尔字面量目标会把 `ICONST_0` / `ICONST_1` 识别为 [Type.BOOLEAN_TYPE]；
-     * 其他常量交给 [BytecodeUtil.getConstantType] 推断。
-     *
-     * @param constantInsn 被匹配的常量加载指令
-     * @param constantTarget 注解声明的常量匹配文本
-     * @return 可替换的常量类型；不支持的常量指令返回 `null`
-     */
-    private fun resolveConstantReplacementType(
-        constantInsn: AbstractInsnNode,
-        constantTarget: String,
-    ): Type? {
-        if (isBooleanLiteral(constantTarget) && isBooleanConstantInsn(constantInsn, constantTarget == "true")) {
-            return Type.BOOLEAN_TYPE
-        }
-        return BytecodeUtil.getConstantType(constantInsn)
     }
 
     /**
@@ -750,33 +735,6 @@ class InstructionPointInjector(
     }
 
     /**
-     * 必要时为常量替换返回值追加类型转换。
-     *
-     * `null` 常量和通用对象常量以 handler 返回类型为准；其他引用常量会转回原常量类型。
-     *
-     * @param il 正在构造的替换指令列表
-     * @param constantInsn 被替换的常量加载指令
-     * @param constantType 原常量类型
-     * @param handlerReturnType handler 返回类型
-     */
-    private fun addConstantReplacementCastIfNeeded(
-        il: InsnList,
-        constantInsn: AbstractInsnNode,
-        constantType: Type,
-        handlerReturnType: Type,
-    ) {
-        val replacementType =
-            if (constantInsn.opcode == Opcodes.ACONST_NULL || constantType.isGenericObjectType()) {
-                handlerReturnType
-            } else {
-                constantType
-            }
-        if (replacementType != handlerReturnType && replacementType.isReferenceType()) {
-            il.add(TypeInsnNode(Opcodes.CHECKCAST, replacementType.internalName))
-        }
-    }
-
-    /**
      * 判断 ASM 类型是否为 JVM 引用类型。
      *
      * @return 当前类型是对象或数组类型时返回 `true`
@@ -790,31 +748,6 @@ class InstructionPointInjector(
      */
     private fun Type.isGenericObjectType(): Boolean =
         sort == Type.OBJECT && (internalName == "java/lang/Object" || internalName == "kotlin/Any")
-
-    /**
-     * 判断文本是否为布尔字面量。
-     *
-     * @param value 待检查文本
-     * @return 文本为 `true` 或 `false` 时返回 `true`
-     */
-    private fun isBooleanLiteral(value: String): Boolean = value == "true" || value == "false"
-
-    /**
-     * 判断整数常量指令是否表示指定布尔值。
-     *
-     * @param insn 候选常量加载指令
-     * @param value 期望布尔值
-     * @return 指令是对应布尔值的 `ICONST_0` 或 `ICONST_1` 时返回 `true`
-     */
-    private fun isBooleanConstantInsn(
-        insn: AbstractInsnNode,
-        value: Boolean,
-    ): Boolean =
-        when (insn.opcode) {
-            Opcodes.ICONST_0 -> !value
-            Opcodes.ICONST_1 -> value
-            else -> false
-        }
 
     /**
      * 解析字段指令点的目标约束。

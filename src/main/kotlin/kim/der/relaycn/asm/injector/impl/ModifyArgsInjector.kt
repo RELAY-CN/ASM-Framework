@@ -14,6 +14,7 @@ import kim.der.relaycn.asm.injector.AbstractAsmInjector
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.MetadataLdc
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
@@ -21,7 +22,6 @@ import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
-import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
@@ -205,11 +205,11 @@ class ModifyArgsInjector(
         val argsType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Args")
         il.add(TypeInsnNode(Opcodes.NEW, argsType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(callParamTypes.size))
+        il.add(MetadataLdc(callParamTypes.size))
         il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Object"))
         for (index in callParamTypes.indices) {
             il.add(InsnNode(Opcodes.DUP))
-            il.add(LdcInsnNode(index))
+            il.add(MetadataLdc(index))
             loadFromVariable(il, callParamTypes[index], argSlots[index])
             InstructionUtil.box(callParamTypes[index])?.let { il.add(it) }
             il.add(InsnNode(Opcodes.AASTORE))
@@ -243,7 +243,7 @@ class ModifyArgsInjector(
     ) {
         val argsType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Args")
         il.add(VarInsnNode(Opcodes.ALOAD, argsIndex))
-        il.add(LdcInsnNode(argumentIndex))
+        il.add(MetadataLdc(argumentIndex))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKEVIRTUAL,

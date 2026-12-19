@@ -24,7 +24,6 @@ import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
-import org.objectweb.asm.tree.LabelNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
@@ -823,9 +822,9 @@ class RedirectInjector(
      */
     private fun injectConstantCount(target: MethodNode): Int =
         target.injectConstants(
-            redirectTarget.ifEmpty { null }, ordinal, slice, "@Redirect",
+            redirectTarget.ifEmpty { null }, ordinal, slice, "@Redirect", asmMethod, hierarchy,
             validate = { type, _ -> validateLocalHandlerSignature(target, type, "CONSTANT") },
-        ) { type, count -> buildLocalValueRedirect(target, type, count) }
+        ) { _, result, count -> buildLocalValueRedirect(target, result, count) }
 
     /**
      * 重定向条件跳转结果。
@@ -1699,16 +1698,7 @@ class RedirectInjector(
         originalInsn: JumpInsnNode,
     ) {
         val targetParamCount = validateJumpHandlerSignature(target)
-        val originalTrue = LabelNode()
-        val afterOriginal = LabelNode()
-        val il = InsnList()
-
-        il.add(JumpInsnNode(originalInsn.opcode, originalTrue))
-        il.add(InsnNode(Opcodes.ICONST_0))
-        il.add(JumpInsnNode(Opcodes.GOTO, afterOriginal))
-        il.add(originalTrue)
-        il.add(InsnNode(Opcodes.ICONST_1))
-        il.add(afterOriginal)
+        val il = InstructionUtil.branchValue(originalInsn.opcode)
 
         if (isHandlerStatic()) {
             loadTargetMethodParameters(il, target, targetParamCount)

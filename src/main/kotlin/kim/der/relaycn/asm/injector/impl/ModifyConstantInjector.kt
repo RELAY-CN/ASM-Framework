@@ -25,7 +25,7 @@ import org.objectweb.asm.tree.*
  * ASM 方法的第一个参数接收原常量，后续参数可按顺序接收目标方法的部分参数；
  * 引用类型参数可声明为原值类型的父类、接口、`Any` 或 `Object`，基础类型仍需精确匹配；
  * 引用类型返回值可返回原常量类型的子类型，也可用 `Any` 或 `Object` 作为泛型引用返回类型。
- * 匹配 `ACONST_NULL` 时，允许任意引用类型参数接收原始 `null`，并会按 handler 首参类型确定替换后的引用栈类型。
+ * 匹配 `ACONST_NULL` 时，允许任意引用类型首参，直接返回的替换值还要满足目标方法的返回类型。
  * 常量文本匹配后仍会按 handler 首参与返回类型筛选实际候选。例如 `"1"` 可能同时命中 `int` 与 `long` 文本，
  * 但 `Int` handler 只会修改 `int` 常量。
  * [injectCount] 会返回实际替换的常量数量，供上层执行 `@ModifyConstant` 的命中数契约校验。
@@ -69,19 +69,18 @@ class ModifyConstantInjector(
      * @date 2025-11-24
      */
     override fun injectCount(target: MethodNode): Int =
-        selectConstants(target) { type, count -> buildConstantModifier(target, type, count) }
+        selectConstants(target) { _, result, count -> buildConstantModifier(target, result, count) }
 
     /** 重载推断和正式注入共用筛选规则，探测时保留原方法及其指令。 */
     internal fun matches(target: MethodNode): Boolean = selectConstants(target, null) > 0
 
-    private fun selectConstants(target: MethodNode, build: ((Type, Int) -> InsnList)?): Int =
+    private fun selectConstants(target: MethodNode, build: ((Type, Type, Int) -> InsnList)?): Int =
         target.injectConstants(
-            constantValue, ordinal, slice, "@ModifyConstant",
-            nullType = asmMethod.parameterTypes.firstOrNull()?.takeIf { it.isReferenceType() },
+            constantValue, ordinal, slice, "@ModifyConstant", asmMethod, hierarchy,
             // 推断时排除签名不兼容的重载。正式注入时不能让可选的 @Group 成员掩盖参数错误。
             reportMismatch = build != null,
             validate = { type, original ->
-                // null 可由任意引用返回值替换，调用后再按首参恢复栈类型。
+                // null 可由任意引用返回值替换，调用后再恢复消费点所需的栈类型。
                 if (isHandlerReturnCompatible(original, asmMethod.returnType)) validateHandlerParameters(target, type) else null
             },
             build = build,

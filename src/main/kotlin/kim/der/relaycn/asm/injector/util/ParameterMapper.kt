@@ -15,6 +15,7 @@ import kim.der.relaycn.asm.api.annotation.Origin
 import kim.der.relaycn.asm.api.annotation.This
 import kim.der.relaycn.asm.api.annotation.Thrown
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.MetadataLdc
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
@@ -23,7 +24,6 @@ import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.FieldNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
-import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LocalVariableNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
@@ -205,11 +205,11 @@ object ParameterMapper {
                         ))
                     }
                     is AllArguments -> {
-                        il.add(LdcInsnNode(targetParamTypes.size))
+                        il.add(MetadataLdc(targetParamTypes.size))
                         il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Object"))
                         for (index in targetParamTypes.indices) {
                             il.add(InsnNode(Opcodes.DUP))
-                            il.add(LdcInsnNode(index))
+                            il.add(MetadataLdc(index))
                             il.add(ParameterBindingValidator.Load(targetParamTypes[index], targetSlots[index]))
                             InstructionUtil.box(targetParamTypes[index])?.let(il::add)
                             il.add(InsnNode(Opcodes.AASTORE))
@@ -221,7 +221,7 @@ object ParameterMapper {
                     }
                     is Origin -> {
                         val owner = checkNotNull(targetClassName) { "@Origin requires a target class name" }
-                        il.add(LdcInsnNode("${owner.replace('/', '.')}.${targetMethod.name}${targetMethod.desc}"))
+                        il.add(MetadataLdc("${owner.replace('/', '.')}.${targetMethod.name}${targetMethod.desc}"))
                     }
                     is FieldValue -> {
                         val owner = checkNotNull(bindings.targetClassNode) {

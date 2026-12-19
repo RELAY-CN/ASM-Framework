@@ -99,6 +99,70 @@ class ConstantSelectionMixinTest {
         assertEquals("present", transform(mixin).getMethod("missing").invoke(null))
     }
 
+    @ParameterizedTest
+    @ValueSource(classes = [TypedRedirectNull::class, TypedExpressionNull::class])
+    fun typedParameterCanReceiveNull(mixin: Class<*>) {
+        assertEquals("present", transform(mixin).getMethod("missing").invoke(null))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        classes = [
+            GenericRedirectNull::class, GenericExpressionNull::class, GenericModifyNull::class, GenericWrapNull::class, ReplaceNull::class,
+        ],
+    )
+    fun genericReplacementOfDirectlyReturnedNullRestoresTheMethodReturnType(mixin: Class<*>) {
+        assertEquals("present", transform(mixin).getMethod("missing").invoke(null))
+    }
+
+    @Test
+    fun nullUsesTheReturnTypeOnlyWhenReturnedDirectly() {
+        val target = transform(NullConsumers::class.java)
+        assertArrayEquals(arrayOf("ok"), target.getMethod("missingArray").invoke(null) as Array<*>)
+        val format = target.getMethod("formatNull", Boolean::class.javaPrimitiveType)
+        assertEquals("present", format.invoke(null, true))
+        assertEquals("42", format.invoke(null, false))
+    }
+
+    @Test
+    fun unrelatedReplacementOfDirectlyReturnedNullFailsDuringTransformation() {
+        val error = assertThrows(AsmTransformException::class.java) { transform(WrongReplaceNull::class.java) }
+        assertThat(error.cause).isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("Ljava/lang/Integer; cannot replace null returned by $MISSING")
+    }
+
+    @Test
+    fun returningObjectDoesNotRequireTheReplacementToMatchTheNullParameter() {
+        assertEquals(42, transform(ObjectReturn::class.java).getMethod("payload").invoke(null))
+    }
+
+    @Test
+    fun typedArrayParameterReceivesNullAndPreservesTheArrayType() {
+        val result = transform(TypedArrayNull::class.java).getMethod("missingArray").invoke(null)
+        assertArrayEquals(arrayOf("array"), result as Array<*>)
+    }
+
+    @Test
+    fun shortConstantsPreserveValuesAndJvmTypesInOneMethod() {
+        val result = transform(ShortValues::class.java).getMethod("shortValues").invoke(null)
+        assertEquals("null|1234567|34|4.05.06.0|5.06.0", result)
+    }
+
+    @Test
+    fun conditionalNullReplacementUsesTheDeclaredReturnDefault() {
+        val target = transform(ConditionNull::class.java)
+        assertEquals("", target.getMethod("missing").invoke(null))
+        assertNull(target.getMethod("missing", String::class.java).invoke(null, "keep"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = [InferNull::class, InferRedirectNull::class, InferExpressionNull::class, InferWrapNull::class])
+    fun nullReplacementDoesNotChooseAnOverloadWithAnUnrelatedReturnType(mixin: Class<*>) {
+        val target = transform(mixin)
+        assertEquals("present", target.getMethod("absent").invoke(null))
+        assertNull(target.getMethod("absent", Int::class.javaPrimitiveType).invoke(null, 0))
+    }
+
     @Test
     fun explicitConstantWithMissingArgumentPreservesItsSignatureError() {
         val error = assertThrows(AsmTransformException::class.java) { transform(MissingArgument::class.java) }
@@ -111,6 +175,21 @@ class ConstantSelectionMixinTest {
         val error = assertThrows(AsmTransformException::class.java) { transform(InvalidGroup::class.java) }
         assertThat(error.cause).isInstanceOf(IllegalArgumentException::class.java)
             .hasMessageContaining("ASM method missing first parameter must accept constant type I")
+    }
+
+    @Test
+    fun groupCannotHideAnInvalidTargetParameterOfAConstantExpression() {
+        val error = assertThrows(AsmTransformException::class.java) { transform(InvalidExpressionGroup::class.java) }
+        assertThat(error.cause).isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("@ModifyExpressionValue handler broken requests 1 target parameter(s)")
+            .hasMessageContaining("one()I has only 0")
+    }
+
+    @Test
+    fun groupCannotHideAMissingExpressionValue() {
+        val error = assertThrows(AsmTransformException::class.java) { transform(MissingExpressionValue::class.java) }
+        assertThat(error.cause).isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("@ModifyExpressionValue handler broken first parameter must be I")
     }
 
     @Test
@@ -201,6 +280,77 @@ class ConstantSelectionMixinTest {
     fun laterMixinChangesTheOnlyStringSharedByHandlerAndOperation() {
         val target = transform(WrapText::class.java, ChangeText::class.java)
         assertEquals("changed:yes", target.getMethod("enabled").invoke(null))
+    }
+
+    @Test
+    fun laterMixinOnlySeesTheOriginalClassLiteralWhenWrappingAString() {
+        val target = transform(WrapDescription::class.java, ChangeClassLiteral::class.java)
+        assertEquals("Integer:wrapped:java.lang.String", target.getMethod("describe").invoke(null))
+    }
+
+    @Test
+    fun inferredMethodsIgnoreClassMetadataEvenWhenTheCandidateIsCopied() {
+        val target = transform(WrapText::class.java, ChangeOnlyClass::class.java)
+        assertEquals("changed:true", target.getMethod("enabled").invoke(null))
+        assertEquals("Integer", target.getMethod("enabled", String::class.java).invoke(null, "id"))
+    }
+
+    @Test
+    fun sliceStartsAfterTheRealClassLiteralAndSkipsTheWrapperType() {
+        val target = transform(WrapBoundary::class.java, SliceAfterClass::class.java)
+        assertEquals("[wrap]7String8", target.getMethod("boundary").invoke(null))
+    }
+
+    @Test
+    fun castOperationMetadataDoesNotCountAsClassOrStringLiterals() {
+        val target = transform(WrapCast::class.java, ChangeCastMarkers::class.java)
+        assertEquals("[ok]-Integer", target.getMethod("castMarker", Any::class.java).invoke(null, "ok"))
+    }
+
+    @Test
+    fun fieldOperationMetadataDoesNotCountAsStringOrBooleanLiterals() {
+        val target = transform(WrapField::class.java, ChangeFieldMarkers::class.java)
+        assertEquals("[field]-false", target.getMethod("fieldMarker").invoke(null))
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = [BoundArguments::class, ModifyMarkedArguments::class])
+    fun argumentContainerSizesAndIndicesDoNotCountAsIntegerLiterals(mixin: Class<*>) {
+        val target = transform(mixin, ChangeMarkedNumbers::class.java)
+        val expected = if (mixin == ModifyMarkedArguments::class.java) "idX23" else "idx23"
+        assertEquals(expected, target.getMethod("marked", String::class.java).invoke(null, "id"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = [WrapBranch::class, RedirectBranch::class, ModifyBranch::class, ConditionalBranch::class])
+    fun branchFlagsAreNotCountedAsTheTwoSourceConstants(mixin: Class<*>) {
+        val method = transform(mixin, ChangeBranchValues::class.java).getMethod("branch", Boolean::class.javaPrimitiveType)
+        assertEquals(11, method.invoke(null, true))
+        assertEquals(10, method.invoke(null, false))
+    }
+
+    @Test
+    fun conditionalDefaultIsNotModifiedByTheLaterMixin() {
+        val method = transform(SuppressOne::class.java, ChangeBranchValues::class.java)
+            .getMethod("branch", Boolean::class.javaPrimitiveType)
+        assertEquals(0, method.invoke(null, true))
+        assertEquals(10, method.invoke(null, false))
+    }
+
+    @Test
+    fun laterMixinsLeaveCallbackInitializationAndCancellationDefaultsAlone() {
+        val target = transform(Callbacks::class.java, ChangeBranchValues::class.java, GenericModifyNull::class.java)
+        val method = target.getMethod("branch", Boolean::class.javaPrimitiveType)
+        assertEquals(0, method.invoke(null, true))
+        assertEquals(10, method.invoke(null, false))
+        assertEquals("present", target.getMethod("missing").invoke(null))
+    }
+
+    @Test
+    fun inferredBooleanDoesNotMatchTheCallbackFlagInACopiedOverload() {
+        val target = transform(Callbacks::class.java, EnableFlag::class.java)
+        assertEquals("false", target.getMethod("disabled").invoke(null))
+        assertEquals(true, target.getMethod("disabled", Int::class.javaPrimitiveType).invoke(null, 0))
     }
 
     @Test
@@ -414,6 +564,137 @@ class ConstantSelectionMixinTest {
     }
 
     @AsmMixin(OWNER)
+    object TypedRedirectNull {
+        @Redirect(method = MISSING, at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun replace(value: String?) = value ?: "present"
+    }
+
+    @AsmMixin(OWNER)
+    object TypedExpressionNull {
+        @ModifyExpressionValue(method = MISSING, at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun replace(value: String?) = value ?: "present"
+    }
+
+    @AsmMixin(OWNER)
+    object GenericRedirectNull {
+        @Redirect(method = MISSING, at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun replace(value: Any?): Any = value ?: "present"
+    }
+
+    @AsmMixin(OWNER)
+    object ReplaceNull {
+        @AsmInject(
+            method = MISSING, target = InjectionPoint.CONSTANT,
+            at = At(InjectionPoint.CONSTANT, target = "null", shift = Shift.REPLACE), require = 1, allow = 1,
+        )
+        fun replace(): Any = "present"
+    }
+
+    @AsmMixin(OWNER)
+    object WrongReplaceNull {
+        @AsmInject(
+            method = MISSING, target = InjectionPoint.CONSTANT,
+            at = At(InjectionPoint.CONSTANT, target = "null", shift = Shift.REPLACE), require = 1,
+        )
+        fun wrong(): Int? = 42
+    }
+
+    @AsmMixin(OWNER)
+    object ObjectReturn {
+        @ModifyConstant(constant = "null", require = 1)
+        fun payload(value: String?): Any = value ?: 42
+    }
+
+    @AsmMixin(OWNER)
+    object TypedArrayNull {
+        @ModifyExpressionValue(at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun missingArray(value: Array<String>?): Any = value ?: arrayOf("array")
+    }
+
+    @AsmMixin(OWNER)
+    object ShortValues {
+        @ModifyConstant(require = 7, allow = 7)
+        fun shortValues(value: Int) = value + 2
+
+        @ModifyConstant(require = 2, allow = 2)
+        fun shortValues(value: Long) = value + 3
+
+        @ModifyConstant(require = 3, allow = 3)
+        fun shortValues(value: Float) = value + 4
+
+        @ModifyConstant(require = 2, allow = 2)
+        fun shortValues(value: Double) = value + 5
+    }
+
+    @AsmMixin(OWNER)
+    object InferNull {
+        @ModifyConstant(constant = "null", require = 1)
+        fun absent(value: Any?) = value?.toString() ?: "present"
+    }
+
+    @AsmMixin(OWNER)
+    object InferRedirectNull {
+        @Redirect(at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun absent(value: Any?) = value?.toString() ?: "present"
+    }
+
+    @AsmMixin(OWNER)
+    object InferExpressionNull {
+        @ModifyExpressionValue(at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun absent(value: Any?) = value?.toString() ?: "present"
+    }
+
+    @AsmMixin(OWNER)
+    object InferWrapNull {
+        @WrapOperation(at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun absent(value: Any?, original: Operation<Any?>): String {
+            check(value == original.call())
+            return value?.toString() ?: "present"
+        }
+    }
+
+    @AsmMixin(OWNER)
+    object GenericExpressionNull {
+        @ModifyExpressionValue(method = MISSING, at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun replace(value: Any?): Any = value ?: "present"
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object GenericModifyNull {
+        @ModifyConstant(method = MISSING, constant = "null", require = 1, allow = 1)
+        fun replace(value: Any?): Any = value ?: "present"
+    }
+
+    @AsmMixin(OWNER)
+    object GenericWrapNull {
+        @WrapOperation(method = MISSING, at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun replace(value: Any?, original: Operation<Any?>): Any {
+            check(value == original.call())
+            return value ?: "present"
+        }
+    }
+
+    @AsmMixin(OWNER)
+    object NullConsumers {
+        @ModifyConstant(constant = "null", require = 1)
+        fun missingArray(value: Any?): Any = value ?: arrayOf("ok")
+
+        @ModifyConstant(constant = "null", require = 2, allow = 2)
+        fun formatNull(value: Any?, direct: Boolean): Any = value ?: if (direct) "present" else 42
+    }
+
+    @AsmMixin(OWNER)
+    object ConditionNull {
+        @WrapWithCondition(method = MISSING, at = At(InjectionPoint.CONSTANT, target = "null"), require = 1)
+        fun drop(value: Any?) = value != null
+
+        @WrapWithCondition(
+            method = "missing(Ljava/lang/String;)Ljava/lang/String;", at = At(InjectionPoint.CONSTANT, target = "null"), require = 1,
+        )
+        fun keep(value: Any?, id: String) = value == null && id == "keep"
+    }
+
+    @AsmMixin(OWNER)
     object MissingArgument {
         @ModifyConstant(method = "one()I", constant = "1")
         fun missing() = 2
@@ -431,6 +712,28 @@ class ConstantSelectionMixinTest {
     }
 
     @AsmMixin(OWNER)
+    object InvalidExpressionGroup {
+        @Group(name = "version", max = 1)
+        @ModifyExpressionValue(method = "one()I", at = At(InjectionPoint.CONSTANT))
+        fun broken(value: Int, extra: String) = value + extra.length
+
+        @Group(name = "version", max = 1)
+        @ModifyConstant(method = "one()I")
+        fun current(value: Int) = value + 1
+    }
+
+    @AsmMixin(OWNER)
+    object MissingExpressionValue {
+        @Group(name = "version", max = 1)
+        @ModifyExpressionValue(method = "one()I", at = At(InjectionPoint.CONSTANT))
+        fun broken() = 42
+
+        @Group(name = "version", max = 1)
+        @ModifyConstant(method = "one()I")
+        fun current(value: Int) = value + 1
+    }
+
+    @AsmMixin(OWNER)
     object OptionalGroup {
         @Group(name = "version", max = 1)
         @ModifyConstant(method = "one()I")
@@ -439,6 +742,10 @@ class ConstantSelectionMixinTest {
         @Group(name = "version", max = 1)
         @Redirect(method = "one()I", at = At(InjectionPoint.CONSTANT))
         fun optional(value: String) = value.uppercase()
+
+        @Group(name = "version", max = 1)
+        @ModifyExpressionValue(method = "one()I", at = At(InjectionPoint.CONSTANT))
+        fun optionalExpression(value: String) = value.uppercase()
 
         @Group(name = "version", max = 1)
         @ModifyConstant(method = "one()I")
@@ -584,6 +891,153 @@ class ConstantSelectionMixinTest {
     }
 
     @AsmMixin(OWNER, priority = 1500)
+    object WrapDescription {
+        @WrapOperation(method = DESCRIBE, at = At(InjectionPoint.CONSTANT, target = "java.lang.String"), require = 1, allow = 1)
+        fun wrap(value: String, original: Operation<String>) = "wrapped:" + original.call().also { check(it == value) }
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object ChangeClassLiteral {
+        @ModifyConstant(method = DESCRIBE, constant = "java.lang.String", require = 1, allow = 1)
+        fun change(value: Class<*>): Class<*> {
+            check(value == String::class.java)
+            return Int::class.javaObjectType
+        }
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object ChangeOnlyClass {
+        @ModifyExpressionValue(at = At(InjectionPoint.CONSTANT, target = "java.lang.String"), require = 1, allow = 1)
+        fun enabled(value: Class<*>): Class<*> {
+            check(value == String::class.java)
+            return Int::class.javaObjectType
+        }
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object WrapBoundary {
+        @WrapOperation(at = At(InjectionPoint.CONSTANT, target = "wrap"), require = 1)
+        fun boundary(value: String, original: Operation<String>) = "[" + original.call().also { check(it == value) } + "]"
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object SliceAfterClass {
+        @ModifyConstant(
+            constant = "7", slice = Slice(from = At(InjectionPoint.CONSTANT, target = "java.lang.String")), require = 1, allow = 1,
+        )
+        fun boundary(value: Int) = value + 1
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object WrapCast {
+        @WrapOperation(at = At(InjectionPoint.CAST, target = "java/lang/String"), require = 1)
+        fun castMarker(value: Any, original: Operation<String>) = "[" + original.call(value) + "]"
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object ChangeCastMarkers {
+        @ModifyConstant(constant = "java.lang.String", require = 1, allow = 1)
+        fun castMarker(value: Class<*>) = Int::class.javaObjectType.also { check(value == String::class.java) }
+
+        @ModifyConstant(constant = "<checkcast>", require = 1, allow = 1)
+        fun castMarker(value: String) = value.replace("<checkcast>", "-")
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object WrapField {
+        @WrapOperation(at = At(InjectionPoint.FIELD, target = "token:Ljava/lang/String;"), require = 1)
+        fun fieldMarker(original: Operation<String>) = "[" + original.call() + "]"
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object ChangeFieldMarkers {
+        @ModifyConstant(constant = "token", require = 1, allow = 1)
+        fun fieldMarker(value: String) = value.replace("token", "-")
+
+        @ModifyConstant(constant = "true", require = 1, allow = 1)
+        fun fieldMarker(value: Boolean) = !value
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object BoundArguments {
+        @JvmStatic
+        @AsmInject(method = "marked(Ljava/lang/String;)Ljava/lang/String;", require = 1)
+        fun observe(@AllArguments args: Array<Any?>, @Origin signature: String) {
+            check(args.single() == "id")
+            check(signature.endsWith(".marked(Ljava/lang/String;)Ljava/lang/String;"))
+        }
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object ModifyMarkedArguments {
+        @ModifyArgs(at = At(InjectionPoint.INVOKE, target = APPEND), require = 1)
+        fun marked(args: Args) { args[0] = args.get<String>(0).uppercase() }
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object ChangeMarkedNumbers {
+        @ModifyConstant(require = 2, allow = 2)
+        fun marked(value: Int) = value + 2
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object WrapBranch {
+        @WrapOperation(at = At(InjectionPoint.JUMP), require = 1)
+        fun branch(value: Boolean, original: Operation<Boolean>) = original.call(value)
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object RedirectBranch {
+        @Redirect(at = At(InjectionPoint.JUMP), require = 1)
+        fun branch(value: Boolean) = value
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object ModifyBranch {
+        @ModifyExpressionValue(at = At(InjectionPoint.JUMP), require = 1)
+        fun branch(value: Boolean) = value
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object ConditionalBranch {
+        @WrapWithCondition(at = At(InjectionPoint.JUMP), require = 1)
+        fun branch(value: Boolean) = value
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object Callbacks {
+        @JvmStatic @AsmInject(method = "branch(Z)I", cancellable = true, require = 1)
+        fun cancel(callback: CallbackInfo, left: Boolean) {
+            check(callback.isCancellable())
+            if (left) callback.cancel()
+        }
+
+        @JvmStatic @AsmInject(method = MISSING, require = 1)
+        fun observe(callback: CallbackInfo) { check(callback.getReturnValue<Any>() == null) }
+
+        @JvmStatic @AsmInject(method = "disabled()Ljava/lang/String;", require = 1)
+        fun flag(callback: CallbackInfo) { check(!callback.isCancellable()) }
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object EnableFlag {
+        @ModifyExpressionValue(at = At(InjectionPoint.CONSTANT, target = "false"), require = 1, allow = 1)
+        fun disabled(value: Boolean) = !value
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
+    object SuppressOne {
+        @WrapWithCondition(at = At(InjectionPoint.CONSTANT, target = "1"), require = 1)
+        fun branch(value: Int) = value == 0
+    }
+
+    @AsmMixin(OWNER, priority = 500)
+    object ChangeBranchValues {
+        @ModifyConstant(require = 2, allow = 2)
+        fun branch(value: Int) = value + 10
+    }
+
+    @AsmMixin(OWNER, priority = 1500)
     object Receiver {
         @ModifyReceiver(at = At(InjectionPoint.INVOKE, target = APPEND, args = ["ldc=item"]), require = 1, allow = 1)
         fun format(receiver: CharSequence, prefix: CharSequence): Any = StringBuilder("[$prefix]").append(receiver)
@@ -608,6 +1062,7 @@ class ConstantSelectionMixinTest {
     companion object {
         private const val OWNER = "kim/der/relaycn/asm/fixture/ConstantSelectionTarget"
         private const val MISSING = "missing()Ljava/lang/String;"
+        private const val DESCRIBE = "describe()Ljava/lang/String;"
         private const val MIXED = "mixed()Ljava/lang/String;"
         private const val RETRY = "retry(Z)Ljava/lang/String;"
         private const val APPEND = "java/lang/StringBuilder.append(Ljava/lang/String;)Ljava/lang/StringBuilder;"

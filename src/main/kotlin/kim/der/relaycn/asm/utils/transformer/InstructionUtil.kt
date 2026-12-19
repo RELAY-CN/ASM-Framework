@@ -3,6 +3,7 @@
  */
 package kim.der.relaycn.asm.utils.transformer
 
+import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
@@ -37,6 +38,47 @@ internal object InstructionUtil {
         }
     }
 
+    /** 框架内部参数不能成为同次转换中后续 Mixin 的常量候选或切片边界。 */
+    class MetadataLdc(value: Any) : LdcInsnNode(value) {
+        override fun clone(labels: MutableMap<LabelNode, LabelNode>): AbstractInsnNode =
+            MetadataLdc(cst).cloneAnnotations(this)
+
+        override fun accept(methodVisitor: MethodVisitor) {
+            if (!copyMetadataTo(methodVisitor)) super.accept(methodVisitor)
+        }
+    }
+
+    /** 保留 ACONST_NULL、ICONST 等短指令原有编码。 */
+    class MetadataInsn(opcode: Int) : InsnNode(opcode) {
+        override fun clone(labels: MutableMap<LabelNode, LabelNode>): AbstractInsnNode =
+            MetadataInsn(opcode).cloneAnnotations(this)
+
+        override fun accept(methodVisitor: MethodVisitor) {
+            if (!copyMetadataTo(methodVisitor)) super.accept(methodVisitor)
+        }
+    }
+
+    // 重载试注入用 MethodNode.accept 复制方法，普通 visitInsn 只保留操作码。自定义 visitor 仍走 ASM 访问协议。
+    private fun AbstractInsnNode.copyMetadataTo(visitor: MethodVisitor): Boolean {
+        if (visitor !is MethodNode || visitor.javaClass != MethodNode::class.java) return false
+        visitor.instructions.add(clone(java.util.Collections.emptyMap()))
+        return true
+    }
+
+    /** 将条件跳转转换成 handler 的布尔入参，两个内部标志都不参与后续常量匹配。 */
+    fun branchValue(opcode: Int): InsnList {
+        val taken = LabelNode()
+        val end = LabelNode()
+        return InsnList().apply {
+            add(JumpInsnNode(opcode, taken))
+            add(MetadataInsn(Opcodes.ICONST_0))
+            add(JumpInsnNode(Opcodes.GOTO, end))
+            add(taken)
+            add(MetadataInsn(Opcodes.ICONST_1))
+            add(end)
+        }
+    }
+
     /**
      * 构造加载 [Type] 对应 `Class` 对象的指令。
      *
@@ -58,7 +100,7 @@ internal object InstructionUtil {
                     "TYPE",
                     "Ljava/lang/Class;",
                 )
-            else -> LdcInsnNode(type)
+            else -> MetadataLdc(type)
         }
 
     /**

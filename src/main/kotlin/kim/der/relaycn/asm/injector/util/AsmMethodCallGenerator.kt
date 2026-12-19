@@ -8,6 +8,7 @@ import kim.der.relaycn.asm.api.annotation.CallbackInfo
 import kim.der.relaycn.asm.api.annotation.Local
 import kim.der.relaycn.asm.data.AsmInfo
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.MetadataInsn
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.*
@@ -247,9 +248,9 @@ object AsmMethodCallGenerator {
             il.add(InstructionUtil.loadParam(returnValueType, returnValueVarIndex))
             InstructionUtil.box(returnValueType)?.let { il.add(it) }
         } else {
-            il.add(InsnNode(Opcodes.ACONST_NULL))
+            il.add(MetadataInsn(Opcodes.ACONST_NULL))
         }
-        il.add(InsnNode(if (cancellable) Opcodes.ICONST_1 else Opcodes.ICONST_0))
+        il.add(MetadataInsn(if (cancellable) Opcodes.ICONST_1 else Opcodes.ICONST_0))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -360,11 +361,11 @@ object AsmMethodCallGenerator {
         returnType: Type,
     ) {
         when (returnType.sort) {
-            Type.BOOLEAN, Type.BYTE, Type.SHORT, Type.INT, Type.CHAR -> il.add(InsnNode(Opcodes.ICONST_0))
-            Type.LONG -> il.add(InsnNode(Opcodes.LCONST_0))
-            Type.FLOAT -> il.add(InsnNode(Opcodes.FCONST_0))
-            Type.DOUBLE -> il.add(InsnNode(Opcodes.DCONST_0))
-            else -> il.add(InsnNode(Opcodes.ACONST_NULL))
+            Type.BOOLEAN, Type.BYTE, Type.SHORT, Type.INT, Type.CHAR -> il.add(MetadataInsn(Opcodes.ICONST_0))
+            Type.LONG -> il.add(MetadataInsn(Opcodes.LCONST_0))
+            Type.FLOAT -> il.add(MetadataInsn(Opcodes.FCONST_0))
+            Type.DOUBLE -> il.add(MetadataInsn(Opcodes.DCONST_0))
+            else -> il.add(MetadataInsn(Opcodes.ACONST_NULL))
         }
     }
 

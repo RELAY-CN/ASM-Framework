@@ -30,6 +30,8 @@ package kim.der.relaycn.asm.api.annotation
  * ASM 方法要求：
  *
  * - 第一个参数接收原始常量值，后续参数可按顺序接收目标方法的部分参数；`ACONST_NULL` 常量可由任意引用类型接收
+ * - 如果下一条实际指令是 `ARETURN`，替换 `null` 的结果按目标方法返回类型校验，声明为较宽类型的结果会按需收窄。
+ *   其他位置仍按首参类型恢复引用栈类型，应按使用处声明具体的可空类型。
  * - 返回类型必须与被修改常量的类型一致；当常量类型为引用或数组时，返回值可为该常量类型的可赋值子类型，也可用 `Any` / `Object` 作为泛型引用返回类型
  * - [slice] 可把候选常量限制在 [Slice.from] / [Slice.to] 的 [InjectionPoint.INVOKE]、[InjectionPoint.FIELD]、
  *   [InjectionPoint.FIELD_ASSIGN] 或 [InjectionPoint.CONSTANT] 边界之间；边界指令本身不参与匹配，且 [ordinal] 会在切片内重新计数

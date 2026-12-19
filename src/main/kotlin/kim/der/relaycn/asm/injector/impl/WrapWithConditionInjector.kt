@@ -18,6 +18,8 @@ import kim.der.relaycn.asm.injector.util.ClassFileVerifier
 import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.MetadataInsn
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.MetadataLdc
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
@@ -27,7 +29,6 @@ import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
 import org.objectweb.asm.tree.LabelNode
-import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
@@ -872,15 +873,12 @@ class WrapWithConditionInjector(
      * @author Dr (dr@der.kim)
      * @date 2026-06-01
      */
-    private fun injectConstant(target: MethodNode): Int {
-        val firstParameter = asmMethod.parameterTypes.firstOrNull()
-        return target.injectConstants(
-            at.target.ifEmpty { null }, ordinal, slice, "@WrapWithCondition",
-            nullType = firstParameter?.takeIf { it.isReferenceType() },
-            inferBoolean = firstParameter == Type.BOOLEAN_TYPE,
+    private fun injectConstant(target: MethodNode): Int =
+        target.injectConstants(
+            at.target.ifEmpty { null }, ordinal, slice, "@WrapWithCondition", asmMethod, hierarchy,
+            condition = true,
             validate = { type, _ -> validateConstantHandlerSignature(target, type) },
-        ) { type, count -> buildConstantConditionWrapper(target, type, count) }
-    }
+        ) { _, result, count -> buildConstantConditionWrapper(target, result, count) }
 
     /**
      * 在匹配的对象构造完成后插入条件 handler。
@@ -1387,13 +1385,13 @@ class WrapWithConditionInjector(
             Type.BYTE,
             Type.SHORT,
             Type.INT,
-            Type.CHAR -> il.add(InsnNode(Opcodes.ICONST_0))
-            Type.FLOAT -> il.add(InsnNode(Opcodes.FCONST_0))
-            Type.LONG -> il.add(InsnNode(Opcodes.LCONST_0))
-            Type.DOUBLE -> il.add(InsnNode(Opcodes.DCONST_0))
+            Type.CHAR -> il.add(MetadataInsn(Opcodes.ICONST_0))
+            Type.FLOAT -> il.add(MetadataInsn(Opcodes.FCONST_0))
+            Type.LONG -> il.add(MetadataInsn(Opcodes.LCONST_0))
+            Type.DOUBLE -> il.add(MetadataInsn(Opcodes.DCONST_0))
             Type.OBJECT ->
                 if (type.internalName == "java/lang/String" || type.internalName == "java/lang/CharSequence") {
-                    il.add(LdcInsnNode(""))
+                    il.add(MetadataLdc(""))
                 } else {
                     injectDefaultReturnValue(type, il)
                 }
@@ -1816,7 +1814,7 @@ class WrapWithConditionInjector(
         loadFromVariable(il, castType, valueIndex)
         il.add(JumpInsnNode(Opcodes.GOTO, afterConditionLabel))
         il.add(defaultValueLabel)
-        il.add(InsnNode(Opcodes.ACONST_NULL))
+        il.add(MetadataInsn(Opcodes.ACONST_NULL))
         il.add(afterConditionLabel)
 
         return il
@@ -1903,18 +1901,9 @@ class WrapWithConditionInjector(
         target: MethodNode,
         targetParamCount: Int,
     ): InsnList {
-        val originalTrue = LabelNode()
-        val afterOriginal = LabelNode()
         val skipOriginal = LabelNode()
         val originalIndex = nextLocalIndex(target)
-        val il = InsnList()
-
-        il.add(JumpInsnNode(jumpInsn.opcode, originalTrue))
-        il.add(InsnNode(Opcodes.ICONST_0))
-        il.add(JumpInsnNode(Opcodes.GOTO, afterOriginal))
-        il.add(originalTrue)
-        il.add(InsnNode(Opcodes.ICONST_1))
-        il.add(afterOriginal)
+        val il = InstructionUtil.branchValue(jumpInsn.opcode)
         il.add(VarInsnNode(Opcodes.ISTORE, originalIndex))
         addHandlerOwner(il)
         il.add(VarInsnNode(Opcodes.ILOAD, originalIndex))

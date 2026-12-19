@@ -7,6 +7,7 @@ package kim.der.relaycn.asm.fixture;
 public final class ConstantSelectionTarget {
     public static String enabled() { return "true"; }
     public static boolean enabled(int unused) { return true; }
+    public static String enabled(String unused) { return String.class.getSimpleName(); }
     public static String disabled() { return "false"; }
     public static boolean disabled(int unused) { return false; }
 
@@ -35,6 +36,35 @@ public final class ConstantSelectionTarget {
     public static String label(String id) { return "label"; }
     public static String missing() { return null; }
     public static String missing(String id) { return null; }
+    public static String[] missingArray() { return null; }
+    public static String formatNull(boolean direct) {
+        if (direct) return null;
+        return String.valueOf((Object) null);
+    }
+    public static Object payload() { return null; }
+    public static String absent() { return null; }
+    public static Integer absent(int unused) { return null; }
+    public static String boundary() {
+        return new StringBuilder("wrap").append(7).append(String.class.getSimpleName()).append(7).toString();
+    }
+    public static String castMarker(Object value) {
+        return new StringBuilder((String) value).append("<checkcast>").append(String.class.getSimpleName()).toString();
+    }
+    public static String token = "field";
+    public static String fieldMarker() {
+        return new StringBuilder(token).append("token").append(true).toString();
+    }
+    public static String marked(String prefix) {
+        return new StringBuilder(prefix).append("x").append(0).append(1).toString();
+    }
+    public static int branch(boolean left) { return left ? 1 : 0; }
+    public static String shortValues() {
+        return new StringBuilder().append((Object) null).append("|")
+            .append(-1).append(0).append(1).append(2).append(3).append(4).append(5).append("|")
+            .append(0L).append(1L).append("|")
+            .append(0F).append(1F).append(2F).append("|")
+            .append(0D).append(1D).toString();
+    }
     public static Class<?> kind() { return String.class; }
     public static Class<?> kind(int id) { return Integer.class; }
     public static String describe() {

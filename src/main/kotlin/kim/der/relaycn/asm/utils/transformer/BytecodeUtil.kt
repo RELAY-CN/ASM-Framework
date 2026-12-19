@@ -19,31 +19,7 @@ import org.objectweb.asm.tree.*
  * @date 2025-11-24
  */
 object BytecodeUtil {
-    /**
-     * JVM 短常量操作码集合。
-     */
-    private val CONSTANTS_ALL =
-        intArrayOf(
-            Opcodes.ACONST_NULL,
-            Opcodes.ICONST_M1,
-            Opcodes.ICONST_0,
-            Opcodes.ICONST_1,
-            Opcodes.ICONST_2,
-            Opcodes.ICONST_3,
-            Opcodes.ICONST_4,
-            Opcodes.ICONST_5,
-            Opcodes.LCONST_0,
-            Opcodes.LCONST_1,
-            Opcodes.FCONST_0,
-            Opcodes.FCONST_1,
-            Opcodes.FCONST_2,
-            Opcodes.DCONST_0,
-            Opcodes.DCONST_1,
-        )
-
-    /**
-     * 与 [CONSTANTS_ALL] 顺序对应的常量值。
-     */
+    /** JVM 的 ACONST_NULL 到 DCONST_1 操作码连续，按偏移取值，避免扫描每条指令时线性查表。 */
     private val CONSTANTS_VALUES =
         arrayOf<Any?>(
             null, // ACONST_NULL
@@ -64,31 +40,9 @@ object BytecodeUtil {
         )
 
     /**
-     * 与 [CONSTANTS_ALL] 顺序对应的常量类型描述符。
-     */
-    private val CONSTANTS_TYPES =
-        arrayOf(
-            "Ljava/lang/Object;", // ACONST_NULL
-            "I",
-            "I",
-            "I",
-            "I",
-            "I",
-            "I",
-            "I", // ICONST_M1 to ICONST_5
-            "J",
-            "J", // LCONST_0, LCONST_1
-            "F",
-            "F",
-            "F", // FCONST_0 to FCONST_2
-            "D",
-            "D", // DCONST_0, DCONST_1
-        )
-
-    /**
      * 判断指令是否为框架支持的常量加载指令。
      *
-     * 支持 JVM 短常量指令、`LDC`，以及 `BIPUSH` / `SIPUSH`。
+     * 支持 JVM 短常量指令、`LDC`，以及 `BIPUSH` / `SIPUSH`，跳过本次转换插入的元数据。
      *
      * @param insn 待检查的指令；可为 `null`
      * @return 指令为常量加载指令时返回 `true`
@@ -97,10 +51,10 @@ object BytecodeUtil {
      * @date 2025-11-24
      */
     fun isConstant(insn: AbstractInsnNode?): Boolean {
-        if (insn == null) {
+        if (insn == null || insn is InstructionUtil.MetadataLdc || insn is InstructionUtil.MetadataInsn) {
             return false
         }
-        return CONSTANTS_ALL.contains(insn.opcode) ||
+        return insn.opcode in Opcodes.ACONST_NULL..Opcodes.DCONST_1 ||
             insn is LdcInsnNode ||
             (insn is IntInsnNode && (insn.opcode == Opcodes.BIPUSH || insn.opcode == Opcodes.SIPUSH))
     }
@@ -132,8 +86,7 @@ object BytecodeUtil {
             }
         }
 
-        val index = CONSTANTS_ALL.indexOf(insn.opcode)
-        return if (index >= 0) CONSTANTS_VALUES[index] else null
+        return CONSTANTS_VALUES.getOrNull(insn.opcode - Opcodes.ACONST_NULL)
     }
 
     /**
@@ -182,8 +135,14 @@ object BytecodeUtil {
             }
         }
 
-        val index = CONSTANTS_ALL.indexOf(insn.opcode)
-        return if (index >= 0) Type.getType(CONSTANTS_TYPES[index]) else null
+        return when (insn.opcode) {
+            Opcodes.ACONST_NULL -> Type.getObjectType("java/lang/Object")
+            in Opcodes.ICONST_M1..Opcodes.ICONST_5 -> Type.INT_TYPE
+            in Opcodes.LCONST_0..Opcodes.LCONST_1 -> Type.LONG_TYPE
+            in Opcodes.FCONST_0..Opcodes.FCONST_2 -> Type.FLOAT_TYPE
+            in Opcodes.DCONST_0..Opcodes.DCONST_1 -> Type.DOUBLE_TYPE
+            else -> null
+        }
     }
 
     /**
@@ -242,6 +201,11 @@ object BytecodeUtil {
     ): Type? {
         if (!isConstant(insn)) return null
         if (requested != null && !matchesConstantText(insn, requested)) return null
+        return selectedConstantType(insn, requested, inferBoolean)
+    }
+
+    /** 文本匹配已经完成，替换指令时只需恢复常量的栈类型。 */
+    internal fun selectedConstantType(insn: AbstractInsnNode, requested: String?, inferBoolean: Boolean = false): Type? {
         if (insn.opcode == Opcodes.ICONST_0 || insn.opcode == Opcodes.ICONST_1) {
             val boolean = if (requested == null) inferBoolean else isBooleanLiteral(requested)
             if (boolean) return Type.BOOLEAN_TYPE

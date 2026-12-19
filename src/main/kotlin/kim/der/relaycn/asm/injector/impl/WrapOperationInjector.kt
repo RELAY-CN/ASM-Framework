@@ -19,6 +19,8 @@ import kim.der.relaycn.asm.injector.util.DirectStringArgumentMatcher
 import kim.der.relaycn.asm.injector.util.OperationLinker
 import kim.der.relaycn.asm.injector.util.SliceBoundaryResolver
 import kim.der.relaycn.asm.utils.transformer.InstructionUtil
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.MetadataInsn
+import kim.der.relaycn.asm.utils.transformer.InstructionUtil.MetadataLdc
 import org.objectweb.asm.Handle
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -29,8 +31,6 @@ import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
-import org.objectweb.asm.tree.LabelNode
-import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
@@ -849,10 +849,9 @@ class WrapOperationInjector(
      */
     private fun injectConstant(target: MethodNode): Int =
         target.injectConstants(
-            at.target.ifEmpty { null }, ordinal, slice, "@WrapOperation",
-            nullType = asmMethod.parameterTypes.firstOrNull()?.takeIf { it.isReferenceType() },
+            at.target.ifEmpty { null }, ordinal, slice, "@WrapOperation", asmMethod, hierarchy,
             validate = { type, _ -> validateConstantHandlerSignature(target, type) },
-        ) { type, count -> buildConstantWrapper(target, type, count) }
+        ) { type, result, count -> buildConstantWrapper(target, type, result, count) }
 
     /**
      * 包裹 `tableswitch` 或 `lookupswitch` 消费前的 selector 值。
@@ -1563,12 +1562,14 @@ class WrapOperationInjector(
      *
      * @param target 目标方法
      * @param handlerConstantType handler 接收的常量类型
+     * @param resultType 替换值在消费点需要的栈类型
      * @param targetParamCount handler 追加接收的目标方法参数数量
      * @return 插入到常量指令后的包裹指令列表
      */
     private fun buildConstantWrapper(
         target: MethodNode,
         handlerConstantType: Type,
+        resultType: Type,
         targetParamCount: Int,
     ): InsnList {
         val il = InsnList()
@@ -1587,7 +1588,7 @@ class WrapOperationInjector(
                 false,
             ),
         )
-        InstructionUtil.addValueCastIfNeeded(il, handlerConstantType, asmMethod.returnType)
+        InstructionUtil.addValueCastIfNeeded(il, resultType, asmMethod.returnType)
 
         return il
     }
@@ -1608,15 +1609,7 @@ class WrapOperationInjector(
         target: MethodNode,
         targetParamCount: Int,
     ): InsnList {
-        val originalTrue = LabelNode()
-        val afterOriginal = LabelNode()
-        val il = InsnList()
-        il.add(JumpInsnNode(jumpInsn.opcode, originalTrue))
-        il.add(InsnNode(Opcodes.ICONST_0))
-        il.add(JumpInsnNode(Opcodes.GOTO, afterOriginal))
-        il.add(originalTrue)
-        il.add(InsnNode(Opcodes.ICONST_1))
-        il.add(afterOriginal)
+        val il = InstructionUtil.branchValue(jumpInsn.opcode)
         il.add(buildJumpOperationCall(target, targetParamCount))
         il.add(JumpInsnNode(Opcodes.IFNE, jumpInsn.label))
         return il
@@ -1825,13 +1818,13 @@ class WrapOperationInjector(
         val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(Type.getObjectType(constructorInsn.owner)))
-        il.add(LdcInsnNode(constructorInsn.desc))
-        il.add(LdcInsnNode(constructorParamTypes.size))
+        il.add(MetadataLdc(Type.getObjectType(constructorInsn.owner)))
+        il.add(MetadataLdc(constructorInsn.desc))
+        il.add(MetadataLdc(constructorParamTypes.size))
         il.add(TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/Class"))
         for (index in constructorParamTypes.indices) {
             il.add(InsnNode(Opcodes.DUP))
-            il.add(LdcInsnNode(index))
+            il.add(MetadataLdc(index))
             il.add(InstructionUtil.loadType(constructorParamTypes[index]))
             il.add(InsnNode(Opcodes.AASTORE))
         }
@@ -1861,10 +1854,10 @@ class WrapOperationInjector(
         val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(Type.getObjectType(fieldInsn.owner)))
-        il.add(LdcInsnNode(fieldInsn.name))
-        il.add(LdcInsnNode(fieldInsn.desc))
-        il.add(InsnNode(if (fieldInsn.opcode == Opcodes.GETSTATIC) Opcodes.ICONST_1 else Opcodes.ICONST_0))
+        il.add(MetadataLdc(Type.getObjectType(fieldInsn.owner)))
+        il.add(MetadataLdc(fieldInsn.name))
+        il.add(MetadataLdc(fieldInsn.desc))
+        il.add(MetadataInsn(if (fieldInsn.opcode == Opcodes.GETSTATIC) Opcodes.ICONST_1 else Opcodes.ICONST_0))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -1891,11 +1884,11 @@ class WrapOperationInjector(
         val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(Type.getObjectType(fieldInsn.owner)))
-        il.add(LdcInsnNode(fieldInsn.name))
-        il.add(LdcInsnNode(fieldInsn.desc))
-        il.add(InsnNode(if (fieldInsn.opcode == Opcodes.PUTSTATIC) Opcodes.ICONST_1 else Opcodes.ICONST_0))
-        il.add(InsnNode(Opcodes.ICONST_1))
+        il.add(MetadataLdc(Type.getObjectType(fieldInsn.owner)))
+        il.add(MetadataLdc(fieldInsn.name))
+        il.add(MetadataLdc(fieldInsn.desc))
+        il.add(MetadataInsn(if (fieldInsn.opcode == Opcodes.PUTSTATIC) Opcodes.ICONST_1 else Opcodes.ICONST_0))
+        il.add(MetadataInsn(Opcodes.ICONST_1))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -1924,7 +1917,7 @@ class WrapOperationInjector(
         val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(arrayType))
+        il.add(MetadataLdc(arrayType))
         if (mode == ArrayAccessMode.LENGTH) {
             il.add(
                 MethodInsnNode(
@@ -1937,7 +1930,7 @@ class WrapOperationInjector(
             )
             return
         }
-        il.add(InsnNode(if (mode == ArrayAccessMode.SET) Opcodes.ICONST_1 else Opcodes.ICONST_0))
+        il.add(MetadataInsn(if (mode == ArrayAccessMode.SET) Opcodes.ICONST_1 else Opcodes.ICONST_0))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -1964,8 +1957,8 @@ class WrapOperationInjector(
         val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(castType))
-        il.add(LdcInsnNode("<checkcast>"))
+        il.add(MetadataLdc(castType))
+        il.add(MetadataLdc("<checkcast>"))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -1992,8 +1985,8 @@ class WrapOperationInjector(
         val operationType = Type.getObjectType("kim/der/relaycn/asm/api/annotation/Operation")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(instanceofType))
-        il.add(LdcInsnNode("<instanceof>"))
+        il.add(MetadataLdc(instanceofType))
+        il.add(MetadataLdc("<instanceof>"))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -2021,7 +2014,7 @@ class WrapOperationInjector(
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(loadType))
-        il.add(LdcInsnNode("<load>"))
+        il.add(MetadataLdc("<load>"))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -2049,7 +2042,7 @@ class WrapOperationInjector(
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(storeType))
-        il.add(LdcInsnNode("<store>"))
+        il.add(MetadataLdc("<store>"))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -2073,7 +2066,7 @@ class WrapOperationInjector(
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(Type.BOOLEAN_TYPE))
-        il.add(LdcInsnNode("<jump>"))
+        il.add(MetadataLdc("<jump>"))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -2097,7 +2090,7 @@ class WrapOperationInjector(
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
         il.add(InstructionUtil.loadType(Type.INT_TYPE))
-        il.add(LdcInsnNode("<switch>"))
+        il.add(MetadataLdc("<switch>"))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,
@@ -2152,8 +2145,8 @@ class WrapOperationInjector(
         val throwableType = Type.getObjectType("java/lang/Throwable")
         il.add(TypeInsnNode(Opcodes.NEW, operationType.internalName))
         il.add(InsnNode(Opcodes.DUP))
-        il.add(LdcInsnNode(throwableType))
-        il.add(LdcInsnNode("<throw>"))
+        il.add(MetadataLdc(throwableType))
+        il.add(MetadataLdc("<throw>"))
         il.add(
             MethodInsnNode(
                 Opcodes.INVOKESPECIAL,

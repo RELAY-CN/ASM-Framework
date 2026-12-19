@@ -25,7 +25,6 @@ import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.InvokeDynamicInsnNode
 import org.objectweb.asm.tree.JumpInsnNode
-import org.objectweb.asm.tree.LabelNode
 import org.objectweb.asm.tree.LookupSwitchInsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
@@ -753,11 +752,11 @@ class ModifyExpressionValueInjector(
         expressionType: Type,
         allowThrowableSubtypeReturn: Boolean,
     ): Boolean {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
+        val asmParamTypes = asmMethod.parameterTypes
         if (asmParamTypes.isEmpty() || !isHandlerParameterCompatible(expressionType, asmParamTypes[0])) {
             return false
         }
-        return isHandlerReturnCompatible(expressionType, Type.getReturnType(asmMethod.descriptor), allowThrowableSubtypeReturn)
+        return isHandlerReturnCompatible(expressionType, asmMethod.returnType, allowThrowableSubtypeReturn)
     }
 
     /**
@@ -965,9 +964,17 @@ class ModifyExpressionValueInjector(
      */
     private fun injectConstant(target: MethodNode): Int =
         target.injectConstants(
-            at.target.ifEmpty { null }, ordinal, slice, "@ModifyExpressionValue",
-            validate = { type, _ -> validateHandlerSignature(target, type) },
-        ) { type, count -> buildExpressionValueModification(target, type, count) }
+            at.target.ifEmpty { null }, ordinal, slice, "@ModifyExpressionValue", asmMethod, hierarchy,
+            reportMismatch = true,
+            validate = { type, _ ->
+                // 省略文本时只过滤不兼容的值类型。匹配后，分组也不能掩盖目标参数配置错误。
+                when {
+                    at.target.isNotEmpty() || asmMethod.parameterCount == 0 -> validateHandlerSignature(target, type)
+                    isHandlerCompatible(type, allowThrowableSubtypeReturn = false) -> validateTargetParameters(target)
+                    else -> null
+                }
+            },
+        ) { _, result, count -> buildExpressionValueModification(target, result, count) }
 
     /**
      * 改写 `INSTANCEOF` 表达式产生的 boolean 结果。
@@ -1075,15 +1082,7 @@ class ModifyExpressionValueInjector(
         target: MethodNode,
         targetParamCount: Int,
     ): InsnList {
-        val originalTrue = LabelNode()
-        val afterOriginal = LabelNode()
-        val il = InsnList()
-        il.add(JumpInsnNode(jumpInsn.opcode, originalTrue))
-        il.add(InsnNode(Opcodes.ICONST_0))
-        il.add(JumpInsnNode(Opcodes.GOTO, afterOriginal))
-        il.add(originalTrue)
-        il.add(InsnNode(Opcodes.ICONST_1))
-        il.add(afterOriginal)
+        val il = InstructionUtil.branchValue(jumpInsn.opcode)
         il.add(buildExpressionValueModification(target, Type.BOOLEAN_TYPE, targetParamCount))
         il.add(JumpInsnNode(Opcodes.IFNE, jumpInsn.label))
         return il
@@ -1243,16 +1242,16 @@ class ModifyExpressionValueInjector(
         expressionType: Type,
         allowThrowableSubtypeReturn: Boolean = false,
     ): Int {
-        val asmParamTypes = Type.getArgumentTypes(asmMethod.descriptor)
+        val asmParamTypes = asmMethod.parameterTypes
         if (asmParamTypes.isEmpty() || !isHandlerParameterCompatible(expressionType, asmParamTypes[0])) {
             throw IllegalArgumentException(
                 "@ModifyExpressionValue handler ${asmMethod.name} first parameter must be $expressionType " +
                     "or compatible Object/Any, " +
-                    "actual ${asmParamTypes.toList()}",
+                    "actual $asmParamTypes",
             )
         }
 
-        val asmReturnType = Type.getReturnType(asmMethod.descriptor)
+        val asmReturnType = asmMethod.returnType
         if (!isHandlerReturnCompatible(expressionType, asmReturnType, allowThrowableSubtypeReturn)) {
             throw IllegalArgumentException(
                 "@ModifyExpressionValue handler ${asmMethod.name} return type $asmReturnType " +
@@ -1260,8 +1259,14 @@ class ModifyExpressionValueInjector(
             )
         }
 
-        val targetParamTypes = Type.getArgumentTypes(target.desc)
+        return validateTargetParameters(target)
+    }
+
+    private fun validateTargetParameters(target: MethodNode): Int {
+        val asmParamTypes = asmMethod.parameterTypes
         val requestedTargetParamCount = asmParamTypes.size - 1
+        if (requestedTargetParamCount == 0) return 0
+        val targetParamTypes = Type.getArgumentTypes(target.desc)
         if (requestedTargetParamCount > targetParamTypes.size) {
             throw IllegalArgumentException(
                 "@ModifyExpressionValue handler ${asmMethod.name} " +
